@@ -97,12 +97,19 @@ pub enum AgentError {
     Io(String),
     #[error("{0}")]
     Load(LoadErrors),
+    /// Boxed: it is much larger than the other variants (clippy `result_large_err`).
     #[error("{0}")]
-    Registration(RegistrationError),
+    Registration(Box<RegistrationError>),
     #[error("{0}")]
     Config(String),
     #[error(transparent)]
     Engine(#[from] EngineError),
+}
+
+impl From<RegistrationError> for AgentError {
+    fn from(e: RegistrationError) -> Self {
+        AgentError::Registration(Box::new(e))
+    }
 }
 
 enum Source {
@@ -313,7 +320,7 @@ impl AgentBuilder {
                 }
             }
             if !reg.is_empty() {
-                return Err(AgentError::Registration(reg));
+                return Err(AgentError::Registration(Box::new(reg)));
             }
         }
 

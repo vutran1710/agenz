@@ -76,7 +76,7 @@ pub(crate) enum Failure {
 impl From<CoreError> for Failure {
     fn from(e: CoreError) -> Self {
         match e {
-            CoreError::Registration(r) => Failure::Registration(Registration { core: r, signature_conflicts: vec![] }),
+            CoreError::Registration(r) => Failure::Registration(Registration { core: *r, signature_conflicts: vec![] }),
             other => Failure::Core(other),
         }
     }
@@ -142,7 +142,7 @@ pub(crate) fn core_error(py: Python<'_>, e: CoreError) -> PyErr {
     match e {
         CoreError::Io(m) => with_attrs(py, LoadError::new_err(m), &[("diagnostics", PyList::empty(py).into_any())]),
         CoreError::Load(errs) => load_error(py, &errs),
-        CoreError::Registration(r) => registration_error(py, &Registration { core: r, signature_conflicts: vec![] }),
+        CoreError::Registration(r) => registration_error(py, &Registration { core: *r, signature_conflicts: vec![] }),
         CoreError::Config(m) => ConfigError::new_err(m),
         CoreError::Engine(e) => engine_error(py, e),
     }

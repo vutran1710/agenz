@@ -163,7 +163,7 @@ impl NativeAgent {
                 *st = State::Sealed(agent.clone());
                 Ok(agent)
             }
-            Err(CoreError::Registration(r)) => Err(Failure::Registration(reg(r)).into_pyerr(py)),
+            Err(CoreError::Registration(r)) => Err(Failure::Registration(reg(*r)).into_pyerr(py)),
             Err(e) => Err(core_error(py, e)),
         }
     }

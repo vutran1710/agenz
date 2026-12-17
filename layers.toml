@@ -68,7 +68,7 @@ internal = [
     "agenz-model", "agenz-ports", "agenz-expr", "agenz-loader", "agenz-engine",
     "agenz-gateways", "agenz-tools", "agenz-stores",
 ]
-third_party = ["tokio", "futures", "tokio-util", "tokio-stream", "async-trait", "regex", "tracing"]
+third_party = ["tokio", "futures", "tokio-util", "async-trait", "regex", "tracing"]
 
 [crates.agenz-cli]
 layer = "delivery"
@@ -82,7 +82,7 @@ third_party = [
 layer = "delivery"
 internal = ["agenz"]
 third_party = [
-    "axum", "tower", "tower-http", "tokio", "tokio-stream", "tokio-util", "futures", "jsonwebtoken",
+    "axum", "tower", "tokio", "tokio-util", "futures", "jsonwebtoken",
     "reqwest", "tracing", "async-stream", "glob", "async-trait", "uuid",
 ]
 

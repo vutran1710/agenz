@@ -90,7 +90,7 @@ mod tests {
         Some(("/diagnostics/0/code", json!("UnknownStep")))
     )]
     #[case::registration(
-        AgentError::Registration(RegistrationError { agent: "a".into(), missing_tools: vec!["t".into()], ..Default::default() }),
+        AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), missing_tools: vec!["t".into()], ..Default::default() })),
         "Registration",
         Some(("/registration/missing_tools", json!(["t"])))
     )]
