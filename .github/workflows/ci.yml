@@ -52,8 +52,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # The Rust tests link against libpython: setup-python's build ships it (a uv-managed
-      # Python's sysconfig points pyo3 at a path that does not exist).
+      # The Rust tests link against libpython. pyo3 records where it is when its build
+      # script runs, and reruns that script only when PYO3_PYTHON changes; rust-cache keeps
+      # the result between runs. So PYO3_PYTHON names setup-python's interpreter by its
+      # versioned path: a different Python is a different path, and pyo3 looks again.
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -69,7 +71,7 @@ jobs:
       - name: Rust tests
         run: |
           export LD_LIBRARY_PATH="$pythonLocation/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          PYO3_PYTHON=$PWD/bindings/python/.venv/bin/python cargo test -p agenz-py
+          PYO3_PYTHON="$pythonLocation/bin/python" cargo test -p agenz-py
 
   node:
     name: TypeScript binding

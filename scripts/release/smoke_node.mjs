@@ -65,5 +65,9 @@ try {
   const version = require(path.join(path.dirname(require.resolve(target)), "package.json")).version;
   console.log(`agenz ${version} ok on ${process.platform}-${process.arch}`);
 } finally {
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  // The agents keep the sqlite file open until the process exits, and Windows will not
+  // delete an open file: leave the temp folder to the OS there.
+  try {
+    rmSync(tmp, { recursive: true, force: true });
+  } catch {}
 }
