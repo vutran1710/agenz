@@ -5,15 +5,33 @@ build-backend = "maturin"
 [project]
 name = "agenz"
 description = "In-process runtime for agents written as YAML (Python binding)"
+readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["agents", "llm", "yaml", "workflow", "ai", "human-in-the-loop"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries",
     "Typing :: Typed",
 ]
 dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://vutran1710.github.io/agenz/"
+Documentation = "https://vutran1710.github.io/agenz/"
+Repository = "https://github.com/vutran1710/agenz"
+Issues = "https://github.com/vutran1710/agenz/issues"
+Changelog = "https://github.com/vutran1710/agenz/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]

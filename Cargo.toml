@@ -15,6 +15,7 @@ members = [
     "crates/agenz-testkit",
     "bindings/python",
     "bindings/node",
+    "examples/web/axum",
 ]
 # The bindings build with maturin / napi; `cargo test` at the root skips them.
 default-members = [
@@ -30,6 +31,7 @@ default-members = [
     "crates/agenz-cli",
     "crates/agenz-server",
     "crates/agenz-testkit",
+    "examples/web/axum",
 ]
 
 [workspace.package]

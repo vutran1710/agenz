@@ -1,0 +1,90 @@
+# Shared by the FastAPI and Next.js smoke tests. Looks up an order, drafts a reply
+# with a model, then asks a person whether to refund. The model is a `custom` gateway
+# the host app implements (deterministic, no API key), and the ask defers: the app
+# answers it later through `resume`, from any process that shares the sqlite store.
+agenz: 1
+name: refund-desk
+version: 0.1.0
+description: Drafts a reply to a refund request and asks a person to approve the refund.
+
+inputs: { order_id: string, message: string }
+outputs: { reply: string, refunded: bool }
+
+types:
+  Order: { status: string, amount: number }
+  Decision: |
+    | Approve
+    | Reject { reason: string }
+
+state:
+  order: Order
+  draft: string
+  decision: Decision
+
+gateways:
+  host:
+    adapter: custom
+    handler: demo_model
+models:
+  default: { gateway: host, model: demo-1 }
+
+limits:
+  max_steps: 20
+  timeout: { run: 30s, step: 10s }
+
+# The apps pass `checkpoints="sqlite:///<abs path>"` so every process shares one store.
+checkpoints: { store: sqlite, path: runs.db, retention: 1d }
+human_hook: defer
+
+requires:
+  tools:
+    lookup_order:
+      description: "Fetch an order"
+      input: { order_id: string }
+      output: Order
+    issue_refund:
+      description: "Refund an order"
+      input: { order_id: string, amount: number }
+      output: { refund_id: string }
+      side_effects: true
+
+entry: lookup
+steps:
+  lookup:
+    type: tool
+    tool: lookup_order
+    input: { order_id: $input.order_id }
+    output: $order
+    next: draft
+
+  draft:
+    type: llm
+    model: default
+    prompt: |
+      Order {{ $input.order_id }} is {{ $order.status }} ({{ $order.amount }} USD).
+      The customer writes: {{ $input.message }}
+      Draft a short, polite reply.
+    output: $draft
+    next: decide
+
+  decide:
+    type: match
+    on: 'ask("Refund {{ $order.amount }} USD for order {{ $input.order_id }}?", Decision, timeout: 1h)'
+    output: $decision
+    cases:
+      Approve: refund
+      Reject: rejected
+
+  refund:
+    type: tool
+    tool: issue_refund
+    input: { order_id: $input.order_id, amount: $order.amount }
+    next: approved
+
+  approved:
+    type: end
+    output: { reply: $draft, refunded: true }
+
+  rejected:
+    type: end
+    output: { reply: '"Sorry, no refund: " + $decision.reason', refunded: false }

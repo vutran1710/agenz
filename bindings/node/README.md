@@ -1,8 +1,15 @@
-# agenz (Node.js binding)
+# agenz
 
 Run Agenz agents in-process from Node.js. The core runtime is the Rust facade crate
 `agenz`, compiled into a native addon with [napi-rs](https://napi.rs) v3. A small
 TypeScript layer on top gives you the API from the spec ("Runtime API, bindings and events").
+
+```sh
+npm install agenz
+```
+
+Prebuilt addons ship for macOS (arm64, x64), Linux glibc (x64, arm64) and Windows (x64);
+npm installs only the one for your platform (`agenz-<platform>`).
 
 ```ts
 import { agent, Defer } from "agenz";
@@ -23,13 +30,13 @@ for await (const ev of support.stream({ message: "hi" })) console.log(ev.type);
 `index.d.ts` holds the complete public types: `RunResult`, `AskRequest`, the `RunEvent` union,
 `ChatRequest`/`ChatResponse`, the callback signatures and the error classes.
 
-## Requirements
+## Building from source
+
+Requirements:
 
 - Rust toolchain, 1.85 or newer (the workspace `rust-version`)
 - Node.js 18 or newer (developed and tested on Node 22)
 - npm
-
-## Build
 
 From `bindings/node/`:
 

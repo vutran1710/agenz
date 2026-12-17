@@ -324,3 +324,30 @@ carrying the `paused` result.
 - Mocked tests (`live: false`) run on their own current-thread runtime with a paused
   clock: mock delays and every engine deadline are virtual, so timing tests are exact on
   any machine. Live tests keep real time.
+
+**D-52. Resuming claims the pause.** `resume`, and `cancel` of a paused run, first save
+the checkpoint as `running` with `expected_version` = the paused version, before any step
+executes. A worker that loses the compare-and-set gets `NotPaused` (with the run's
+current status, or "taken by another worker" if it paused again meanwhile) and runs
+nothing. Without the claim, two workers would both execute the resumed steps, side
+effects included, and the CAS would only reject the loser's first save. The claim costs
+one write per resume. A worker that dies after claiming leaves the run `running`; a host
+can collect it with `list` and cancel or re-drive it.
+Within one process the facade also refuses a resume of a run it is executing right now
+(`NotPaused`, status `running`) without touching the store, so the running call keeps
+its in-flight entry and stays reachable by `cancel` and `wait`.
+
+**D-53. npm package name.** The spec names the npm package `agenz`, but that name
+belongs to an unrelated package. The Node binding is published as `agenz` (npm
+org `agenz`), with prebuilt addons in `agenz-<platform>` packages that npm
+installs as optional dependencies. The Python package keeps the name `agenz` on PyPI.
+
+**D-54. Web framework smoke tests.** `examples/web` holds one agent and three host apps
+that prove the deployment modes promised for sqlite checkpoints ("many processes, one
+machine"):
+- FastAPI, as uvicorn workers plus spawned job processes;
+- Next.js, with the agent in a forked worker process and reads in the server process;
+- axum, as several server processes.
+
+Each app's smoke test races resumes across processes and checks the side effect runs
+once. CI runs all three.

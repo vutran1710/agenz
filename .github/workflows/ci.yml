@@ -82,6 +82,48 @@ jobs:
           npm run typecheck
           npm test
 
+  web-fastapi:
+    # examples/web/fastapi: uvicorn with 3 worker processes plus spawned job processes,
+    # sharing runs through one sqlite file.
+    name: Web smoke (FastAPI, multiprocess)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v5
+      - name: Install the binding and FastAPI
+        working-directory: examples/web/fastapi
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -r requirements.txt ../../../bindings/python
+      - name: Smoke test
+        working-directory: examples/web/fastapi
+        run: .venv/bin/python smoke.py
+
+  web-nextjs:
+    # examples/web/nextjs: Next.js routes, the agent in a forked worker process, runs
+    # shared through sqlite with a separate Node process.
+    name: Web smoke (Next.js, worker process)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Build the binding
+        working-directory: bindings/node
+        run: |
+          npm ci
+          npm run build
+      - name: Smoke test
+        working-directory: examples/web/nextjs
+        run: |
+          npm ci
+          node smoke.mjs
+
   node-rust:
     # The addon's Rust unit tests link against Node-API symbols that only Node provides.
     # macOS resolves them lazily (`-undefined dynamic_lookup`); Linux binds test

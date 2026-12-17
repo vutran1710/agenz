@@ -1,8 +1,26 @@
 {
   "name": "agenz",
   "version": "0.1.0",
-  "description": "Agenz: run YAML agents in-process from Node.js (napi-rs binding)",
+  "description": "Agenz for Node.js: run YAML agents in-process (native addon, napi-rs)",
   "license": "Apache-2.0",
+  "homepage": "https://vutran1710.github.io/agenz/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vutran1710/agenz.git",
+    "directory": "bindings/node"
+  },
+  "bugs": {
+    "url": "https://github.com/vutran1710/agenz/issues"
+  },
+  "keywords": [
+    "agents",
+    "llm",
+    "yaml",
+    "workflow",
+    "ai",
+    "napi-rs",
+    "native"
+  ],
   "main": "index.js",
   "types": "index.d.ts",
   "files": [
@@ -10,13 +28,17 @@
     "index.d.ts",
     "dist",
     "native/index.js",
-    "native/*.node"
+    "native/native.d.ts",
+    "native/*.node",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18"
   },
   "napi": {
     "binaryName": "agenz",
+    "packageName": "agenz",
     "targets": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin",
@@ -42,5 +64,9 @@
   "overrides": {
     "@emnapi/runtime": "2.0.0-beta.3",
     "@emnapi/core": "2.0.0-beta.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }

@@ -5,6 +5,14 @@ and run, stream, resume, cancel and collect runs in-process. The engine is the R
 facade crate `agenz`, exposed through PyO3 as `agenz._native` and wrapped by the
 pure-Python package `agenz` (`python/agenz`).
 
+```sh
+pip install agenz
+```
+
+One `abi3` wheel per platform covers CPython 3.10 and newer: macOS (arm64, x86_64),
+Linux manylinux 2.28 (x86_64, aarch64) and Windows (x64). Elsewhere pip builds from the
+source distribution, which needs a Rust toolchain.
+
 ```python
 from agenz import agent, Defer
 

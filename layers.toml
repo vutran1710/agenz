@@ -100,3 +100,10 @@ third_party = ["napi", "napi-derive", "napi-build", "tokio", "tokio-util", "futu
 layer = "test"
 internal = ["agenz-model", "agenz-ports"]
 third_party = ["tokio", "async-trait", "futures", "tokio-util"]
+
+# Example apps embedding Agenz (examples/web). Like any host application they depend
+# only on the facade.
+[crates.refund-desk-axum]
+layer = "delivery"
+internal = ["agenz"]
+third_party = ["axum", "tokio", "futures"]

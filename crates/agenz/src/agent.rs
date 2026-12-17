@@ -473,6 +473,9 @@ struct Running<'a> {
     agent: &'a AgentInner,
     run_id: RunId,
     done: watch::Sender<Option<RunResult>>,
+    /// Whether this call registered the run. A second call for a run already executing
+    /// here (a duplicate resume) neither replaces nor removes the first one's entry.
+    owner: bool,
 }
 
 impl Running<'_> {
@@ -486,7 +489,9 @@ impl Running<'_> {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        if let Ok(mut m) = self.agent.running.lock() {
+        if self.owner
+            && let Ok(mut m) = self.agent.running.lock()
+        {
             m.remove(&self.run_id);
         }
     }
@@ -519,10 +524,17 @@ impl Agent {
         let token = opts.cancel.clone().unwrap_or_default();
         opts.cancel = Some(token.clone());
         let (done, rx) = watch::channel(None);
-        if let Ok(mut m) = self.inner.running.lock() {
-            m.insert(run_id, (token, rx));
-        }
-        Running { agent: &self.inner, run_id, done }
+        let owner = match self.inner.running.lock() {
+            Ok(mut m) => match m.entry(run_id) {
+                std::collections::hash_map::Entry::Occupied(_) => false,
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert((token, rx));
+                    true
+                }
+            },
+            Err(_) => false,
+        };
+        Running { agent: &self.inner, run_id, done, owner }
     }
 
     fn in_flight(&self, run_id: RunId) -> Option<InFlight> {
@@ -564,6 +576,10 @@ impl Agent {
     ) -> Result<RunResult, AgentError> {
         opts.run_id = Some(run_id);
         let g = self.register(&mut opts);
+        if !g.owner {
+            // Executing in this process right now: it is not paused.
+            return Err(EngineError::NotPaused { run_id, status: "running".into() }.into());
+        }
         let r = self.inner.engine.resume(run_id, answers, opts).await.map_err(AgentError::from);
         g.finish(r)
     }

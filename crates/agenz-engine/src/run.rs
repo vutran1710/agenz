@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use agenz_model::{
     AgentRef, AskRequest, Checkpoint, Cursor, ErrorKind, Event, EventEnvelope, Frame, OnLimit, RunError, RunId,
-    RunMeta, RunResult, RunStatus, Step, StepId, StepKind, Target, Usage,
+    RunMeta, RunResult, RunStatus, Step, StepId, StepKind, StoreError, Target, Usage,
 };
 use agenz_ports::{Cx, HumanReply};
 use indexmap::IndexMap;
@@ -457,7 +457,7 @@ pub(crate) async fn resume(
             }
         }
     }
-    cp.status = RunStatus::Running;
+    claim(&inner, &mut cp).await?;
     let saved = Some(cp.version);
     let sh = new_shared(inner, &cp, &opts);
     let mut run = Run { sh, cp, saved, resumed: true };
@@ -467,14 +467,37 @@ pub(crate) async fn resume(
     Ok(run.drive().instrument(span).await)
 }
 
+/// Take a paused run for this worker before anything executes: a compare-and-set of the
+/// checkpoint to `running` (D-52). A worker that loses the race gets `NotPaused` and runs
+/// nothing, so a resumed step and its side effects happen once across processes.
+async fn claim(inner: &Inner, cp: &mut Checkpoint) -> Result<(), EngineError> {
+    let expected = cp.version;
+    cp.status = RunStatus::Running;
+    cp.version = expected + 1;
+    cp.updated_at_ms = inner.opts.clock.now_ms();
+    match inner.store.save(cp, Some(expected)).await {
+        Ok(()) => Ok(()),
+        Err(StoreError::Conflict { .. }) => {
+            let status = match inner.store.load(cp.run_id).await {
+                Ok(Some(now)) if now.status != RunStatus::Paused => now.status.as_str().to_string(),
+                // Paused again (a later pause) or gone: another worker took this pause.
+                _ => "taken by another worker".to_string(),
+            };
+            Err(EngineError::NotPaused { run_id: cp.run_id, status })
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) async fn cancel_paused(inner: Arc<Inner>, run_id: RunId) -> Result<Option<RunResult>, EngineError> {
-    let Some(cp) = inner.store.load(run_id).await? else { return Ok(None) };
+    let Some(mut cp) = inner.store.load(run_id).await? else { return Ok(None) };
     if cp.status.is_terminal() {
         return Ok(Some(crate::result_of(&cp)));
     }
     if cp.status != RunStatus::Paused {
         return Err(EngineError::NotPaused { run_id, status: cp.status.as_str().to_string() });
     }
+    claim(&inner, &mut cp).await?;
     let saved = Some(cp.version);
     let sh = new_shared(inner, &cp, &RunOptions::default());
     let mut run = Run { sh, cp, saved, resumed: false };
