@@ -9,3 +9,7 @@
 *.db-wal
 *.db-shm
 .DS_Store
+
+# Local browser-automation output
+.playwright-mcp/
+_site/

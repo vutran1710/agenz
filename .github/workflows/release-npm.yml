@@ -1,0 +1,225 @@
+# Publishes the Node binding: agenz plus one agenz-<platform> package per
+# prebuilt addon (npm installs only the one matching the user's platform).
+#
+# Runs when a GitHub release is published (tag vX.Y.Z, matching every version: see
+# scripts/set_version.py), or by hand from the Actions tab. By hand, `publish` is off by
+# default: everything is built, tested and packed, and nothing is uploaded.
+#
+# Setup (once): an npm org `agenz`, a repository secret NPM_TOKEN (a granular token
+# that can publish @agenz/*), and optionally an environment `npm` with reviewers.
+# See docs/releasing.md.
+
+# Third-party actions are pinned to commit SHAs (the version is in the comment): this
+# workflow builds and uploads what users install.
+
+name: release-npm
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to npm (off = build, test and pack only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  AGENT_FILE: examples/web/agents/refund-desk.agenz.yaml
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Versions
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      dist-tag: ${{ steps.v.outputs.dist-tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The release tag matches every version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: python3 scripts/set_version.py --check "$TAG"
+      - id: v
+        run: |
+          v=$(node -p 'require("./bindings/node/package.json").version')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          # Prereleases (1.2.0-rc.1) go to the `next` dist-tag, releases to `latest`.
+          if [[ "$v" == *-* ]]; then echo "dist-tag=next" >> "$GITHUB_OUTPUT"; else echo "dist-tag=latest" >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    name: Addon ${{ matrix.target }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: macos-14, target: aarch64-apple-darwin, suite: true }
+          # Cross-built on Apple silicon; not run.
+          - { host: macos-14, target: x86_64-apple-darwin, cross-only: true }
+          # Linux addons link against glibc 2.17 (napi's cross toolchain), so they load
+          # on any glibc distribution from the last decade.
+          - { host: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: true, suite: true }
+          - { host: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: true, suite: true }
+          - { host: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: bindings/node/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Install
+        working-directory: bindings/node
+        run: |
+          npm ci
+          if [[ "${{ matrix.glibc }}" == "true" ]]; then npm install --no-save @napi-rs/cross-toolchain@1; fi
+      - name: Build the addon
+        working-directory: bindings/node
+        run: >-
+          npx napi build --platform --release --target ${{ matrix.target }}
+          --output-dir native --js index.js --dts native.d.ts
+          ${{ matrix.glibc && '--use-napi-cross' || '' }}
+      - name: Check the glibc floor
+        if: matrix.glibc
+        working-directory: bindings/node
+        run: |
+          need=$(objdump -T native/*.node | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)
+          echo "needs $need"
+          [[ "$(printf '%s\n' "$need" GLIBC_2.17 | sort -V | tail -1)" == GLIBC_2.17 ]]
+      - name: Build the TypeScript layer
+        working-directory: bindings/node
+        run: npm run build:ts
+      - name: Test suite
+        if: matrix.suite
+        working-directory: bindings/node
+        run: npx vitest run
+      - name: Smoke test
+        if: ${{ !matrix.cross-only }}
+        run: node scripts/release/smoke_node.mjs "$AGENT_FILE" bindings/node
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}
+          path: bindings/node/native/*.node
+          if-no-files-found: error
+      - name: Upload the generated loader and types
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/upload-artifact@v7
+        with:
+          name: loader
+          path: |
+            bindings/node/native/index.js
+            bindings/node/native/native.d.ts
+          if-no-files-found: error
+
+  pack:
+    name: Pack and check
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: bindings/node/package-lock.json
+      - name: Install
+        working-directory: bindings/node
+        run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: addon-*
+          path: bindings/node/artifacts
+      - uses: actions/download-artifact@v8
+        with:
+          name: loader
+          path: bindings/node/native
+      - name: Assemble the packages
+        working-directory: bindings/node
+        run: |
+          npm run build:ts
+          npx napi create-npm-dirs
+          npx napi artifacts --output-dir artifacts --npm-dir npm
+          # Sets optionalDependencies on agenz; publishes nothing.
+          npx napi pre-publish --tag-style npm --skip-optional-publish
+          for dir in npm/*/; do
+            ls "$dir"*.node > /dev/null || { echo "::error::no addon in $dir"; exit 1; }
+          done
+          node -e 'const p = require("./package.json"); console.log(p.name, p.version, p.optionalDependencies)'
+      - name: Pack
+        working-directory: bindings/node
+        run: |
+          mkdir -p ../../tarballs/platform ../../tarballs/main
+          for dir in npm/*/; do npm pack "./$dir" --pack-destination ../../tarballs/platform; done
+          npm pack --pack-destination ../../tarballs/main
+          tar -tzf ../../tarballs/main/*.tgz
+      - name: Install the tarballs into an empty project and smoke-test
+        run: |
+          mkdir -p /tmp/consumer && cd /tmp/consumer && npm init -y > /dev/null
+          npm install "$GITHUB_WORKSPACE"/tarballs/main/*.tgz "$GITHUB_WORKSPACE"/tarballs/platform/*linux-x64-gnu*.tgz
+          node "$GITHUB_WORKSPACE/scripts/release/smoke_node.mjs" "$GITHUB_WORKSPACE/$AGENT_FILE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-tarballs
+          path: tarballs
+          if-no-files-found: error
+
+  publish:
+    name: Publish to npm
+    needs: [version, pack]
+    if: github.event_name == 'release' || inputs.publish
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/agenz
+    permissions:
+      contents: read
+      id-token: write # provenance attestations
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # npm 11.5+ can also publish through trusted publishing (OIDC) when no token is set.
+      - run: npm install -g npm@11
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-tarballs
+          path: tarballs
+      - name: Publish the platform packages, then agenz
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ needs.version.outputs.dist-tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          publish() {
+            local name
+            name=$(tar -xzOf "$1" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
+            if npm view "$name@$VERSION" version > /dev/null 2>&1; then
+              echo "$name@$VERSION is already published; skipping"
+            else
+              npm publish "$1" --access public --provenance --tag "$TAG"
+            fi
+          }
+          for t in tarballs/platform/*.tgz; do publish "$t"; done
+          publish tarballs/main/*.tgz

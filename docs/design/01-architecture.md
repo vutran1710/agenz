@@ -227,7 +227,8 @@ layers.toml                crate layers + third-party allowlists
 crates/agenz-model … agenz-testkit
 bindings/python/           maturin project (agenz-py crate + python/agenz package)
 bindings/node/             napi-rs project (agenz-node crate + TS wrapper, index.d.ts)
-schema/agenz-v1.schema.json   JSON Schema of the agent file format
+schema/agenz-v1.schema.json   JSON Schema of the agent file format (a copy of
+                                crates/agenz/schema/, which the crate embeds)
 conformance/agents/        conformance agents
 conformance/tests/         *.agenz-test.yaml
 examples/                  example agents

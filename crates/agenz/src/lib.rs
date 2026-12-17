@@ -33,7 +33,7 @@ pub use agenz_tools as tools;
 pub use host::{CompositeHost, DeferHook, FnHost};
 
 /// JSON Schema of the agent file format (`agenz schema`).
-pub const FILE_SCHEMA: &str = include_str!("../../../schema/agenz-v1.schema.json");
+pub const FILE_SCHEMA: &str = include_str!("../schema/agenz-v1.schema.json");
 
 /// `agent_swarm` is reserved for v2.
 pub fn agent_swarm() -> Result<(), &'static str> {

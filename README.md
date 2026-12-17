@@ -21,6 +21,14 @@ steps:
     prompt: "Say hi to {{ $input.name }}"
 ```
 
+Website and docs: <https://vutran1710.github.io/agenz/>
+
+```bash
+pip install agenz             # Python 3.10+
+npm install agenz       # Node.js 18+ (`agenz` on npm is an unrelated package)
+cargo add agenz --git https://github.com/vutran1710/agenz
+```
+
 - Specification: [`docs/spec/agenz-v1.md`](docs/spec/agenz-v1.md)
 - Design: [`docs/design/`](docs/design) — architecture, core types, dependencies,
   protocols, decisions (D-1…), test format
@@ -29,7 +37,7 @@ steps:
 ## Command line
 
 ```bash
-cargo install --path crates/agenz-cli     # installs `agenz`
+cargo install agenz-cli --git https://github.com/vutran1710/agenz   # installs `agenz`
 
 agenz validate agent.agenz.yaml          # every validation rule; --json for tools
 agenz graph agent.agenz.yaml             # Mermaid flowchart
@@ -67,6 +75,19 @@ let next = support.resume(result.run_id, answers).await?;
 Python (`bindings/python`, PyO3 + maturin) and TypeScript (`bindings/node`, napi-rs) expose
 the same operations: load, register, run, stream, resume, cancel, get and wait.
 
+## In a web app
+
+With the sqlite checkpoint store, any number of processes share runs: one starts a run,
+another resumes it, and when two try to resume the same pause exactly one does. Each of
+these apps runs the same agent, and CI runs its smoke test:
+
+- [`examples/web/fastapi`](examples/web/fastapi): FastAPI with several uvicorn workers and
+  runs started in separate processes
+- [`examples/web/nextjs`](examples/web/nextjs): Next.js route handlers, with the agent in a
+  worker process next to the server
+- [`examples/web/axum`](examples/web/axum): axum, with several server processes on one
+  database
+
 ## Repository layout
 
 ```
@@ -86,7 +107,10 @@ crates/
 bindings/python     PyO3 binding + `agenz` Python package
 bindings/node       napi-rs binding + `agenz` npm package
 conformance/        agents, test files and invalid fixtures every binding must pass
-schema/             JSON Schema of the agent file format
+examples/           an agent with tests and mocks; web apps for FastAPI, Next.js and axum
+schema/             JSON Schema of the agent file format (a copy of crates/agenz/schema)
+site/               the website: landing page, and build.py renders the docs from this repo
+scripts/            layer check, set_version.py, release smoke tests
 layers.toml         crate layers and dependency allowlists (scripts/check_layers.py)
 ```
 
@@ -103,4 +127,5 @@ python3 scripts/check_layers.py
 ```
 
 Binding builds and tests are described in `bindings/python/README.md` and
-`bindings/node/README.md`.
+`bindings/node/README.md`. Publishing to PyPI and npm is described in
+[`docs/releasing.md`](docs/releasing.md); changes are listed in [`CHANGELOG.md`](CHANGELOG.md).

@@ -1,0 +1,1010 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vutran1710.github.io/agenz/schema/agenz-v1.schema.json",
+  "title": "Agenz agent file (v1)",
+  "description": "An Agenz v1 agent file (`*.agenz.yaml`). Structural shape only: references, types, reducers and graph rules are checked by `agenz validate`.",
+  "type": "object",
+  "required": [
+    "agenz",
+    "name",
+    "steps"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "agenz": {
+      "const": 1,
+      "description": "Spec version. Must be 1."
+    },
+    "kind": {
+      "const": "agent",
+      "default": "agent"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "version": {
+      "type": [
+        "string",
+        "number"
+      ],
+      "description": "Optional, semver (e.g. 1.0.0)."
+    },
+    "inputs": {
+      "$ref": "#/$defs/typedFields",
+      "description": "Run inputs: name -> type."
+    },
+    "outputs": {
+      "$ref": "#/$defs/typedFields",
+      "description": "Declared outputs: name -> type. When omitted the output is { result: <value of the last executed step> }."
+    },
+    "types": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/typeDecl"
+      },
+      "description": "Declared records and sum types."
+    },
+    "state": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/fieldType"
+      },
+      "description": "Typed state fields. A bare value type T means last<T>. `input`, `run` and `env` are reserved."
+    },
+    "gateways": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/gateway"
+      }
+    },
+    "models": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/model"
+      }
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    },
+    "checkpoints": {
+      "$ref": "#/$defs/checkpoints"
+    },
+    "human_hook": {
+      "$ref": "#/$defs/identifier",
+      "description": "Default hook for ask(...)."
+    },
+    "requires": {
+      "$ref": "#/$defs/requires"
+    },
+    "entry": {
+      "$ref": "#/$defs/identifier",
+      "description": "First step. Optional when steps has exactly one step."
+    },
+    "steps": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/step"
+      },
+      "description": "Ordered map: step id -> step."
+    },
+    "trace_content": {
+      "type": "boolean",
+      "default": false,
+      "description": "Record prompts and state values on trace spans."
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^([0-9]+(ms|s|m|h|d))+$",
+      "description": "e.g. 500ms, 30s, 5m, 2h, 7d, 1m30s."
+    },
+    "stateRef": {
+      "type": "string",
+      "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "typeExpr": {
+      "description": "A value type: a type string (bool, int, number, string, json, T?, list<T>, Name, ...) or an inline record mapping field -> type.",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/typeExpr"
+          }
+        }
+      ]
+    },
+    "typeDecl": {
+      "description": "A record (mapping field -> type) or a sum type string such as `billing | tech | other` or `Approve | Reject { reason: string }`.",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/typeExpr"
+          }
+        }
+      ]
+    },
+    "fieldType": {
+      "description": "A reducer type (list<T>, set<T>, sum<N>, max<N>, min<N>, last<T>, map<K, R>) or a bare value type (last<T>), or an inline record.",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/typeExpr"
+          }
+        }
+      ]
+    },
+    "typedFields": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/typeExpr"
+      }
+    },
+    "callTarget": {
+      "type": "object",
+      "properties": {
+        "call": {
+          "$ref": "#/$defs/identifier",
+          "description": "Step to call."
+        },
+        "then": {
+          "$ref": "#/$defs/identifier",
+          "description": "Step pushed on the call stack; `return` continues there."
+        }
+      },
+      "required": [
+        "call"
+      ],
+      "additionalProperties": false
+    },
+    "target": {
+      "description": "A step id, `end`, `return`, or { call: step, then: step }.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/identifier"
+        },
+        {
+          "$ref": "#/$defs/callTarget"
+        }
+      ]
+    },
+    "limitAction": {
+      "description": "`fail`, `end`, or a step id.",
+      "anyOf": [
+        {
+          "enum": [
+            "fail",
+            "end"
+          ]
+        },
+        {
+          "$ref": "#/$defs/identifier"
+        }
+      ]
+    },
+    "loop": {
+      "type": "object",
+      "properties": {
+        "max_visits": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "on_limit": {
+          "$ref": "#/$defs/limitAction",
+          "description": "Where control goes instead of the (max_visits+1)th visit. Default: fail."
+        }
+      },
+      "required": [
+        "max_visits"
+      ],
+      "additionalProperties": false
+    },
+    "cases": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "Variant name, `true`/`false`, `custom` or `_` -> target.",
+      "additionalProperties": {
+        "$ref": "#/$defs/target"
+      }
+    },
+    "join": {
+      "anyOf": [
+        {
+          "enum": [
+            "all",
+            "first"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at_least": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "at_least"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "default": "all"
+    },
+    "onError": {
+      "enum": [
+        "fail_fast",
+        "collect"
+      ],
+      "default": "fail_fast"
+    },
+    "step": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "llm",
+            "classify",
+            "match",
+            "tool",
+            "custom",
+            "parallel",
+            "map",
+            "end"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "llm"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/llmStep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "classify"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/classifyStep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "match"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/matchStep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/toolStep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/customStep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "parallel"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/parallelStep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "map"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/mapStep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "end"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/endStep"
+          }
+        }
+      ]
+    },
+    "llmStep": {
+      "type": "object",
+      "description": "One model call, optional tool use and structured output.",
+      "properties": {
+        "type": {
+          "const": "llm"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "next": {
+          "$ref": "#/$defs/target",
+          "description": "Where control goes after this step. Default: end (inside a parallel branch or map body: the branch finishes)."
+        },
+        "model": {
+          "$ref": "#/$defs/identifier",
+          "description": "Model alias from `models:`. Optional when exactly one alias is declared."
+        },
+        "system": {
+          "type": "string",
+          "description": "System message (template)."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "User message (template)."
+        },
+        "input": {
+          "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "uniqueItems": true,
+          "description": "Host tools (from requires.tools) the model may call."
+        },
+        "max_tool_rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 5
+        },
+        "response": {
+          "$ref": "#/$defs/typeExpr",
+          "description": "Structured output type; the reply is parsed and type-checked."
+        },
+        "output": {
+          "$ref": "#/$defs/stateRef",
+          "description": "State field written through its reducer, e.g. `$answer`."
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "classifyStep": {
+      "type": "object",
+      "description": "Pick one variant of a unit-only sum type.",
+      "properties": {
+        "type": {
+          "const": "classify"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "model": {
+          "$ref": "#/$defs/identifier",
+          "description": "Model alias from `models:`. Optional when exactly one alias is declared."
+        },
+        "input": {
+          "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+        },
+        "classes": {
+          "$ref": "#/$defs/identifier",
+          "description": "A sum type whose variants are all unit variants."
+        },
+        "descriptions": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "One description per variant."
+        },
+        "min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "on_low_confidence": {
+          "$ref": "#/$defs/target"
+        },
+        "output": {
+          "$ref": "#/$defs/stateRef",
+          "description": "State field written through its reducer, e.g. `$answer`."
+        },
+        "cases": {
+          "$ref": "#/$defs/cases"
+        }
+      },
+      "required": [
+        "type",
+        "input",
+        "classes",
+        "descriptions",
+        "cases"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "min_confidence": [
+          "on_low_confidence"
+        ]
+      }
+    },
+    "matchStep": {
+      "type": "object",
+      "description": "Branch exhaustively on a value.",
+      "properties": {
+        "type": {
+          "const": "match"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "on": {
+          "type": "string",
+          "description": "CEL expression: a sum type, bool, unit-only sum, or ask(...) with select: one."
+        },
+        "cases": {
+          "$ref": "#/$defs/cases"
+        },
+        "output": {
+          "$ref": "#/$defs/stateRef",
+          "description": "Optional (D-8): writes the matched value through the field's reducer."
+        }
+      },
+      "required": [
+        "type",
+        "on",
+        "cases"
+      ],
+      "additionalProperties": false
+    },
+    "toolStep": {
+      "type": "object",
+      "description": "Call one host tool directly.",
+      "properties": {
+        "type": {
+          "const": "tool"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "next": {
+          "$ref": "#/$defs/target",
+          "description": "Where control goes after this step. Default: end (inside a parallel branch or map body: the branch finishes)."
+        },
+        "tool": {
+          "$ref": "#/$defs/identifier",
+          "description": "A tool declared in requires.tools."
+        },
+        "input": {
+          "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+        },
+        "output": {
+          "$ref": "#/$defs/stateRef",
+          "description": "State field written through its reducer, e.g. `$answer`."
+        }
+      },
+      "required": [
+        "type",
+        "tool"
+      ],
+      "additionalProperties": false
+    },
+    "customStep": {
+      "type": "object",
+      "description": "Run a host handler that returns state writes.",
+      "properties": {
+        "type": {
+          "const": "custom"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "next": {
+          "$ref": "#/$defs/target",
+          "description": "Where control goes after this step. Default: end (inside a parallel branch or map body: the branch finishes)."
+        },
+        "handler": {
+          "$ref": "#/$defs/identifier",
+          "description": "Host handler returning a state patch."
+        }
+      },
+      "required": [
+        "type",
+        "handler"
+      ],
+      "additionalProperties": false
+    },
+    "parallelStep": {
+      "type": "object",
+      "description": "Run fixed branches concurrently.",
+      "properties": {
+        "type": {
+          "const": "parallel"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "next": {
+          "$ref": "#/$defs/target",
+          "description": "Where control goes after this step. Default: end (inside a parallel branch or map body: the branch finishes)."
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          },
+          "minItems": 1
+        },
+        "join": {
+          "$ref": "#/$defs/join"
+        },
+        "on_error": {
+          "$ref": "#/$defs/onError"
+        },
+        "output": {
+          "$ref": "#/$defs/stateRef",
+          "description": "Branch results; with on_error: collect a list of {Ok: value} | {Err: error}."
+        }
+      },
+      "required": [
+        "type",
+        "branches"
+      ],
+      "additionalProperties": false
+    },
+    "mapStep": {
+      "type": "object",
+      "description": "Run one body per list item concurrently.",
+      "properties": {
+        "type": {
+          "const": "map"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "next": {
+          "$ref": "#/$defs/target",
+          "description": "Where control goes after this step. Default: end (inside a parallel branch or map body: the branch finishes)."
+        },
+        "over": {
+          "type": "string",
+          "description": "CEL expression producing a list."
+        },
+        "as": {
+          "type": "string",
+          "pattern": "^\\$?[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Branch-local binding, e.g. `$doc`."
+        },
+        "do": {
+          "$ref": "#/$defs/target"
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 4
+        },
+        "on_error": {
+          "$ref": "#/$defs/onError"
+        },
+        "output": {
+          "$ref": "#/$defs/stateRef",
+          "description": "Body results in input order."
+        }
+      },
+      "required": [
+        "type",
+        "over",
+        "as",
+        "do"
+      ],
+      "additionalProperties": false
+    },
+    "endStep": {
+      "type": "object",
+      "description": "Finish the run and produce outputs.",
+      "properties": {
+        "type": {
+          "const": "end"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Step timeout; covers retries and tool calls. Default: limits.timeout.step. On parallel/map: caps the whole group."
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction",
+          "description": "fail | end | <step_id>. Default: limits.on_timeout."
+        },
+        "loop": {
+          "$ref": "#/$defs/loop"
+        },
+        "output": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "additionalProperties": {
+            "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+          },
+          "description": "Exactly the declared outputs. May be omitted when the single declared output names a state field."
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "gateway": {
+      "type": "object",
+      "properties": {
+        "adapter": {
+          "enum": [
+            "openai_compatible",
+            "anthropic",
+            "openrouter",
+            "cloudflare_ai_gateway",
+            "custom"
+          ]
+        },
+        "config": {
+          "type": "object",
+          "description": "Adapter config. A value that is exactly `$env.X` (or `$env.X ?? \"default\"`) is read from the environment at load."
+        },
+        "handler": {
+          "$ref": "#/$defs/identifier",
+          "description": "Host handler for adapter: custom."
+        }
+      },
+      "required": [
+        "adapter"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "adapter": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "adapter"
+            ]
+          },
+          "then": {
+            "required": [
+              "handler"
+            ]
+          }
+        }
+      ]
+    },
+    "modelTarget": {
+      "type": "object",
+      "properties": {
+        "gateway": {
+          "$ref": "#/$defs/identifier"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "gateway",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "gateway": {
+          "$ref": "#/$defs/identifier"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "type": "object"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Per model attempt."
+        },
+        "retry": {
+          "type": "object",
+          "properties": {
+            "attempts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "backoff": {
+              "enum": [
+                "exponential",
+                "fixed"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "fallback": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modelTarget"
+          }
+        }
+      },
+      "required": [
+        "gateway",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_steps": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 100
+        },
+        "on_limit": {
+          "$ref": "#/$defs/limitAction"
+        },
+        "timeout": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "$ref": "#/$defs/duration",
+              "description": "Active execution time. Default 10m."
+            },
+            "step": {
+              "$ref": "#/$defs/duration",
+              "description": "Default step timeout. Default 60s."
+            },
+            "wall": {
+              "$ref": "#/$defs/duration",
+              "description": "Including paused time. Default 30d."
+            }
+          },
+          "additionalProperties": false
+        },
+        "on_timeout": {
+          "$ref": "#/$defs/limitAction"
+        }
+      },
+      "additionalProperties": false
+    },
+    "checkpoints": {
+      "type": "object",
+      "properties": {
+        "store": {
+          "enum": [
+            "memory",
+            "sqlite",
+            "host"
+          ],
+          "default": "memory"
+        },
+        "path": {
+          "type": "string"
+        },
+        "retention": {
+          "$ref": "#/$defs/duration"
+        }
+      },
+      "additionalProperties": false
+    },
+    "toolContract": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/typeExpr"
+        },
+        "output": {
+          "$ref": "#/$defs/typeExpr"
+        },
+        "side_effects": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ],
+      "additionalProperties": false
+    },
+    "requires": {
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/identifier"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/toolContract"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
