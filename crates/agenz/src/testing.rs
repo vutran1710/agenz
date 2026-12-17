@@ -444,9 +444,10 @@ pub async fn run_test_file(path: &Path) -> TestReport {
             };
         }
     };
-    let failures = run_test(&tf).await;
+    let name = tf.name.clone();
+    let failures = run_test_timed(tf).await;
     TestReport {
-        name: tf.name.clone(),
+        name,
         file,
         outcome: if failures.is_empty() { Outcome::Passed } else { Outcome::Failed },
         failures,
@@ -456,6 +457,24 @@ pub async fn run_test_file(path: &Path) -> TestReport {
 
 fn file_stem(p: &Path) -> String {
     p.file_name().and_then(|s| s.to_str()).unwrap_or("?").to_string()
+}
+
+/// Run a test on its own runtime. Mocked tests (`live: false`) run on a paused Tokio
+/// clock: mock delays and every engine deadline are virtual, so timing tests are exact
+/// and fast however loaded the machine is. Time auto-advances only when every task is
+/// idle (and not while a blocking call, such as sqlite, is in progress). Live tests
+/// talk to real services and keep real time.
+pub async fn run_test_timed(tf: TestFile) -> Vec<String> {
+    if tf.live {
+        return run_test(&tf).await;
+    }
+    let task = tokio::task::spawn_blocking(move || {
+        match tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build() {
+            Ok(rt) => rt.block_on(run_test(&tf)),
+            Err(e) => vec![format!("cannot start the test runtime: {e}")],
+        }
+    });
+    task.await.unwrap_or_else(|e| vec![format!("test task panicked: {e}")])
 }
 
 /// Run one test file. Returns the failures (empty when it passes).

@@ -22,7 +22,8 @@ thiserror.workspace = true
 indexmap.workspace = true
 async-trait.workspace = true
 futures.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
+# `test-util`: the test runner runs mocked tests on a paused clock (testing::run_test_timed).
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "fs", "test-util"] }
 tokio-util.workspace = true
 regex.workspace = true
 tracing.workspace = true

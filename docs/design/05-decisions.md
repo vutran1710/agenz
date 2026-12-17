@@ -321,3 +321,6 @@ carrying the `paused` result.
   only; `state` is read from the stored checkpoint.
 - Invalid fixtures may use `# expect: Code` without a path (any path matches) and
   `# skip: reason`.
+- Mocked tests (`live: false`) run on their own current-thread runtime with a paused
+  clock: mock delays and every engine deadline are virtual, so timing tests are exact on
+  any machine. Live tests keep real time.

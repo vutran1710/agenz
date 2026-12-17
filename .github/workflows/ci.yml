@@ -81,8 +81,18 @@ jobs:
           npm run build
           npm run typecheck
           npm test
-      - name: Rust tests
-        run: cargo test -p agenz-node
+
+  node-rust:
+    # The addon's Rust unit tests link against Node-API symbols that only Node provides.
+    # macOS resolves them lazily (`-undefined dynamic_lookup`); Linux binds test
+    # binaries eagerly, so these run on macOS.
+    name: TypeScript binding (Rust unit tests)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p agenz-node
 
   semver:
     name: Public API stability
