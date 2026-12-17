@@ -1,0 +1,37 @@
+# on_error: collect waits for every branch and writes one Result per branch, in
+# branch order: { Ok: <branch result> } or { Err: { kind, message, step } }. A
+# branch's result is the step value of the step that finishes it (D-1).
+agenz: 1
+name: shipping-quotes
+types:
+  Quote: { carrier: string, price: number }
+inputs:
+  parcel_kg: number
+outputs:
+  quotes: json
+state:
+  quotes: json
+requires:
+  tools:
+    quote_dhl:
+      input: { kg: number }
+      output: Quote
+    quote_ups:
+      input: { kg: number }
+      output: Quote
+entry: gather
+steps:
+  gather:
+    type: parallel
+    branches: [dhl, ups]
+    join: all
+    on_error: collect
+    output: $quotes
+  dhl:
+    type: tool
+    tool: quote_dhl
+    input: { kg: $input.parcel_kg }
+  ups:
+    type: tool
+    tool: quote_ups
+    input: { kg: $input.parcel_kg }

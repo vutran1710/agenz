@@ -1,0 +1,17 @@
+# write, review, gate x2, then write and review a 3rd time; the 3rd entry into
+# gate hits max_visits (2) and on_limit: end stops the run. `drafts` is computed
+# from state; `approved_by` is not, so it is absent from `partial`.
+agent: ../agents/18-loop-end.agenz.yaml
+input: { topic: "the new office hours" }
+mock:
+  sequences:
+    write: [d1, d2, d3]
+  steps:
+    review: { approved: false, reviewer: maria }
+expect:
+  status: stopped
+  stopped_by: "loop:gate"
+  partial: { drafts: [d1, d2, d3] }
+  visits: { write: 3, review: 3, gate: 2 }
+  steps: 8
+  not_visited: [sign_off]

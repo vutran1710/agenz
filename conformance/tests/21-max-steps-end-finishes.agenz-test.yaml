@@ -1,0 +1,12 @@
+agent: ../agents/21-max-steps-end.agenz.yaml
+input: { start: p0 }
+mock:
+  tool_sequences:
+    fetch_page:
+      - { cursor: p1, has_more: true }
+      - { cursor: p2, has_more: false }
+expect:
+  status: completed
+  output: { page: { cursor: p2, has_more: false } }
+  steps: 4
+  stopped_by: null

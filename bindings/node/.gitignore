@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build outputs: `npm run build` regenerates all of them.
+/native/
+/dist/
+*.node
+/target/
+
+# Test and tool leftovers
+*.tsbuildinfo
+coverage/
+*.db
+*.db-wal
+*.db-shm

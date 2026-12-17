@@ -1,0 +1,20 @@
+# No answer: the mock hook defers and the run pauses with the ask pending.
+# Resuming with an answer finishes the run.
+agent: ../agents/34-ask-refund.agenz.yaml
+input: { order_id: A-17, amount: 40 }
+mock:
+  tools:
+    issue_refund: { amount: 40, refund_id: r-1 }
+expect:
+  status: paused
+  pending: [review.on.ask]
+  not_visited: [full_refund, partial_refund, declined]
+  events: [run_started, step_started, ask_pending, run_ended]
+then:
+  - answers:
+      review.on.ask: { Reject: { reason: "duplicate order" } }
+    expect:
+      status: completed
+      visited: [declined]
+      not_visited: [full_refund, partial_refund]
+      output: { status: "declined: duplicate order", refunded: 0 }

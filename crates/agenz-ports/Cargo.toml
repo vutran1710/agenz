@@ -1,0 +1,17 @@
+[package]
+name = "agenz-ports"
+description = "Agenz ports: the traits the engine calls out through, and the Cx context"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+agenz-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+indexmap.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+tokio-util.workspace = true

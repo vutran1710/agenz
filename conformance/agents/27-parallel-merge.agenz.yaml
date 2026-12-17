@@ -1,0 +1,48 @@
+# Buffered branch writes merged at the join through each field's reducer:
+# set, sum, max, min and map<string, sum<int>> from several branches; `log`
+# (list) from one branch only. Custom-step writes are not known at load time, so
+# two branches writing the non-commutative `note` fail the step at run time.
+agenz: 1
+name: multi-source-search
+inputs:
+  query: string
+outputs:
+  seen: list<string>
+  hits: int
+  best: number
+  cheapest: number
+state:
+  seen: set<string>
+  hits: sum<int>
+  best: max<number>
+  cheapest: min<number>
+  per_source: map<string, sum<int>>
+  log: list<string>
+  note: string
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: search
+steps:
+  search:
+    type: parallel
+    branches: [search_web, search_docs, search_tickets]
+    join: all
+  search_web:
+    type: llm
+    model: fast
+    prompt: "Best web result id for {{ $input.query }}"
+    output: $seen
+    next: score_web
+  score_web:
+    type: custom
+    handler: score_web
+  search_docs:
+    type: custom
+    handler: search_docs
+  search_tickets:
+    type: custom
+    handler: search_tickets

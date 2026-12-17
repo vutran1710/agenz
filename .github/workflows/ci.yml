@@ -1,0 +1,100 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --exclude agenz-py --exclude agenz-node
+      - run: cargo test --workspace --exclude agenz-py --exclude agenz-node
+
+  layers:
+    name: Crate layers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/check_layers.py
+
+  conformance:
+    name: Conformance suite (CLI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p agenz-cli
+      - run: target/debug/agenz test conformance/ examples/
+      - run: target/debug/agenz validate conformance/agents/*.agenz.yaml --lenient-env
+
+  python:
+    name: Python binding
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v5
+      - name: Build and test (pytest)
+        working-directory: bindings/python
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python maturin "pytest>=8" "pytest-asyncio>=0.24"
+          . .venv/bin/activate
+          maturin develop
+          pytest -q
+      - name: Rust tests
+        run: PYO3_PYTHON=$PWD/bindings/python/.venv/bin/python cargo test -p agenz-py
+
+  node:
+    name: TypeScript binding
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and test (vitest)
+        working-directory: bindings/node
+        run: |
+          npm ci
+          npm run build
+          npm run typecheck
+          npm test
+      - name: Rust tests
+        run: cargo test -p agenz-node
+
+  semver:
+    name: Public API stability
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-semver-checks --locked
+      - run: >-
+          cargo semver-checks
+          --package agenz-model --package agenz-ports --package agenz
+          --baseline-rev ${{ github.event.pull_request.base.sha }}

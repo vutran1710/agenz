@@ -1,0 +1,7 @@
+# $env.AGENZ_TEST_REGION is unset and has no `??` default: EvalError::Missing.
+# The gateway's `api_key` has a default, so the agent still loads.
+agent: ../agents/42-env.agenz.yaml
+input: {}
+expect:
+  status: failed
+  error: { kind: eval, step: report }

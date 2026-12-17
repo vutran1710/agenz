@@ -1,0 +1,43 @@
+# expect: Parse @ steps.route
+# expect: Parse @ steps.route.descriptions
+#
+# `min_confidence` needs `on_low_confidence` (and the reverse), and every variant
+# of `classes` needs a description.
+agenz: 1
+name: support-router
+types:
+  Route: billing | tech | other
+inputs:
+  message: string
+outputs:
+  queue: string
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: route
+steps:
+  route:
+    type: classify
+    model: fast
+    input: $input.message
+    classes: Route
+    descriptions:
+      billing: "Charges, refunds, invoices"
+      tech: "Bugs, errors, how-to"
+    min_confidence: 0.7
+    cases:
+      billing: billing_queue
+      tech: tech_queue
+      other: other_queue
+  billing_queue:
+    type: end
+    output: { queue: billing }
+  tech_queue:
+    type: end
+    output: { queue: tech }
+  other_queue:
+    type: end
+    output: { queue: other }

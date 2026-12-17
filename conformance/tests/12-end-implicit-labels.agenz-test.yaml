@@ -1,0 +1,14 @@
+# The implicit end is not a step: two step executions.
+agent: ../agents/12-end-implicit.agenz.yaml
+input: { ticket: "I reset my password and now I cannot log in." }
+mock:
+  steps:
+    summarize: "Login fails after password reset"
+    label: auth
+expect:
+  status: completed
+  output:
+    summary: "Login fails after password reset"
+    labels: [auth]
+  steps: 2
+  stopped_by: null

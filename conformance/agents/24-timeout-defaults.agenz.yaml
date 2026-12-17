@@ -1,0 +1,34 @@
+# Steps without their own timeout use limits.timeout.step and limits.on_timeout.
+agenz: 1
+name: slow-writer
+inputs:
+  topic: string
+outputs:
+  outline: string
+  draft: string
+state:
+  outline: string
+  draft: string
+limits:
+  timeout:
+    step: 100ms
+  on_timeout: end
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  writer: { gateway: local, model: mock-writer }
+entry: outline
+steps:
+  outline:
+    type: llm
+    model: writer
+    prompt: "Outline an article about {{ $input.topic }}."
+    output: $outline
+    next: draft
+  draft:
+    type: llm
+    model: writer
+    prompt: "Write it from this outline: {{ $outline }}"
+    output: $draft

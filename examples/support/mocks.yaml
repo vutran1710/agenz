@@ -1,0 +1,8 @@
+# Mocks for `agenz run --mocks`: model steps and tools. Asks are prompted in the terminal.
+steps:
+  route: billing
+  answer: "You were charged twice; we refunded the duplicate charge."
+  critique: { pass: true, notes: "ok" }
+tools:
+  lookup_invoice: { amount: 40, status: paid }
+  open_ticket: { ticket_id: T-1 }

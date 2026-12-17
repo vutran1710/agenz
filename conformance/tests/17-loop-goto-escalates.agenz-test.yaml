@@ -1,0 +1,17 @@
+# check runs 3 times. The 4th answer/critique round still runs; the 4th entry
+# into check goes to escalate instead, so check stays at 3 visits.
+# answer 4 + critique 4 + check 3 + escalate 1 = 12 step executions.
+agent: ../agents/17-loop-goto.agenz.yaml
+input: { question: "What is our refund window?" }
+mock:
+  steps:
+    answer: "a draft"
+    critique: { pass: false, notes: "still no source" }
+expect:
+  status: completed
+  output: { reply: "A specialist will follow up.", escalated: true }
+  visits: { answer: 4, critique: 4, check: 3, escalate: 1 }
+  steps: 12
+  visited: [check, answer, critique, escalate]
+  not_visited: [done]
+  stopped_by: null

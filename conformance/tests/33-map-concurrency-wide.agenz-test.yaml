@@ -1,0 +1,19 @@
+# Three 200ms fetches with max_concurrency 3 finish in ~200ms, inside 400ms.
+agent: ../agents/33-map-concurrency.agenz.yaml
+input:
+  serial: false
+  urls: ["https://example.com/1", "https://example.com/2", "https://example.com/3"]
+mock:
+  tools:
+    fetch_url: { body: "<html>ok</html>" }
+  delays:
+    fetch_url: 200ms
+expect:
+  status: completed
+  output:
+    pages:
+      - { body: "<html>ok</html>" }
+      - { body: "<html>ok</html>" }
+      - { body: "<html>ok</html>" }
+  visits: { fetch_wide: 1, fetch_one: 3 }
+  not_visited: [fetch_serial]

@@ -1,0 +1,26 @@
+[package]
+name = "agenz-tools"
+description = "Agenz Host built from configuration (server mode): HTTP tools and handlers, MCP tools, defer and webhook hooks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+agenz-model.workspace = true
+agenz-ports.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+indexmap.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+eventsource-stream.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }
+axum.workspace = true
+rstest.workspace = true

@@ -1,0 +1,19 @@
+# export, more, export, more (4). The 5th execution would exceed max_steps:
+# control jumps to save_progress, which runs (5th). notify would be the 6th and
+# hits max_steps again, which fails the run (D-19).
+agent: ../agents/22-max-steps-goto.agenz.yaml
+input: { job: nightly }
+mock:
+  tools:
+    export_batch: { done: false, next_offset: 50 }
+    save_checkpoint: "saved at 50"
+    notify_owner: "owner notified"
+expect:
+  status: failed
+  error: { kind: limit }
+  stopped_by: max_steps
+  visited: [export, more, export, more, save_progress]
+  not_visited: [notify]
+  visits: { export: 2, more: 2, save_progress: 1 }
+  steps: 5
+  state: { report: "saved at 50" }

@@ -1,0 +1,19 @@
+[package]
+name = "agenz-expr"
+description = "Agenz expressions: a type-checked CEL subset with $ references, and minijinja templates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+agenz-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+indexmap.workspace = true
+minijinja.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true

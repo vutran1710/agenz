@@ -1,0 +1,17 @@
+# The last element of a sequence repeats for later visits and calls.
+agent: ../agents/14-reducers-output.agenz.yaml
+input: { topic: "heat pumps" }
+mock:
+  sequences:
+    draft: ["only draft"]
+  tool_sequences:
+    score_draft: [0.7]
+    estimate_cost: [3, 5]
+    count_tokens: [10]
+expect:
+  status: completed
+  output:
+    drafts: ["only draft", "only draft", "only draft"]
+    best: 0.7
+    cheapest: 3
+    tokens: 30

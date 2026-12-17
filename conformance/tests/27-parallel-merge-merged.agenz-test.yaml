@@ -1,0 +1,33 @@
+# seen: {web-3} + {kb-2, kb-1} + {kb-1, t-7} in canonical order; hits 2+1+3;
+# best max(0.7, 0.9, 0.4); cheapest min(12.5, 30, 8); per_source sums per key.
+agent: ../agents/27-parallel-merge.agenz.yaml
+input: { query: "reset 2fa" }
+mock:
+  steps:
+    search_web: web-3
+  handlers:
+    score_web: { hits: 2, best: 0.7, cheapest: 12.5, per_source: { web: 2 } }
+    search_docs:
+      seen: [kb-2, kb-1]
+      hits: 1
+      best: 0.9
+      cheapest: 30
+      per_source: { docs: 1 }
+      log: "docs searched"
+    search_tickets:
+      seen: [kb-1, t-7]
+      hits: 3
+      best: 0.4
+      cheapest: 8
+      per_source: { tickets: 3, web: 1 }
+expect:
+  status: completed
+  output:
+    seen: [kb-1, kb-2, t-7, web-3]
+    hits: 6
+    best: 0.9
+    cheapest: 8
+  state:
+    per_source: { docs: 1, tickets: 3, web: 3 }
+    log: ["docs searched"]
+  steps: 5

@@ -1,0 +1,12 @@
+agent: ../agents/35-ask-custom.agenz.yaml
+input: { ticket_id: T-303 }
+expect:
+  status: paused
+  pending: [handle.on.ask]
+then:
+  - answers:
+      handle.on.ask: approve
+    expect:
+      status: completed
+      visited: [approve_ticket]
+      output: { action: approved, note: "" }

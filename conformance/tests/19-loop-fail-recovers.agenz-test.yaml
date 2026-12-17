@@ -1,0 +1,13 @@
+agent: ../agents/19-loop-fail.agenz.yaml
+input: { account_id: acc-9 }
+mock:
+  tool_sequences:
+    push_changes:
+      - { ok: false, synced: 0 }
+      - { ok: true, synced: 12 }
+expect:
+  status: completed
+  output: { sync: { ok: true, synced: 12 } }
+  visits: { push: 2, check: 2 }
+  steps: 4
+  stopped_by: null

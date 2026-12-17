@@ -1,0 +1,54 @@
+# llm steps that may call host tools. In tests the mock replaces the step's final
+# value, so tool rounds are not exercised here (see README, coverage gaps).
+agenz: 1
+name: order-assistant
+inputs:
+  message: string
+  order_id: string
+outputs:
+  reply: string
+  summary: { order_id: string, refundable: bool }
+state:
+  reply: string
+  summary: { order_id: string, refundable: bool }
+requires:
+  tools:
+    lookup_order:
+      description: "Fetch an order by id"
+      input: { order_id: string }
+      output: { status: string, total: number }
+    lookup_policy:
+      description: "Fetch the policy text for a topic"
+      input: { topic: string }
+      output: { text: string }
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  smart:
+    gateway: local
+    model: mock-smart
+    params: { temperature: 0.2, max_tokens: 512 }
+    timeout: 45s
+    retry: { attempts: 2, backoff: exponential }
+    fallback:
+      - { gateway: local, model: mock-smart-backup }
+entry: investigate
+steps:
+  investigate:
+    type: llm
+    model: smart
+    system: "Check the order with the tools before answering."
+    prompt: "Customer says: {{ $input.message }} (order {{ $input.order_id }})"
+    tools: [lookup_order, lookup_policy]
+    max_tool_rounds: 3
+    output: $reply
+    next: summarize
+  summarize:
+    type: llm
+    model: smart
+    prompt: "Summarize for the ledger: {{ $reply }}"
+    tools: [lookup_order]
+    response: { order_id: string, refundable: bool }
+    output: $summary

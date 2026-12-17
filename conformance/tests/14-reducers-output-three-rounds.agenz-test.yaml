@@ -1,0 +1,20 @@
+# gate reads $run.visits.gate = 1, 2, 3: two loops back, then end.
+# 5 steps x 3 rounds = 15 step executions.
+agent: ../agents/14-reducers-output.agenz.yaml
+input: { topic: "solar panels" }
+mock:
+  sequences:
+    draft: [v1, v2, v3]
+  tool_sequences:
+    score_draft: [0.4, 0.9, 0.6]
+    estimate_cost: [12.5, 8, 9.75]
+    count_tokens: [120, 80, 100]
+expect:
+  status: completed
+  output:
+    drafts: [v1, v2, v3]
+    best: 0.9
+    cheapest: 8
+    tokens: 300
+  visits: { draft: 3, score: 3, cost: 3, tally: 3, gate: 3 }
+  steps: 15

@@ -1,0 +1,31 @@
+# match on a bool expression (cases `true` and `false`), with `output:` storing
+# the matched value (D-8).
+agenz: 1
+name: refund-gate
+inputs:
+  amount: number
+  tier: string
+outputs:
+  decision: string
+  needs_review: bool
+state:
+  needs_review: bool
+entry: gate
+steps:
+  gate:
+    type: match
+    on: '$input.amount > 100 && $input.tier != "vip"'
+    output: $needs_review
+    cases:
+      true: manual_review
+      false: auto_approve
+  manual_review:
+    type: end
+    output:
+      decision: "manual review"
+      needs_review: $needs_review
+  auto_approve:
+    type: end
+    output:
+      decision: auto
+      needs_review: $needs_review

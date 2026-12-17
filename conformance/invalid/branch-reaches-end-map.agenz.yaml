@@ -1,0 +1,26 @@
+# expect: BranchReachesEnd @ steps.summarize_one
+#
+# A map body must not reach `end` either. Reported at the body step whose `next`
+# leads to `end`.
+agenz: 1
+name: doc-summaries
+inputs:
+  docs: list<string>
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: each
+steps:
+  each:
+    type: map
+    over: $input.docs
+    as: $doc
+    do: summarize_one
+  summarize_one:
+    type: llm
+    model: fast
+    prompt: "Summarize: {{ $doc }}"
+    next: end

@@ -1,0 +1,11 @@
+# `notes` is required by `response`.
+agent: ../agents/02-llm-structured.agenz.yaml
+input:
+  question: "Can I return opened items?"
+  draft: "Yes."
+mock:
+  steps:
+    critique: { pass: true }
+expect:
+  status: failed
+  error: { kind: invalid_output, step: critique }

@@ -1,0 +1,19 @@
+# expect: ReturnWithoutCall @ steps.greet
+#
+# `greet` is reached from `entry` with an empty call stack.
+agenz: 1
+name: lost-return
+inputs:
+  name: string
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+steps:
+  greet:
+    type: llm
+    model: fast
+    prompt: "Say hi to {{ $input.name }}"
+    next: return

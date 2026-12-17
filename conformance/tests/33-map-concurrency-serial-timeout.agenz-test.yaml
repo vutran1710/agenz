@@ -1,0 +1,15 @@
+# max_concurrency 1 runs the fetches one at a time (~600ms), past the map's
+# 400ms group timeout. The map never wrote `pages`, which reads as its identity [].
+agent: ../agents/33-map-concurrency.agenz.yaml
+input:
+  serial: true
+  urls: ["https://example.com/1", "https://example.com/2", "https://example.com/3"]
+mock:
+  tools:
+    fetch_url: { body: "<html>ok</html>" }
+  delays:
+    fetch_url: 200ms
+expect:
+  status: stopped
+  stopped_by: "timeout:fetch_serial"
+  partial: { pages: [] }

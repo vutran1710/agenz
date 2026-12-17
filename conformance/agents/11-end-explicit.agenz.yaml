@@ -1,0 +1,50 @@
+# Explicit end steps. `done` omits `output`: the single declared output `reply`
+# names a state field. `delayed` builds the output with an expression.
+agenz: 1
+name: shipping-reply
+types:
+  Shipment: { eta: string, shipped: bool }
+inputs:
+  order_id: string
+outputs:
+  reply: string
+state:
+  shipment: Shipment
+  reply: string
+requires:
+  tools:
+    track_order:
+      input: { order_id: string }
+      output: Shipment
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: track
+steps:
+  track:
+    type: tool
+    tool: track_order
+    input: { order_id: $input.order_id }
+    output: $shipment
+    next: compose
+  compose:
+    type: llm
+    model: fast
+    prompt: "Write a one-line status for order {{ $input.order_id }}."
+    output: $reply
+    next: check
+  check:
+    type: match
+    on: $shipment.shipped
+    cases:
+      true: done
+      false: delayed
+  done:
+    type: end
+  delayed:
+    type: end
+    output:
+      reply: '"Delayed until " + $shipment.eta + ". " + $reply'

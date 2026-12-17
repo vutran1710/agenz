@@ -1,0 +1,15 @@
+# The built-in `openrouter` gateway reads OPENROUTER_API_KEY; the test supplies
+# it so loading never depends on the machine's environment. The model is mocked.
+agent: ../agents/01-minimal.agenz.yaml
+input: { name: Ada }
+env: { OPENROUTER_API_KEY: test-key-unused }
+mock:
+  steps:
+    greet: "Hi Ada!"
+expect:
+  status: completed
+  output: { result: "Hi Ada!" }
+  steps: 1
+  visits: { greet: 1 }
+  stopped_by: null
+  events: [run_started, step_started, step_ended, run_ended]

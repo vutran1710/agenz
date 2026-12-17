@@ -1,0 +1,25 @@
+# expect: NonExhaustiveMatch @ steps.decide.cases
+#
+# `Escalate` has no case and there is no `_`.
+agenz: 1
+name: claim-decision
+types:
+  Decision: "Approve | Reject { reason: string } | Escalate { to: string }"
+inputs:
+  decision: Decision
+outputs:
+  status: string
+entry: decide
+steps:
+  decide:
+    type: match
+    on: $input.decision
+    cases:
+      Approve: approved
+      Reject: rejected
+  approved:
+    type: end
+    output: { status: approved }
+  rejected:
+    type: end
+    output: { status: rejected }

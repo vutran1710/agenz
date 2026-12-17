@@ -1,0 +1,23 @@
+# expect: MissingHook @ steps.confirm.on
+#
+# The ask has no `via` and the agent has no `human_hook`.
+agenz: 1
+name: release-gate
+types:
+  Confirm: ship | hold
+outputs:
+  shipped: bool
+entry: confirm
+steps:
+  confirm:
+    type: match
+    on: ask("Ship the release?", Confirm)
+    cases:
+      ship: shipped
+      hold: held
+  shipped:
+    type: end
+    output: { shipped: true }
+  held:
+    type: end
+    output: { shipped: false }

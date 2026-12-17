@@ -1,0 +1,11 @@
+agent: ../agents/23-step-timeout.agenz.yaml
+input: { mode: fallback }
+mock:
+  tools:
+    fetch_rates: { eur: 1.17, usd: 1.27 }
+    cached_rates: { eur: 1.15, usd: 1.25 }
+expect:
+  status: completed
+  output: { mode: fallback, rates: { eur: 1.17, usd: 1.27 } }
+  not_visited: [use_cached]
+  stopped_by: null

@@ -1,0 +1,139 @@
+# A support agent: classify the message, draft an answer, self-critique in a bounded
+# loop, then ask a person how to handle the case. Run it with
+#   agenz test examples/support/tests
+#   agenz run examples/support/support.agenz.yaml --mocks examples/support/mocks.yaml \
+#       -i message="I was charged twice" -i customer_id=c1
+agenz: 1
+name: support-answer
+version: 1.0.0
+description: Answers support messages, with a human deciding how to handle each case.
+
+inputs: { message: string, customer_id: string }
+outputs: { reply: string, tags: list<string> }
+
+types:
+  Route: billing | tech | other
+  Critique: { pass: bool, notes: string }
+  Decision: |
+    | Approve
+    | Reject   { reason: string }
+    | Escalate { to: string }
+
+state:
+  route: Route
+  answer: string
+  critique: Critique
+  decision: Decision
+  tags: set<string>
+  reply: string
+
+# No `gateways` block: `openrouter` resolves to the built-in gateway (OPENROUTER_API_KEY).
+models:
+  smart:
+    gateway: openrouter
+    model: anthropic/claude-sonnet-5-5
+    timeout: 45s
+    retry: { attempts: 2, backoff: exponential }
+    fallback:
+      - { gateway: openrouter, model: openai/gpt-5.2 }
+  fast: { gateway: openrouter, model: anthropic/claude-haiku-5-5 }
+
+limits:
+  max_steps: 50
+  timeout: { run: 5m, step: 60s }
+
+checkpoints: { store: sqlite, path: runs.db, retention: 30d }
+human_hook: cli
+
+requires:
+  tools:
+    lookup_invoice:
+      description: "Fetch the customer's latest invoice"
+      input: { customer_id: string }
+      output: { amount: number, status: string }
+    open_ticket:
+      description: "Open a ticket for another team"
+      input: { team: string, summary: string }
+      output: { ticket_id: string }
+      side_effects: true
+
+entry: route
+steps:
+  route:
+    type: classify
+    model: fast
+    input: $input.message
+    classes: Route
+    descriptions:
+      billing: "Charges, refunds, invoices"
+      tech: "Bugs, errors, how-to questions"
+      other: "Anything else"
+    min_confidence: 0.6
+    on_low_confidence: unsure
+    output: $route
+    cases:
+      billing: answer
+      tech: answer
+      other: unsure
+
+  answer:
+    type: llm
+    model: smart
+    system: "You are a support agent. Use the tools to check facts before answering."
+    prompt: |
+      Customer {{ $input.customer_id }} writes ({{ $route }}):
+      {{ $input.message }}
+      {% if $critique %}Fix this in your new draft: {{ $critique.notes }}{% endif %}
+    tools: [lookup_invoice]
+    max_tool_rounds: 3
+    output: $answer
+    next: critique
+
+  critique:
+    type: llm
+    model: fast
+    prompt: "Is this reply accurate, polite and complete? {{ $answer }}"
+    response: Critique
+    output: $critique
+    next: check
+
+  check:
+    type: match
+    on: $critique.pass
+    cases:
+      true: decide
+      false: answer
+    loop:
+      max_visits: 3
+      on_limit: decide
+
+  decide:
+    type: match
+    on: 'ask("Send this reply to {{ $input.customer_id }}? {{ $answer }}", Decision, timeout: 24h)'
+    output: $decision
+    cases:
+      Approve: approved
+      Reject: rejected
+      Escalate: { call: escalate, then: escalated }
+
+  approved:
+    type: end
+    output: { reply: $answer, tags: [answered] }
+
+  rejected:
+    type: end
+    output: { reply: '"Sorry, we cannot help with this: " + $decision.reason', tags: [rejected] }
+
+  escalate:
+    type: tool
+    tool: open_ticket
+    input: { team: $decision.to, summary: $input.message }
+    next: return
+
+  escalated:
+    type: end
+    output: { reply: "We passed your message to the right team.", tags: [escalated] }
+
+  unsure:
+    type: end
+    output: { reply: "Could you tell us a bit more?", tags: [needs_info] }

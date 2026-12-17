@@ -1,0 +1,11 @@
+/target/
+**/node_modules/
+**/.venv/
+**/__pycache__/
+*.pyc
+*.so
+*.node
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

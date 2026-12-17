@@ -1,0 +1,323 @@
+# 05 — Decisions: spec gaps, ambiguities and open questions
+
+Each entry says what the spec leaves open and what v1 does. Entries marked **(review)**
+are judgment calls the spec owner should confirm; the rest follow directly from the spec's
+intent.
+
+## Spec open questions
+
+**D-1 Map/parallel body result (open question 1).** A body's result is the *step value* of
+the step that finishes the body (the one that `return`s or has no `next`). Every step kind
+has a step value: `llm` → reply text or parsed `response`; `classify` → the variant;
+`match` → the matched value; `tool` → tool output; `custom` → `null`; `parallel`/`map` →
+their result list. The finishing step needs no `output:`. Why not `output: $field` by
+convention: every field written inside a map body is written by every branch, so it must
+be commutative — a `last<T>` result field would fail `NonCommutativeParallel`. Why not
+`result: $field`: same problem. **(review)**
+
+**D-2 Per-step checkpoints (open question 2).** Always on for non-memory stores in v1, as
+the spec says. The engine has a `persist_every_step` option (default true) so that making
+it configurable later is a YAML change only.
+
+**D-3 Cloudflare / OpenRouter fields (open question 3).** Pinned in 04-protocols from the
+providers' current docs.
+
+**D-4 Non-LLM classifiers (open question 4).** Deferred to v2; `classify` is LLM-only and
+requires the `json_schema` capability.
+
+## Language
+
+**D-5 Literal vs expression in value positions.** In `input:` leaves, `end.output` leaves and
+`ask` default values, a string is a CEL expression if it contains a `$` reference
+(`$` followed by a letter or `_`) or an `ask(` call; a template if it contains `{{`;
+otherwise a literal. `$$` escapes a literal dollar. `when:`/`on:`/`over:` are always CEL.
+
+**D-6 CEL subset divergences.** (a) `$name` is a native token, no rewrite. (b) `int` and
+`number` mix in arithmetic and comparison (result `number`), since LLM JSON does not
+distinguish `1` and `1.0`. (c) `a ?? b` (extension): `b` when `a` is null, unset or
+missing. (d) `is(v, "Variant")` built-in. (e) No `uint`, `bytes`, protobuf messages or
+`type()`.
+
+**D-7 `when:`.** The spec lists `when:` as an expression position but no v1 field uses
+it; it is a reserved key (load error `Parse` if used). Conditions use `match` on a `bool`.
+**(review)**
+
+**D-8 `match` may have `output:`.** Needed so the answer of `match on: ask(...)`
+(e.g. the `Partial` payload filled by a person) can be stored and read by the case target.
+Optional; it writes the matched value through the field's reducer.
+
+**D-9 Payload narrowing.** `$decision.reason` type-checks only where a forward dataflow
+analysis proves `$decision` is the `Reject` variant on every path: entering a `match` case
+narrows its `on` field; any step that may write the field (an `output:` to it, a `custom`
+step, a fork writing it) kills the narrowing; joins intersect.
+
+**D-10 Implicit outputs.** If `outputs` is omitted, the agent's output is
+`{ result: <step value of the last executed step> }` typed `json`, so the minimal `hello`
+agent returns its greeting. If `outputs` is declared, an implicit `end` (no `next`) uses
+the state fields of the same names; a missing one is `OutputsMismatch`. **(review)**
+
+**D-11 `llm` prompt composition.** User message = rendered `prompt`; if `input` is also
+set its value is appended after a blank line (strings as-is, others as compact JSON); with
+only `input`, the input is the message. `system` becomes the system message.
+
+**D-12 Write shapes for collections.** `list<T>` and `set<T>` accept one `T` (append/add)
+or a `list<T>` (extend/union). Statically decided from the writer's type; dynamically for
+`custom` patches (array ⇒ extend). Documented because the spec only says "append".
+
+**D-13 Unset reads.** Reading an unset non-optional field is `EvalError::Missing` at run
+time; v1 has no definite-assignment analysis. `$run.visits.<step>` of an unvisited step
+is `0`. `$env.X` in expressions is `string`; missing ⇒ `Missing` (use `??`).
+
+## Human input
+
+**D-14 Custom answers.** With `custom: true`, a custom answer is `{"custom": "<text>"}` for
+`select: one`, and `{"picked": [...], "custom": "<text>"}` for `select: many`. A sum type
+used with `custom: true` must not have a variant named `custom` (`AskOptionsInvalid`).
+
+**D-15 Answers inside forks.** Pending asks have a `key`: the `AskId`, plus `#<branch>` when
+raised inside a `parallel`/`map` branch (`summarize.input.text.ask#3`). `resume` accepts
+the bare `AskId` when it is unambiguous.
+
+**D-16 Multiple asks in one field** get ids `…ask`, `…ask.2`, `…ask.3` in source order.
+Asks are evaluated in a step's *ask phase*, before any side effect, so a step re-executes
+safely on resume. Ask questions are rendered from state, not from other asks' answers.
+
+**D-17 Test-file answers** use JSON-shaped YAML: `handle.on.ask: { Reject: { reason: duplicate } }`
+or `"Approve"` for unit variants (the spec's `Reject { reason: "duplicate" }` is not valid
+YAML in block context).
+
+## Limits
+
+**D-18 Run/wall timeouts** follow `limits.on_timeout` for `fail`/`end`; a step-id target is
+treated as `fail` (no active time is left to run it).
+
+**D-19 `limits.on_limit: <step>`** jumps once; hitting `max_steps` again fails the run.
+`loop.on_limit` defaults to `fail`.
+
+## Host and bindings
+
+**D-20 Registration check timing.** Python decorators (`@support.tool`) register *after*
+`agent(...)` returns, so the check runs when the agent is sealed: on the first
+`run`/`stream`/`resume`, or explicitly with `agent.check()`. `agent(..., tools={...},
+handlers={...}, hooks={...})` registers up front and checks immediately. **(review)**
+
+**D-21 `StateView`** holds state fields and run inputs; bindings expose it as a read-only
+mapping that looks up state first, then inputs (so `state["customer_id"]` works for an
+input, as in the spec's example).
+
+**D-22 Events carry values.** `state_updated.value` and `tool_called.input/output` are
+included because AG-UI's `STATE_DELTA` and tool-call events need them. OpenTelemetry spans
+stay content-free unless `trace_content: true`.
+
+**D-23 Built-in hooks** `cli`, `mock`, `defer` and `webhook` are resolved by the facade
+before host hooks; a host may not register these names.
+
+## Architecture
+
+**D-24 Baseline dependencies.** `serde`, `serde_json`, `thiserror`, `indexmap` are allowed in
+every crate (the spec's "Any crate may also use agenz-model" implies its vocabulary
+types). Tokio/futures/async-trait are allowed in the facade and delivery crates because the
+facade's API is async and bindings own the runtime. Recorded in `layers.toml`. **(review)**
+
+**D-25 `agenz serve`.** The `agenz` binary (agenz-cli) links `agenz-server` as a
+library. That is the only delivery → delivery edge and it is listed explicitly in
+`layers.toml`.
+
+**D-26 Server hooks.** Served agents resolve every hook to `defer` unless the server config
+maps it to a `webhook` (`hooks: { review_queue: { webhook: { url } } }`). Missing tools or
+handlers refuse startup; missing hooks do not.
+
+**D-27 Unknown model capabilities.** Each adapter has a small table of known model
+families; OpenRouter's `/models` metadata is used when reachable at startup. Unknown models
+are assumed capable with an `UnknownModelCaps` warning.
+
+## Decided during implementation
+
+These came up while building the loader, engine, facade, CLI and conformance suite. The
+conformance suite (`conformance/README.md`, "Behaviors the suite pins") tests each of them.
+
+### Control flow and validation
+
+**D-28 Where `return`, `end` and a missing `next` go.** Each step runs in one context.
+
+| Context | `return` | `end` / `next: end` | no `next` |
+|---|---|---|---|
+| main flow | `ReturnWithoutCall` (load error) | ends the run | ends the run |
+| inside a `call` | continues at `then` | ends the run | ends the run |
+| parallel branch / map body | finishes the branch | `BranchReachesEnd` (load error) | finishes the branch |
+| `{call: X}` used as the branch itself | finishes the branch | `BranchReachesEnd` | finishes the branch |
+| a `call` made inside a branch | continues at `then` | `BranchReachesEnd` | finishes the branch |
+
+**D-29 `MissingReturn`.** `{call: X}` without `then` is allowed only as a parallel branch
+or a map `do:`. Elsewhere it is `MissingReturn`. So is `{call: X, then: Y}` where `X` can
+never reach `return`. The diagnostic sits on the step whose `next` makes the call.
+
+**D-30 Which codes cover structural and name problems.**
+- `UnknownField`: undeclared model aliases, gateways or tools, and a config `$env.X`
+  without `?? default` when the variable is unset.
+- `Parse`: unknown keys (`when:` included), wrong node kinds, bad enum values,
+  `on_timeout`/`on_limit` targeting the step itself, `min_confidence` without
+  `on_low_confidence` (or the reverse), and a classify variant without a description.
+- `ReservedName`: step ids `end` and `return`.
+
+**D-31 Top-level `description`.** Accepted as an extension, because A2A Agent Cards and
+`GET /v1/agents` need a description. The spec's key list does not include it, and the JSON
+Schema follows the spec. **(review)**
+
+**D-32 Default model.** A step may omit `model` when the file declares exactly one alias,
+or an alias named `default`.
+
+**D-33 Built-in gateways.** `openrouter`, `anthropic` and `openai` resolve leniently: a
+missing API key does not fail the load. The facade installs an adapter that fails each call
+with a configuration error naming the variable, so agents whose model steps are all mocked
+still run.
+
+**D-34 Map bindings and narrowing.**
+- A map binding (`as: $doc`) is visible only in steps reached exclusively inside that map
+  body (an intersection over contexts).
+- Narrowing (D-9) also applies to a `match` step's `output:` field in its case targets.
+- Narrowing is killed by writes, by `custom` steps and by forks, and reset across `then`
+  edges.
+
+**D-35 D-5 precedence, restated.** A string is an expression when it contains `ask(`, or a
+`$name` reference outside `{{ }}`. Otherwise it is a template when it contains `{{`, and a
+literal otherwise. So `ask("Send to {{ $input.email }}?", $drafts)` is an expression whose
+question is a template.
+
+**D-50 Unset fields in templates.** In a template, an unset state field is *undefined*, as
+in Jinja: `{% if $critique %}…{% endif %}` and `$critique is defined` work before the
+field is first written. Printing it or reading a member still fails with `eval` ("`$critique`
+is not set"). Expressions keep D-13: reading an unset non-optional field is an error, and
+`??` provides a default.
+
+### Counting, limits and timeouts
+
+**D-36 Step accounting.**
+- An explicit `end` step counts in `meta.steps` and in visits. The implicit end does not.
+- A `parallel`/`map` step counts once, plus every step its branches run.
+- `$run.steps` includes the step being executed.
+- A step skipped by `loop.on_limit` does not execute and is not counted. Its visits stay
+  at `max_visits`.
+
+**D-37 D-19, made precise.** When `max_steps` is reached and `limits.on_limit` names a
+step, only that step may run past the limit. The next execution fails with `limit` and
+`stopped_by: max_steps`.
+
+**D-38 `stopped_by`.** Set whenever a limit or timeout ends the run, whether it ends
+`stopped` or `failed`. The values are `max_steps`, `loop:<step>`, `timeout:<step>`,
+`timeout:run`, `timeout:wall` and `cancelled`. It is null on completion, including after an
+`on_limit` or `on_timeout` jump to a step. Cancelling a run stops it (`stopped`,
+`cancelled`), and its `partial` comes from state.
+
+**D-39 Fork limits.**
+- A fork's group timeout is its explicit step `timeout` only, not `limits.timeout.step`.
+- Inside a branch, a loop limit or step timeout whose action is `end` or `fail` fails the
+  branch (a branch cannot end the run). A jump to a step stays inside the branch.
+- `max_steps` hit inside a branch fails the branch.
+- The group and run deadlines belong to the fork. A branch that reaches either stops as
+  cancelled, whichever timer fires first, and the fork applies the group's `on_timeout`
+  (or the run timeout). Only a branch step's own timeout is handled inside the branch.
+
+**D-51 Cancellation reaches the step, then a grace period.**
+- Each step's `Cx.cancel` is a child of its enclosing flow's token: the run's token, or a
+  fork's for a branch. So `join: first`/`at_least`, `fail_fast` and group timeouts cancel
+  the steps still running in other branches; they do not wait for them.
+- On any timeout or cancellation, `Cx.cancel` fires and the step gets `abandon_after`
+  (5 s) to stop. Then it is dropped and its result discarded (spec: Limits and timeouts).
+
+**D-40 Error kinds.**
+
+| Kind | Cause |
+|---|---|
+| `limit` | Loop or `max_steps` failures; too many tool rounds; call depth over 16; `at_least` not reached |
+| `timeout` | Step, run or wall timeouts whose action is `fail` |
+| `host` | A tool, handler or hook failure, or an unregistered one |
+| `invalid_output` | A model or tool result, or a mocked value, that fails its type; a model reply that is not JSON |
+| `eval` | Reading an unset field; a missing `$env` at run time; `match` with no case |
+| `state` | A patch that names an unknown field or fails its type; a bad map key; two branches writing a non-commutative field |
+| `gateway` | A model call that failed after retries and fallbacks |
+
+### Human input
+
+**D-41 Ask phase.**
+- Every ask of a step is requested (hooks called) before the run pauses. `pending` is in
+  the asks' source order, then branch index.
+- On resume, the step re-runs its ask phase. Answers already given hold, and unanswered
+  asks call their hook again.
+- An ask's deadline is fixed when it is first requested and stored in the checkpoint.
+- Once the deadline has passed, `default` is used if there is one. Otherwise the step's
+  `on_timeout` applies.
+- `Engine::tick` continues a paused run without answers, e.g. from a scheduler that checks
+  deadlines.
+
+**D-42 Resume validation.** All answers are validated before any is applied. An unknown key
+or an invalid answer rejects the whole resume (`InvalidAnswer`), and the run stays paused.
+
+### Forks
+
+**D-43 Joins.**
+- Writes from succeeded branches merge in branch order. Writes from failed or cancelled
+  branches (`join: first`/`at_least` cancel the rest) are discarded.
+- A run-time write by two branches to a non-commutative field (possible through `custom`
+  patches) fails with `state`.
+- The run pauses when every branch has either finished or paused. On resume only the
+  paused branches run again.
+
+### Models
+
+**D-44 Retry and fallback.**
+- Each target (the primary, then each fallback) gets `retry.attempts + 1` attempts.
+- A non-retryable error (4xx other than 408/429) ends that target early. Any error except
+  cancellation moves on to the next fallback.
+- Each attempt's timeout is the smaller of the model `timeout` and the step time left.
+- Backoff is `250ms · 2^n` plus up to 25% jitter (`exponential`), or 500 ms (`fixed`).
+  `Retry-After` is honored, capped by the step time left.
+
+**D-45 Tool use and structured output.**
+- A tool error, an unknown tool or invalid arguments go back to the model as an
+  `is_error` tool result, and still emit `tool_called`.
+- More than `max_tool_rounds` rounds fails the step with `limit`.
+- Structured replies are parsed leniently: code fences are stripped, then the outermost
+  `{…}`/`[…]` is tried. The result is type-checked.
+- `classify` asks for `{class, confidence}`. A confidence equal to `min_confidence` is not
+  low.
+
+### Events
+
+**D-46 Order within a step.** `step_started`, then `token`/`tool_called`, then one
+`state_updated` per changed field, then `step_ended`. Branch writes are buffered, so their
+`state_updated` events come at the join. A paused run's stream ends with `run_ended`
+carrying the `paused` result.
+
+### Facade, CLI and tests
+
+**D-47 Facade wiring.**
+- Checkpoints come from the agent's `checkpoints` block unless the host overrides them.
+- `store: host` requires `Checkpoints::Store`.
+- `persist_every_step` is on unless the store is `memory`.
+- Hosts compose in order: registered closures, then hosts in the order added. Built-in
+  hooks resolve before host hooks (D-23).
+- `Agent::cancel` cancels an in-process run through its token and returns its final
+  result; a paused run is stopped in the store.
+- The facade tracks the runs executing in-process. `wait` and `cancel` see them before their
+  first checkpoint (on a memory store, that is the whole run); `get` reads the store only.
+- The reserved-name check (D-23) covers all four built-in hooks, including `defer`, and
+  looks only at hooks the host registered.
+
+**D-48 CLI.**
+- `agenz run` checks registration against the `--mocks` host and fails up front listing
+  unmocked tools and handlers.
+- Asks use mocked answers first, then a terminal prompt. Without a TTY, or on an empty
+  line, the ask defers.
+- `agenz resume` needs `--agent <file>` (a checkpoint stores the agent's name, not its
+  path) and a persistent store.
+- Exit codes: 0 completed or paused, 1 failed, stopped or invalid, 2 usage error.
+
+**D-49 Test runner.**
+- The environment is hermetic: only the test's `env:`, for load-time config and `$env`
+  alike.
+- Every hook is the `mock` hook.
+- `visited`/`not_visited` look at all phases so far; `events` looks at the current phase
+  only; `state` is read from the stored checkpoint.
+- Invalid fixtures may use `# expect: Code` without a path (any path matches) and
+  `# skip: reason`.

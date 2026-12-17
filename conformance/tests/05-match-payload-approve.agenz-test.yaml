@@ -1,0 +1,11 @@
+agent: ../agents/05-match-payload.agenz.yaml
+input: { claim: "Water damage to the kitchen floor" }
+mock:
+  steps:
+    assess: Approve
+expect:
+  status: completed
+  visited: [assess, decide, approved]
+  not_visited: [rejected, escalated]
+  output: { status: approved, detail: "paid in full", approved: true }
+  state: { decision: Approve }

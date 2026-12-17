@@ -1,0 +1,58 @@
+# limits.on_limit: <step> jumps once (D-19). The jump target runs even though
+# max_steps is reached; the next step execution after it fails the run.
+agenz: 1
+name: batch-export
+types:
+  Batch: { done: bool, next_offset: int }
+inputs:
+  job: string
+outputs:
+  report: string
+state:
+  batch: Batch
+  report: string
+limits:
+  max_steps: 4
+  on_limit: save_progress
+requires:
+  tools:
+    export_batch:
+      input: { job: string, offset: int }
+      output: Batch
+    save_checkpoint:
+      input: { job: string, offset: int }
+      output: string
+    notify_owner:
+      input: { message: string }
+      output: string
+entry: export
+steps:
+  export:
+    type: tool
+    tool: export_batch
+    input:
+      job: $input.job
+      offset: '$batch.next_offset ?? 0'
+    output: $batch
+    next: more
+  more:
+    type: match
+    on: $batch.done
+    cases:
+      true: save_progress
+      false: export
+    loop:
+      max_visits: 10
+  save_progress:
+    type: tool
+    tool: save_checkpoint
+    input:
+      job: $input.job
+      offset: $batch.next_offset
+    output: $report
+    next: notify
+  notify:
+    type: tool
+    tool: notify_owner
+    input: { message: $report }
+    output: $report

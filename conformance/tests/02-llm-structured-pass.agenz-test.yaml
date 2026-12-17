@@ -1,0 +1,15 @@
+agent: ../agents/02-llm-structured.agenz.yaml
+input:
+  question: "Can I return opened items?"
+  draft: "Yes, within 30 days with a receipt."
+mock:
+  steps:
+    critique: { pass: true, notes: "Matches the returns policy." }
+expect:
+  status: completed
+  output:
+    verdict: { pass: true, notes: "Matches the returns policy." }
+  state:
+    verdict: { pass: true, notes: "Matches the returns policy." }
+  steps: 1
+  stopped_by: null

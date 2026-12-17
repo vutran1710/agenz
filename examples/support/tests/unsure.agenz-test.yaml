@@ -1,0 +1,10 @@
+agent: ../support.agenz.yaml
+env: { OPENROUTER_API_KEY: test }
+input: { message: "hmm", customer_id: c4 }
+mock:
+  steps: { route: billing }
+  confidence: { route: 0.3 }
+expect:
+  status: completed
+  not_visited: [answer]
+  output: { tags: [needs_info] }

@@ -1,0 +1,13 @@
+agent: ../agents/11-end-explicit.agenz.yaml
+input: { order_id: A-17 }
+mock:
+  tools:
+    track_order: { eta: Friday, shipped: false }
+  steps:
+    compose: "Order A-17 is on its way."
+expect:
+  status: completed
+  visited: [track, compose, check, delayed]
+  not_visited: [done]
+  output: { reply: "Delayed until Friday. Order A-17 is on its way." }
+  steps: 4

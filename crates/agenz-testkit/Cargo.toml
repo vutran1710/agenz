@@ -1,0 +1,18 @@
+[package]
+name = "agenz-testkit"
+description = "Fakes for every Agenz port (tests only)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+agenz-model.workspace = true
+agenz-ports.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+tokio = { workspace = true }
+tokio-util.workspace = true

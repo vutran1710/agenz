@@ -1,0 +1,15 @@
+# fetch_rates takes 300ms against a 100ms step timeout; on_timeout: use_cached
+# jumps there and the run completes normally.
+agent: ../agents/23-step-timeout.agenz.yaml
+input: { mode: fallback }
+mock:
+  tools:
+    fetch_rates: { eur: 1.17, usd: 1.27 }
+    cached_rates: { eur: 1.15, usd: 1.25 }
+  delays:
+    fetch_rates: 300ms
+expect:
+  status: completed
+  visited: [choose, fetch_or_cache, use_cached]
+  output: { mode: fallback, rates: { eur: 1.15, usd: 1.25 } }
+  stopped_by: null

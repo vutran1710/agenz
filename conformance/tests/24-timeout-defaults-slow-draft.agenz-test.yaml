@@ -1,0 +1,14 @@
+# `draft` has no timeout of its own: limits.timeout.step (100ms) applies, and
+# limits.on_timeout (end) stops the run.
+agent: ../agents/24-timeout-defaults.agenz.yaml
+input: { topic: "rainwater tanks" }
+mock:
+  steps:
+    outline: "1. Why 2. Sizing 3. Cost"
+    draft: "Rainwater tanks pay for themselves."
+  delays:
+    draft: 300ms
+expect:
+  status: stopped
+  stopped_by: "timeout:draft"
+  partial: { outline: "1. Why 2. Sizing 3. Cost" }

@@ -1,0 +1,84 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/agenz-model",
+    "crates/agenz-ports",
+    "crates/agenz-expr",
+    "crates/agenz-loader",
+    "crates/agenz-engine",
+    "crates/agenz-gateways",
+    "crates/agenz-tools",
+    "crates/agenz-stores",
+    "crates/agenz",
+    "crates/agenz-cli",
+    "crates/agenz-server",
+    "crates/agenz-testkit",
+    "bindings/python",
+    "bindings/node",
+]
+# The bindings build with maturin / napi; `cargo test` at the root skips them.
+default-members = [
+    "crates/agenz-model",
+    "crates/agenz-ports",
+    "crates/agenz-expr",
+    "crates/agenz-loader",
+    "crates/agenz-engine",
+    "crates/agenz-gateways",
+    "crates/agenz-tools",
+    "crates/agenz-stores",
+    "crates/agenz",
+    "crates/agenz-cli",
+    "crates/agenz-server",
+    "crates/agenz-testkit",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/vutran1710/agenz"
+
+[workspace.dependencies]
+# internal
+agenz-model = { path = "crates/agenz-model", version = "0.1.0" }
+agenz-ports = { path = "crates/agenz-ports", version = "0.1.0" }
+agenz-expr = { path = "crates/agenz-expr", version = "0.1.0" }
+agenz-loader = { path = "crates/agenz-loader", version = "0.1.0" }
+agenz-engine = { path = "crates/agenz-engine", version = "0.1.0" }
+agenz-gateways = { path = "crates/agenz-gateways", version = "0.1.0" }
+agenz-tools = { path = "crates/agenz-tools", version = "0.1.0" }
+agenz-stores = { path = "crates/agenz-stores", version = "0.1.0" }
+agenz = { path = "crates/agenz", version = "0.1.0" }
+agenz-server = { path = "crates/agenz-server", version = "0.1.0" }
+agenz-testkit = { path = "crates/agenz-testkit", version = "0.1.0" }
+
+# baseline
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+thiserror = "2"
+indexmap = { version = "2", features = ["serde"] }
+
+# third-party
+uuid = { version = "1", features = ["v7", "serde"] }
+sha2 = "0.10"
+async-trait = "0.1"
+futures = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+# Parameterized (table-driven) tests, dev-only.
+rstest = { version = "0.29", default-features = false }
+tokio-util = "0.7"
+tokio-stream = "0.1"
+minijinja = { version = "3", features = ["serde", "json", "loop_controls"] }
+regex = "1"
+saphyr = "0.4"
+tracing = "0.1"
+rand = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2"] }
+eventsource-stream = "0.2"
+rusqlite = { version = "0.44", features = ["bundled"] }
+clap = { version = "4", features = ["derive", "env"] }
+glob = "0.3"
+axum = "0.8"
+tower = "0.5"
+tower-http = "0.7"

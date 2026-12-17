@@ -1,0 +1,15 @@
+agent: ../agents/33-map-concurrency.agenz.yaml
+input:
+  serial: true
+  urls: ["https://example.com/1"]
+mock:
+  tools:
+    fetch_url: { body: "<html>ok</html>" }
+  delays:
+    fetch_url: 200ms
+expect:
+  status: completed
+  output:
+    pages:
+      - { body: "<html>ok</html>" }
+  visits: { fetch_serial: 1, fetch_one: 1 }

@@ -1,0 +1,52 @@
+# The spec's critique loop. When `check` would run for the 4th time
+# (max_visits + 1), control goes to `escalate` instead and `check` does not run.
+agenz: 1
+name: critiqued-answer
+inputs:
+  question: string
+outputs:
+  reply: string
+  escalated: bool
+state:
+  answer: string
+  critique: { pass: bool, notes: string }
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  smart: { gateway: local, model: mock-smart }
+entry: answer
+steps:
+  answer:
+    type: llm
+    model: smart
+    prompt: "{{ $input.question }}"
+    output: $answer
+    next: critique
+  critique:
+    type: llm
+    model: smart
+    prompt: "Critique this answer: {{ $answer }}"
+    response: { pass: bool, notes: string }
+    output: $critique
+    next: check
+  check:
+    type: match
+    on: $critique.pass
+    cases:
+      true: done
+      false: answer
+    loop:
+      max_visits: 3
+      on_limit: escalate
+  done:
+    type: end
+    output:
+      reply: $answer
+      escalated: false
+  escalate:
+    type: end
+    output:
+      reply: "A specialist will follow up."
+      escalated: true

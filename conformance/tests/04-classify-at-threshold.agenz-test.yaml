@@ -1,0 +1,14 @@
+# A confidence equal to min_confidence is not below it: the case is taken.
+agent: ../agents/04-classify.agenz.yaml
+input: { message: "Do you have a store in Lyon?" }
+mock:
+  steps:
+    route: other
+    fallback: "We do not have a store in Lyon yet."
+  confidence:
+    route: 0.7
+expect:
+  status: completed
+  visited: [route, fallback]
+  not_visited: [clarify]
+  state: { route: other }

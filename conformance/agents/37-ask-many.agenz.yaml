@@ -1,0 +1,18 @@
+# select: many with min/max, with and without custom. Answers are sets, returned
+# in canonical order. With custom: true the answer is { picked, custom } (D-14).
+# The asks sit in end-step output leaves, so the answers are visible as outputs.
+agenz: 1
+name: ticket-labels
+inputs:
+  subject: string
+  suggested: list<string>
+outputs:
+  labels: json
+  priority: list<string>
+human_hook: mock
+steps:
+  finish:
+    type: end
+    output:
+      labels: 'ask("Labels for {{ $input.subject }}?", $input.suggested, select: many, min: 1, max: 3, custom: true)'
+      priority: 'ask("Priority tags?", ["p1", "p2", "p3"], select: many, min: 1, max: 2)'

@@ -1,0 +1,34 @@
+[package]
+name = "agenz"
+description = "Agenz: load, register, run, stream and resume YAML agents in-process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+agenz-model.workspace = true
+agenz-ports.workspace = true
+agenz-expr.workspace = true
+agenz-loader.workspace = true
+agenz-engine.workspace = true
+agenz-gateways.workspace = true
+agenz-stores.workspace = true
+agenz-tools.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+indexmap.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
+tokio-util.workspace = true
+tokio-stream.workspace = true
+regex.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }
+agenz-testkit.workspace = true
+tempfile = "3"
+rstest.workspace = true

@@ -1,0 +1,31 @@
+# expect: UnknownField @ models.backup.gateway
+# expect: UnknownField @ steps.fetch.tool
+# expect: UnknownField @ steps.reply.model
+#
+# Gateways, tools and model aliases must be declared (`remote` is not a gateway,
+# `lookup_order` is not in `requires.tools`, `smart` is not a model alias).
+agenz: 1
+name: order-helper
+inputs:
+  order_id: string
+state:
+  order: { status: string }
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+  backup: { gateway: remote, model: mock-backup }
+entry: fetch
+steps:
+  fetch:
+    type: tool
+    tool: lookup_order
+    input: { order_id: $input.order_id }
+    output: $order
+    next: reply
+  reply:
+    type: llm
+    model: smart
+    prompt: "Order {{ $input.order_id }} is {{ $order.status }}"

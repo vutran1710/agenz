@@ -1,0 +1,40 @@
+# expect: NonExhaustiveMatch @ steps.route.cases
+#
+# classify needs a case for every variant: `other` is missing.
+agenz: 1
+name: support-router
+types:
+  Route: billing | tech | other
+inputs:
+  message: string
+outputs:
+  queue: string
+state:
+  route: Route
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: route
+steps:
+  route:
+    type: classify
+    model: fast
+    input: $input.message
+    classes: Route
+    descriptions:
+      billing: "Charges, refunds, invoices"
+      tech: "Bugs, errors, how-to"
+      other: "Anything else"
+    output: $route
+    cases:
+      billing: billing_queue
+      tech: tech_queue
+  billing_queue:
+    type: end
+    output: { queue: billing }
+  tech_queue:
+    type: end
+    output: { queue: tech }

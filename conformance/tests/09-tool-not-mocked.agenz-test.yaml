@@ -1,0 +1,6 @@
+# A tool with no mock fails its step with HostError::NotRegistered.
+agent: ../agents/09-tool.agenz.yaml
+input: { invoice_id: INV-1 }
+expect:
+  status: failed
+  error: { kind: host, step: fetch }

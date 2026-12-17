@@ -1,0 +1,38 @@
+# limits.max_steps is a backstop over all step executions. With on_limit: end
+# the run stops before the 6th execution and returns `partial`.
+# `$page.cursor ?? $input.start` falls back while `page` is still unset.
+agenz: 1
+name: page-crawler
+types:
+  Page: { cursor: string, has_more: bool }
+inputs:
+  start: string
+outputs:
+  page: Page
+state:
+  page: Page
+limits:
+  max_steps: 5
+  on_limit: end
+requires:
+  tools:
+    fetch_page:
+      input: { cursor: string }
+      output: Page
+entry: fetch
+steps:
+  fetch:
+    type: tool
+    tool: fetch_page
+    input:
+      cursor: '$page.cursor ?? $input.start'
+    output: $page
+    next: more
+  more:
+    type: match
+    on: $page.has_more
+    cases:
+      true: fetch
+      false: end
+    loop:
+      max_visits: 10

@@ -1,0 +1,9 @@
+# `best` was never written: `$best ?? 0` gives 0.
+agent: ../agents/43-unset-coalesce.agenz.yaml
+input: {}
+mock:
+  handlers:
+    score_candidates: { worst: 2 }
+expect:
+  status: completed
+  output: { best: 0, worst: 2 }

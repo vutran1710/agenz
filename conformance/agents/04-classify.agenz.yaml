@@ -1,0 +1,57 @@
+# classify over a unit-only sum type, with a low-confidence route. Below
+# min_confidence control goes to on_low_confidence and `output` is not written.
+agenz: 1
+name: support-router
+types:
+  Route: billing | tech | other
+inputs:
+  message: string
+outputs:
+  reply: string
+state:
+  route: Route
+  reply: string
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: route
+steps:
+  route:
+    type: classify
+    model: fast
+    input: $input.message
+    classes: Route
+    descriptions:
+      billing: "Charges, refunds, invoices"
+      tech: "Bugs, errors, how-to"
+      other: "Anything else"
+    min_confidence: 0.7
+    on_low_confidence: clarify
+    output: $route
+    cases:
+      billing: billing_flow
+      tech: tech_flow
+      other: fallback
+  billing_flow:
+    type: llm
+    model: fast
+    prompt: "Answer this billing question: {{ $input.message }}"
+    output: $reply
+  tech_flow:
+    type: llm
+    model: fast
+    prompt: "Answer this technical question: {{ $input.message }}"
+    output: $reply
+  fallback:
+    type: llm
+    model: fast
+    prompt: "Politely answer: {{ $input.message }}"
+    output: $reply
+  clarify:
+    type: llm
+    model: fast
+    prompt: "Ask the customer to clarify: {{ $input.message }}"
+    output: $reply

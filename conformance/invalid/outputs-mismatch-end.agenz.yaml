@@ -1,0 +1,30 @@
+# expect: OutputsMismatch @ steps.done.output
+# expect: OutputsMismatch @ steps.escalate.output.ticket
+#
+# Every end must produce exactly the declared outputs: `done` lacks `escalated`,
+# `escalate` adds an undeclared `ticket`.
+agenz: 1
+name: support-reply
+inputs:
+  urgent: bool
+outputs:
+  reply: string
+  escalated: bool
+entry: check
+steps:
+  check:
+    type: match
+    on: $input.urgent
+    cases:
+      true: escalate
+      false: done
+  done:
+    type: end
+    output:
+      reply: "Thanks, we are on it."
+  escalate:
+    type: end
+    output:
+      reply: "A specialist will call you."
+      escalated: true
+      ticket: "T-1"

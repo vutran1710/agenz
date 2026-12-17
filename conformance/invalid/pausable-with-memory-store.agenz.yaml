@@ -1,0 +1,29 @@
+# expect: PausableWithMemoryStore @ checkpoints
+#
+# Warning only: the agent must still load. Its ask can defer, but a paused run
+# kept in the memory store is lost when the process exits.
+agenz: 1
+name: release-gate
+types:
+  Confirm: ship | hold
+inputs:
+  version: string
+outputs:
+  shipped: bool
+checkpoints:
+  store: memory
+human_hook: review_queue
+entry: confirm
+steps:
+  confirm:
+    type: match
+    on: ask("Ship release {{ $input.version }}?", Confirm)
+    cases:
+      ship: shipped
+      hold: held
+  shipped:
+    type: end
+    output: { shipped: true }
+  held:
+    type: end
+    output: { shipped: false }

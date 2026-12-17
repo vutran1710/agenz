@@ -1,0 +1,39 @@
+[package]
+name = "agenz-cli"
+description = "The agenz command: validate, run, graph, test, resume, schema, codegen, serve"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agenz"
+path = "src/main.rs"
+
+[lib]
+name = "agenz_cli"
+path = "src/lib.rs"
+
+[dependencies]
+agenz.workspace = true
+# D-25: `agenz serve` links the server library.
+agenz-server.workspace = true
+clap.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
+serde_json.workspace = true
+futures.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+opentelemetry = { version = "0.33", optional = true }
+opentelemetry_sdk = { version = "0.33", features = ["rt-tokio"], optional = true }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"], optional = true }
+tracing-opentelemetry = { version = "0.34", optional = true }
+
+[features]
+default = ["otel"]
+# Export spans over OTLP/HTTP when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry"]
+
+[dev-dependencies]
+tempfile = "3"
+rstest.workspace = true

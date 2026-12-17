@@ -1,0 +1,90 @@
+# server.agenz.yaml: configuration for `agenz serve`.
+# Values of the exact form `$env.NAME` or `$env.NAME ?? "default"` are read from the
+# environment when the file loads; a missing variable without a default is an error.
+# Unknown keys are errors.
+
+listen: $env.AGENZ_LISTEN ?? "0.0.0.0:8080"
+# Base URL clients use to reach this server (Agent Card URLs, Location headers).
+# Default: derived from the request's Host / X-Forwarded-* headers.
+public_url: $env.AGENZ_PUBLIC_URL ?? "https://agents.example.com"
+
+# Agent files to serve, relative to this file; globs allowed. Each agent is served
+# under its `name`; two files with the same name are an error.
+agents:
+  - path: agents/*.agenz.yaml
+  - path: support/triage.agenz.yaml
+
+# One checkpoint store shared by every served agent: memory (default) or sqlite.
+checkpoints:
+  store: sqlite
+  path: data/runs.db # relative to this file
+  # Optional: purge checkpoints of every agent older than this. Without it each
+  # agent's own `checkpoints.retention` applies (the shared store purges with the
+  # shortest one; see the server docs).
+  retention: 7d
+
+auth:
+  # API keys: a comma-separated string (typically from the environment) ...
+  api_keys: $env.AGENZ_API_KEYS
+  # ... or a list, where a key may be limited to some agents:
+  # api_keys:
+  #   - $env.ADMIN_KEY
+  #   - { key: $env.SUPPORT_KEY, agents: [triage] }
+  # Keys are accepted as `Authorization: Bearer <key>` or `X-API-Key: <key>`.
+  jwt:
+    issuer: https://login.example.com/   # keys come from its OIDC discovery document
+    audience: [agenz, https://agents.example.com]
+    # jwks_url: https://login.example.com/.well-known/jwks.json   # skip discovery
+    # algorithms: [RS256, ES256]   # default: RS*, PS*, ES*, EdDSA (HS* only when listed)
+    agents_claim: agenz_agents     # optional: a claim listing the agents a token may use
+    leeway: 60s
+    jwks_cache: 10m
+  # Serve /a2a/{agent}/.well-known/agent-card.json without credentials.
+  public_agent_cards: false
+  # With no `auth` block at all, every route is open (a warning is logged at startup).
+
+limits:
+  max_concurrent_runs: 256        # run invocations executing at once, server-wide
+  per_agent_concurrent_runs: 64   # ... and per agent
+  max_queued_runs: 1024           # waiting for a slot; beyond this: 429 + Retry-After
+  retry_after: 1s
+  max_body_bytes: 1048576         # request body cap (413 above it)
+  max_wait: 5m                    # cap for GET /v1/runs/{id}?wait=
+
+protocols:
+  rest: true    # /v1/...
+  agui: true    # POST /agui/{agent}
+  a2a: true     # POST /a2a/{agent} and its Agent Card
+
+# Implementations of the agents' `requires` (same forms as `agenz run --tools`).
+# A served agent whose tools/handlers are not all provided here refuses to start.
+tools:
+  lookup_order:
+    # Only a whole value is resolved: put the full header value in the variable.
+    http: { url: "https://orders.internal/lookup", headers: { Authorization: $env.ORDERS_AUTH } }
+  search_docs:
+    mcp: { server: "https://mcp.internal/mcp", tool: search }
+handlers:
+  score_lead:
+    http: { url: "https://crm.internal/score" }
+
+# Human hooks. Every hook of a served agent resolves to `defer` (the ask shows up on
+# the run's pending list and is answered through resume) unless mapped to a webhook
+# here, which is notified and then defers.
+hooks:
+  review_queue:
+    webhook: { url: "https://reviews.internal/agenz", headers: { X-Token: $env.REVIEW_TOKEN ?? "dev" } }
+human_hook: defer   # what an agent's default human hook resolves to
+
+# Wait this long for running runs on SIGTERM / Ctrl-C, then cancel the rest
+# (they checkpoint as stopped).
+shutdown_grace: 30s
+
+# Run event buffers (SSE replay with Last-Event-ID).
+events:
+  retention: 10m          # kept this long after a run ends
+  paused_retention: 24h   # ... or after it pauses
+  max_per_run: 10000      # ring buffer size per run
+
+# How often expired checkpoints are purged.
+purge_interval: 1h

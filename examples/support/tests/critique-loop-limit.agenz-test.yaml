@@ -1,0 +1,15 @@
+# The critique never passes: after three checks the loop limit jumps to `decide`.
+agent: ../support.agenz.yaml
+env: { OPENROUTER_API_KEY: test }
+input: { message: "Refund please", customer_id: c3 }
+mock:
+  steps:
+    route: billing
+    answer: "Draft"
+    critique: { pass: false, notes: "not good enough" }
+  answers:
+    decide.on.ask: { Reject: { reason: "duplicate request" } }
+expect:
+  status: completed
+  visits: { check: 3, answer: 4 }   # the 4th draft is followed by the 4th check, which hits the limit
+  output: { reply: "Sorry, we cannot help with this: duplicate request" }

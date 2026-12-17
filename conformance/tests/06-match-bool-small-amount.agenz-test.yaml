@@ -1,0 +1,7 @@
+agent: ../agents/06-match-bool.agenz.yaml
+input: { amount: 40, tier: gold }
+expect:
+  status: completed
+  visited: [gate, auto_approve]
+  output: { decision: auto, needs_review: false }
+  state: { needs_review: false }

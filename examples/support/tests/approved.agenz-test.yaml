@@ -1,0 +1,16 @@
+agent: ../support.agenz.yaml
+env: { OPENROUTER_API_KEY: test }
+input: { message: "I was charged twice", customer_id: c1 }
+mock:
+  sequences:
+    answer: ["Draft one", "Draft two"]
+    critique: [{ pass: false, notes: "cite the invoice" }, { pass: true, notes: "ok" }]
+  steps:
+    route: billing
+  answers:
+    decide.on.ask: Approve
+expect:
+  status: completed
+  visited: [route, answer, critique, check, answer, critique, check, decide, approved]
+  visits: { answer: 2, critique: 2 }
+  output: { reply: "Draft two", tags: [answered] }

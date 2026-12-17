@@ -1,0 +1,15 @@
+# A payload variant is answered as { Variant: { ...payload } }; the Partial case
+# reads $decision.amount.
+agent: ../agents/34-ask-refund.agenz.yaml
+input: { order_id: A-17, amount: 40 }
+mock:
+  answers:
+    review.on.ask: { Partial: { amount: 15 } }
+  tools:
+    issue_refund: { amount: 15, refund_id: r-2 }
+expect:
+  status: completed
+  visited: [review, partial_refund, refunded]
+  not_visited: [full_refund, declined]
+  state: { decision: { Partial: { amount: 15 } } }
+  output: { status: refunded, refunded: 15 }

@@ -1,0 +1,14 @@
+# `page` has no `next`: the run ends inside the call; `follow_up` never runs.
+agent: ../agents/16-call-falls-into-end.agenz.yaml
+input: { urgent: true, summary: "Checkout returns 500" }
+mock:
+  tools:
+    open_incident: opened
+    page_oncall: paged
+    schedule_follow_up: scheduled
+expect:
+  status: completed
+  visited: [start, triage, page]
+  not_visited: [follow_up]
+  output: { status: paged }
+  steps: 3

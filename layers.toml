@@ -1,0 +1,102 @@
+# Crate layers and dependency allowlists (spec: "Architecture and dependency rules").
+# Checked on every change by scripts/check_layers.py over `cargo metadata`.
+#
+# Rules enforced:
+#   1. An internal dependency must point to a strictly lower layer, and be listed in
+#      the crate's `internal` (crates in the same layer never depend on each other).
+#   2. Any crate may use agenz-model.
+#   3. Delivery crates depend only on the facade (plus the explicit D-25 edge cli -> server).
+#   4. agenz-testkit appears only under [dev-dependencies].
+#   5. Third-party crates in [dependencies]/[build-dependencies] must be in `baseline`
+#      or the crate's `third_party`. Dev-dependencies may also use `dev_any`.
+
+baseline = ["serde", "serde_json", "thiserror", "indexmap"]
+dev_any = ["tokio", "tempfile", "axum", "tower", "reqwest", "futures", "serde_json", "rstest"]
+
+[layers]
+domain = 0
+core = 1
+application = 2
+adapters = 3
+facade = 4
+delivery = 5
+test = 3   # test support sits beside the adapters (fakes of every port)
+
+[crates.agenz-model]
+layer = "domain"
+internal = []
+third_party = ["uuid", "sha2"]
+
+[crates.agenz-ports]
+layer = "core"
+internal = ["agenz-model"]
+third_party = ["async-trait", "futures", "tokio-util"]
+
+[crates.agenz-expr]
+layer = "core"
+internal = ["agenz-model"]
+third_party = ["minijinja", "regex"]
+
+[crates.agenz-loader]
+layer = "application"
+internal = ["agenz-model", "agenz-expr"]
+third_party = ["saphyr"]
+
+[crates.agenz-engine]
+layer = "application"
+internal = ["agenz-model", "agenz-ports", "agenz-expr"]
+third_party = ["tokio", "futures", "tokio-util", "async-trait", "tracing", "rand"]
+
+[crates.agenz-gateways]
+layer = "adapters"
+internal = ["agenz-model", "agenz-ports"]
+third_party = ["reqwest", "eventsource-stream", "futures", "async-trait", "tokio", "tracing"]
+
+[crates.agenz-tools]
+layer = "adapters"
+internal = ["agenz-model", "agenz-ports"]
+third_party = ["reqwest", "eventsource-stream", "futures", "async-trait", "tokio", "tracing"]
+
+[crates.agenz-stores]
+layer = "adapters"
+internal = ["agenz-model", "agenz-ports"]
+third_party = ["rusqlite", "tokio", "async-trait", "futures"]
+
+[crates.agenz]
+layer = "facade"
+internal = [
+    "agenz-model", "agenz-ports", "agenz-expr", "agenz-loader", "agenz-engine",
+    "agenz-gateways", "agenz-tools", "agenz-stores",
+]
+third_party = ["tokio", "futures", "tokio-util", "tokio-stream", "async-trait", "regex", "tracing"]
+
+[crates.agenz-cli]
+layer = "delivery"
+internal = ["agenz", "agenz-server"]   # D-25: `agenz serve` links the server library
+third_party = [
+    "clap", "tokio", "futures", "tracing", "tracing-subscriber",
+    "opentelemetry", "opentelemetry_sdk", "opentelemetry-otlp", "tracing-opentelemetry",
+]
+
+[crates.agenz-server]
+layer = "delivery"
+internal = ["agenz"]
+third_party = [
+    "axum", "tower", "tower-http", "tokio", "tokio-stream", "tokio-util", "futures", "jsonwebtoken",
+    "reqwest", "tracing", "async-stream", "glob", "async-trait", "uuid",
+]
+
+[crates.agenz-py]
+layer = "delivery"
+internal = ["agenz"]
+third_party = ["pyo3", "pyo3-async-runtimes", "pythonize", "tokio", "tokio-util", "futures", "async-trait"]
+
+[crates.agenz-node]
+layer = "delivery"
+internal = ["agenz"]
+third_party = ["napi", "napi-derive", "napi-build", "tokio", "tokio-util", "futures", "async-trait"]
+
+[crates.agenz-testkit]
+layer = "test"
+internal = ["agenz-model", "agenz-ports"]
+third_party = ["tokio", "async-trait", "futures", "tokio-util"]

@@ -1,0 +1,37 @@
+# Each branch reads the state snapshot taken at the fork. `approve` finishes
+# first, but `peek` (delayed by its branch's slow tool) still reads approvals == 0;
+# the writes are merged only at the join.
+agenz: 1
+name: approval-snapshot
+outputs:
+  approvals: int
+  saw_zero: bool
+state:
+  approvals: sum<int>
+  saw_zero: bool
+requires:
+  tools:
+    audit_log:
+      input: { note: string }
+      output: { ok: bool }
+entry: fork
+steps:
+  fork:
+    type: parallel
+    branches: [approve, { call: slow_check }]
+    join: all
+  approve:
+    type: custom
+    handler: record_approval
+  slow_check:
+    type: tool
+    tool: audit_log
+    input: { note: "approval check" }
+    next: peek
+  peek:
+    type: match
+    on: '$approvals == 0'
+    output: $saw_zero
+    cases:
+      true: return
+      false: return

@@ -1,0 +1,11 @@
+agent: ../agents/23-step-timeout.agenz.yaml
+input: { mode: strict }
+mock:
+  tools:
+    fetch_rates: { eur: 1.17, usd: 1.27 }
+  delays:
+    fetch_rates: 300ms
+expect:
+  status: failed
+  error: { kind: timeout, step: fetch_strict }
+  stopped_by: "timeout:fetch_strict"

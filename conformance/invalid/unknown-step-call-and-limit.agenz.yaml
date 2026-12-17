@@ -1,0 +1,27 @@
+# expect: UnknownStep @ steps.intake.next.then
+# expect: UnknownStep @ steps.check.loop.on_limit
+#
+# `then` and `on_limit` targets must name existing steps too.
+agenz: 1
+name: broken-calls
+state:
+  verified: bool
+entry: intake
+steps:
+  intake:
+    type: custom
+    handler: load_profile
+    next: { call: verify, then: respond }    # no step `respond`
+  verify:
+    type: custom
+    handler: verify_identity
+    next: check
+  check:
+    type: match
+    on: $verified
+    cases:
+      true: return
+      false: verify
+    loop:
+      max_visits: 3
+      on_limit: give_up                      # no step `give_up`

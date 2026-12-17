@@ -1,0 +1,19 @@
+# expect: NonExhaustiveMatch @ steps.check.cases
+#
+# A bool match needs both `true` and `false`.
+agenz: 1
+name: amount-check
+inputs:
+  amount: number
+outputs:
+  large: bool
+entry: check
+steps:
+  check:
+    type: match
+    on: '$input.amount > 100'
+    cases:
+      true: large
+  large:
+    type: end
+    output: { large: true }

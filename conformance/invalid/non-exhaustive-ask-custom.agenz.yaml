@@ -1,0 +1,25 @@
+# expect: NonExhaustiveMatch @ steps.handle.cases
+#
+# With `custom: true` the ask may answer with free text, which needs a `custom`
+# case.
+agenz: 1
+name: ticket-handling
+types:
+  Handling: approve | deny
+human_hook: mock
+outputs:
+  action: string
+entry: handle
+steps:
+  handle:
+    type: match
+    on: 'ask("How should we handle this ticket?", Handling, custom: true)'
+    cases:
+      approve: approved
+      deny: denied
+  approved:
+    type: end
+    output: { action: approved }
+  denied:
+    type: end
+    output: { action: denied }

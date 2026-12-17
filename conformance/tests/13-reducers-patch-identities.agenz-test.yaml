@@ -1,0 +1,19 @@
+# With no writes, fields with an identity read as it: [] for list and set, 0 for
+# sum, {} for map.
+agent: ../agents/13-reducers-patch.agenz.yaml
+input: {}
+mock:
+  handlers:
+    open_case: {}
+    update_case: {}
+expect:
+  status: completed
+  output: { result: null }
+  state:
+    log: []
+    tags: []
+    total: 0
+    spend: 0
+    by_route: {}
+    watchers: {}
+    latest: {}

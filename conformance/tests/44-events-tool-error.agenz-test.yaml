@@ -1,0 +1,11 @@
+# A failed tool call is still reported as tool_called (with its error).
+agent: ../agents/44-events.agenz.yaml
+input: { invoice_id: INV-7 }
+mock:
+  tool_errors:
+    lookup_invoice: "billing offline"
+expect:
+  status: failed
+  error: { kind: host, step: fetch_invoice }
+  not_visited: [draft, notify]
+  events: [run_started, step_started, tool_called, run_ended]

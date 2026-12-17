@@ -1,0 +1,17 @@
+# answer, critique, check (fail) -> answer, critique, check (pass) -> done:
+# 2 + 2 + 2 + 1 = 7 step executions.
+agent: ../agents/17-loop-goto.agenz.yaml
+input: { question: "What is our refund window?" }
+mock:
+  sequences:
+    answer: ["first draft", "second draft"]
+    critique:
+      - { pass: false, notes: "no source" }
+      - { pass: true, notes: "cites the policy" }
+expect:
+  status: completed
+  output: { reply: "second draft", escalated: false }
+  visits: { answer: 2, critique: 2, check: 2 }
+  steps: 7
+  not_visited: [escalate]
+  stopped_by: null

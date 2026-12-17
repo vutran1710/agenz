@@ -1,0 +1,43 @@
+# expect: UnboundedCycle @ steps.answer
+#
+# answer -> critique -> check -> answer has no step with `loop`. The diagnostic
+# is reported at the cycle's first step in file order.
+agenz: 1
+name: critiqued-answer
+inputs:
+  question: string
+outputs:
+  reply: string
+state:
+  answer: string
+  critique: { pass: bool, notes: string }
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  smart: { gateway: local, model: mock-smart }
+entry: answer
+steps:
+  answer:
+    type: llm
+    model: smart
+    prompt: "{{ $input.question }}"
+    output: $answer
+    next: critique
+  critique:
+    type: llm
+    model: smart
+    prompt: "Critique: {{ $answer }}"
+    response: { pass: bool, notes: string }
+    output: $critique
+    next: check
+  check:
+    type: match
+    on: $critique.pass
+    cases:
+      true: done
+      false: answer
+  done:
+    type: end
+    output: { reply: $answer }

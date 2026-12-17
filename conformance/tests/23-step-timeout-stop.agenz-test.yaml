@@ -1,0 +1,13 @@
+# on_timeout: end stops the run; `rates` was never written, so `partial` only
+# has `mode`.
+agent: ../agents/23-step-timeout.agenz.yaml
+input: { mode: stop }
+mock:
+  tools:
+    fetch_rates: { eur: 1.17, usd: 1.27 }
+  delays:
+    fetch_rates: 300ms
+expect:
+  status: stopped
+  stopped_by: "timeout:fetch_or_stop"
+  partial: { mode: stop }

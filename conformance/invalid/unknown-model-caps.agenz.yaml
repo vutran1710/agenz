@@ -1,0 +1,19 @@
+# expect: UnknownModelCaps @ models.default
+#
+# Warning only: the agent must still load. The step needs structured output, and
+# the capabilities of an unknown model are assumed, with this warning.
+agenz: 1
+name: local-summarizer
+inputs:
+  text: string
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  default: { gateway: local, model: mystery-model-x }
+steps:
+  summarize:
+    type: llm
+    prompt: "Summarize: {{ $input.text }}"
+    response: { summary: string, words: int }

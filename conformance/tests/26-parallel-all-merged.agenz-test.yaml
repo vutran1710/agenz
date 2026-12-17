@@ -1,0 +1,24 @@
+# Step count includes the parallel step and every step inside branches:
+# enrich, customer_lookup, note_crm, order_history, sentiment_check, draft_reply.
+agent: ../agents/26-parallel-all.agenz.yaml
+input: { ticket_id: T-1, text: "This is the third time I ask!" }
+mock:
+  tools:
+    lookup_customer: { id: c1, tier: gold }
+  handlers:
+    note_crm_source: { sources: crm, lookups: 1 }
+    load_order_history: { sources: [orders], lookups: 1 }
+  steps:
+    sentiment_check: frustrated
+    draft_reply: "Sorry for the wait, we are on it."
+expect:
+  status: completed
+  output:
+    customer: { id: c1, tier: gold }
+    sentiment: frustrated
+    sources: [crm, orders]
+    lookups: 2
+  visited: [enrich, customer_lookup, note_crm, draft_reply]
+  visits: { enrich: 1, customer_lookup: 1, note_crm: 1, order_history: 1, sentiment_check: 1, draft_reply: 1 }
+  steps: 6
+  events: [run_started, step_started, tool_called, run_ended]

@@ -1,0 +1,9 @@
+# Tool outputs are checked against the contract (HostError::InvalidOutput).
+agent: ../agents/09-tool.agenz.yaml
+input: { invoice_id: INV-1 }
+mock:
+  tools:
+    lookup_invoice: { amount: "forty", status: paid }
+expect:
+  status: failed
+  error: { kind: invalid_output, step: fetch }

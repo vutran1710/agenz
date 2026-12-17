@@ -1,0 +1,49 @@
+# match on a unit-only sum type, every variant listed.
+agenz: 1
+name: channel-dispatch
+types:
+  Channel: email | chat | phone
+inputs:
+  channel: Channel
+  customer: string
+outputs:
+  receipt: { id: string }
+state:
+  channel_used: Channel
+  receipt: { id: string }
+requires:
+  tools:
+    send_email:
+      input: { to: string }
+      output: { id: string }
+    post_chat:
+      input: { to: string }
+      output: { id: string }
+    schedule_call:
+      input: { to: string }
+      output: { id: string }
+entry: dispatch
+steps:
+  dispatch:
+    type: match
+    on: $input.channel
+    output: $channel_used
+    cases:
+      email: by_email
+      chat: by_chat
+      phone: by_phone
+  by_email:
+    type: tool
+    tool: send_email
+    input: { to: $input.customer }
+    output: $receipt
+  by_chat:
+    type: tool
+    tool: post_chat
+    input: { to: $input.customer }
+    output: $receipt
+  by_phone:
+    type: tool
+    tool: schedule_call
+    input: { to: $input.customer }
+    output: $receipt

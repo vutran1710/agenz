@@ -1,0 +1,30 @@
+[package]
+name = "agenz-py"
+description = "Agenz Python binding (PyO3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# maturin turns this on (pyproject.toml); `cargo clippy`/`cargo check` build without it.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+# Delivery crates depend only on the facade (layers.toml); everything else is third-party.
+agenz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
+pythonize = "0.30"
+
+[dev-dependencies]
+rstest.workspace = true

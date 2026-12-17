@@ -1,0 +1,10 @@
+# expect: Parse @ agenz
+#
+# `agenz` must equal 1.
+agenz: 2
+name: future-agent
+outputs: { status: string }
+steps:
+  done:
+    type: end
+    output: { status: ok }

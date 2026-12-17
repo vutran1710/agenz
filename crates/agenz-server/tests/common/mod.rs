@@ -1,0 +1,367 @@
+//! Shared harness for the integration tests: agent files in a tempdir, a tiny HTTP
+//! tool server on 127.0.0.1:0, and helpers that drive `Server::router()` with
+//! `tower::ServiceExt::oneshot`.
+#![allow(dead_code)]
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use agenz_server::{Server, ServerConfig, ServerError, build};
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::routing::post;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::sync::Semaphore;
+use tower::ServiceExt;
+
+/// The API key every harness accepts for every agent.
+pub const KEY: &str = "test-key";
+/// A key limited to the `greet` agent.
+pub const GREET_ONLY: &str = "greet-only";
+
+/// No model, no tools: one `end` step.
+pub const GREET: &str = r#"
+agenz: 1
+name: greet
+version: 1.2.0
+description: Says hello
+inputs: { name: string }
+outputs: { greeting: string }
+steps:
+  hello:
+    type: end
+    output:
+      greeting: '"hello " + $input.name'
+"#;
+
+/// Pauses on an ask with sum-type choices (ask key `review.on.ask`).
+pub const APPROVE: &str = r#"
+agenz: 1
+name: approve
+types:
+  Decision: "Approve | Reject { reason: string }"
+inputs: { item: string }
+outputs: { status: string }
+state:
+  decision: Decision
+human_hook: review_queue
+entry: review
+steps:
+  review:
+    type: match
+    on: ask("Approve {{ $input.item }}?", Decision)
+    output: $decision
+    cases:
+      Approve: approved
+      Reject: rejected
+  approved:
+    type: end
+    output: { status: approved }
+  rejected:
+    type: end
+    output:
+      status: '"rejected: " + $decision.reason'
+"#;
+
+/// Calls the HTTP tool `ship_order` (served by [`Tools`]); orders starting with `hold`
+/// block until [`Tools::release`].
+pub const SHIP: &str = r#"
+agenz: 1
+name: ship
+inputs: { order: string }
+outputs: { receipt: { id: string } }
+state:
+  receipt: { id: string }
+requires:
+  tools:
+    ship_order:
+      input: { order: string }
+      output: { id: string }
+steps:
+  send:
+    type: tool
+    tool: ship_order
+    input: { order: $input.order }
+    output: $receipt
+"#;
+
+/// Needs a tool the server config does not provide.
+pub const NEEDS_TOOL: &str = r#"
+agenz: 1
+name: needs-tool
+inputs: { q: string }
+outputs: { r: { v: string } }
+state:
+  r: { v: string }
+requires:
+  tools:
+    missing_tool:
+      input: { q: string }
+      output: { v: string }
+steps:
+  call:
+    type: tool
+    tool: missing_tool
+    input: { q: $input.q }
+    output: $r
+"#;
+
+pub fn agent_src(name: &str) -> &'static str {
+    match name {
+        "greet" => GREET,
+        "approve" => APPROVE,
+        "ship" => SHIP,
+        "needs-tool" => NEEDS_TOOL,
+        other => panic!("no test agent `{other}`"),
+    }
+}
+
+/// The in-test tool server.
+#[derive(Clone)]
+pub struct Tools {
+    pub addr: SocketAddr,
+    gate: Arc<Semaphore>,
+    pub hooks: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Tools {
+    pub async fn start() -> Tools {
+        let gate = Arc::new(Semaphore::new(0));
+        let hooks: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let g = gate.clone();
+        let h = hooks.clone();
+        let app = Router::new()
+            .route(
+                "/ship",
+                post(move |axum::Json(v): axum::Json<Value>| {
+                    let g = g.clone();
+                    async move {
+                        let order = v["order"].as_str().unwrap_or_default().to_string();
+                        if order.starts_with("hold") {
+                            g.acquire().await.unwrap().forget();
+                        }
+                        axum::Json(json!({ "id": format!("r-{order}") }))
+                    }
+                }),
+            )
+            .route(
+                "/hook",
+                post(move |axum::Json(v): axum::Json<Value>| {
+                    let h = h.clone();
+                    async move {
+                        h.lock().unwrap().push(v);
+                        StatusCode::NO_CONTENT
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Tools { addr, gate, hooks }
+    }
+
+    /// Let `n` held tool calls finish.
+    pub fn release(&self, n: usize) {
+        self.gate.add_permits(n);
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.addr)
+    }
+}
+
+/// A built server plus everything it was built from.
+pub struct Harness {
+    pub server: Server,
+    pub router: Router,
+    pub tools: Tools,
+    pub dir: TempDir,
+}
+
+/// Write the agents and a config into a tempdir and return the config file path.
+pub fn write_config(dir: &TempDir, agents: &[&str], tools: &Tools, extra: &str) -> std::path::PathBuf {
+    let adir = dir.path().join("agents");
+    std::fs::create_dir_all(&adir).unwrap();
+    for a in agents {
+        std::fs::write(adir.join(format!("{a}.agenz.yaml")), agent_src(a)).unwrap();
+    }
+    let auth = if extra.contains("auth:") {
+        String::new()
+    } else {
+        format!("auth:\n  api_keys:\n    - {KEY}\n    - {{ key: {GREET_ONLY}, agents: [greet] }}\n")
+    };
+    let cfg = format!(
+        "listen: 127.0.0.1:0\nagents:\n  - path: agents/*.agenz.yaml\n{auth}tools:\n  ship_order:\n    http: {{ url: \"{}\" }}\nhooks:\n  review_queue:\n    webhook: {{ url: \"{}\" }}\n{extra}",
+        tools.url("/ship"),
+        tools.url("/hook"),
+    );
+    let path = dir.path().join("server.agenz.yaml");
+    std::fs::write(&path, cfg).unwrap();
+    path
+}
+
+pub async fn try_harness(agents: &[&str], extra: &str) -> Result<Harness, ServerError> {
+    let tools = Tools::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_config(&dir, agents, &tools, extra);
+    let server = build(ServerConfig::from_file(&path)?).await?;
+    let router = server.router();
+    Ok(Harness { server, router, tools, dir })
+}
+
+pub async fn harness(agents: &[&str], extra: &str) -> Harness {
+    try_harness(agents, extra).await.unwrap_or_else(|e| panic!("server did not build: {e}"))
+}
+
+/// A response with its body read.
+#[derive(Debug)]
+pub struct Resp {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+}
+
+impl Resp {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or_else(|e| panic!("not JSON ({e}): {}", self.text()))
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+
+    pub fn sse(&self) -> Vec<Sse> {
+        parse_sse(&self.text())
+    }
+
+    /// Assert an RFC 9457 problem with this status and type slug.
+    pub fn assert_problem(&self, status: u16, slug: &str) -> Value {
+        assert_eq!(self.status.as_u16(), status, "{}", self.text());
+        assert_eq!(self.header("content-type"), Some("application/problem+json"));
+        let p = self.json();
+        assert_eq!(p["type"], format!("urn:agenz:problem:{slug}"), "{p}");
+        assert_eq!(p["status"], status);
+        assert!(p["title"].is_string() && p["detail"].is_string());
+        p
+    }
+}
+
+/// One SSE message.
+#[derive(Clone, Debug)]
+pub struct Sse {
+    pub id: Option<String>,
+    pub event: Option<String>,
+    pub data: Value,
+}
+
+pub fn parse_sse(text: &str) -> Vec<Sse> {
+    text.split("\n\n")
+        .filter_map(|block| {
+            let mut m = Sse { id: None, event: None, data: Value::Null };
+            let mut data = String::new();
+            for line in block.lines() {
+                if let Some(v) = line.strip_prefix("id:") {
+                    m.id = Some(v.trim().to_string());
+                } else if let Some(v) = line.strip_prefix("event:") {
+                    m.event = Some(v.trim().to_string());
+                } else if let Some(v) = line.strip_prefix("data:") {
+                    data.push_str(v.strip_prefix(' ').unwrap_or(v));
+                }
+            }
+            if data.is_empty() {
+                return None;
+            }
+            m.data = serde_json::from_str(&data).unwrap_or(Value::String(data));
+            Some(m)
+        })
+        .collect()
+}
+
+pub fn request(method: &str, uri: &str, key: Option<&str>, body: Option<&Value>) -> Request<Body> {
+    let mut b = Request::builder().method(method).uri(uri);
+    if let Some(k) = key {
+        b = b.header("authorization", format!("Bearer {k}"));
+    }
+    if body.is_some() {
+        b = b.header("content-type", "application/json");
+    }
+    if uri.starts_with("/a2a/") {
+        b = b.header("a2a-version", "1.0");
+    }
+    b.body(body.map(|v| Body::from(v.to_string())).unwrap_or_else(Body::empty)).unwrap()
+}
+
+pub async fn send(router: &Router, req: Request<Body>) -> Resp {
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    Resp { status, headers, body }
+}
+
+impl Harness {
+    pub async fn call(&self, method: &str, uri: &str, key: Option<&str>, body: Option<Value>) -> Resp {
+        send(&self.router, request(method, uri, key, body.as_ref())).await
+    }
+
+    pub async fn get(&self, uri: &str) -> Resp {
+        self.call("GET", uri, Some(KEY), None).await
+    }
+
+    pub async fn post(&self, uri: &str, body: Value) -> Resp {
+        self.call("POST", uri, Some(KEY), Some(body)).await
+    }
+
+    /// Start a run and return its result (sync mode).
+    pub async fn run(&self, agent: &str, input: Value) -> Value {
+        let r = self.post(&format!("/v1/agents/{agent}/runs"), json!({ "input": input })).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+        r.json()
+    }
+
+    /// Start a run with `?async=true` and return its id.
+    pub async fn start_async(&self, agent: &str, input: Value) -> String {
+        let r = self.post(&format!("/v1/agents/{agent}/runs?async=true"), json!({ "input": input })).await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.text());
+        r.json()["run_id"].as_str().unwrap().to_string()
+    }
+
+    /// Wait until a run reaches `status` (polling).
+    pub async fn wait_status(&self, run_id: &str, status: &str) -> Value {
+        for _ in 0..200 {
+            let r = self.get(&format!("/v1/runs/{run_id}")).await;
+            if r.status == StatusCode::OK && r.json()["status"] == status {
+                return r.json();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("run {run_id} never reached {status}: {}", self.get(&format!("/v1/runs/{run_id}")).await.text());
+    }
+
+    /// A JSON-RPC call to the A2A endpoint of `agent`.
+    pub async fn a2a(&self, agent: &str, method: &str, params: Value) -> Value {
+        let body = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+        let r = self.post(&format!("/a2a/{agent}"), body).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+        let v = r.json();
+        assert_eq!(v["jsonrpc"], "2.0");
+        assert_eq!(v["id"], 7);
+        v
+    }
+}
+
+/// Event types of a native SSE stream.
+pub fn kinds(events: &[Sse]) -> Vec<String> {
+    events.iter().map(|e| e.event.clone().unwrap_or_default()).collect()
+}
+
+/// `type` fields of an AG-UI stream.
+pub fn agui_types(events: &[Sse]) -> Vec<String> {
+    events.iter().map(|e| e.data["type"].as_str().unwrap_or_default().to_string()).collect()
+}

@@ -1,0 +1,43 @@
+# expect: MissingCapability @ steps.research
+# expect: MissingCapability @ steps.extract
+# skip: capability tables
+#
+# note: depends on capability tables. gpt-3.5-turbo-instruct is a completions-only
+# model (no tool calling, no JSON-schema output). The fixture holds only if the
+# openai_compatible capability table knows that; unknown models are assumed
+# capable (UnknownModelCaps) and would not fail.
+agenz: 1
+name: invoice-extractor
+inputs:
+  text: string
+state:
+  notes: string
+  invoice: { vendor: string, total: number }
+requires:
+  tools:
+    lookup_vendor:
+      input: { name: string }
+      output: { id: string }
+gateways:
+  openai:
+    adapter: openai_compatible
+    config:
+      base_url: "https://api.openai.com/v1"
+      api_key: '$env.OPENAI_API_KEY ?? "unused"'
+models:
+  legacy: { gateway: openai, model: gpt-3.5-turbo-instruct }
+entry: research
+steps:
+  research:
+    type: llm
+    model: legacy
+    prompt: "Find the vendor in: {{ $input.text }}"
+    tools: [lookup_vendor]
+    output: $notes
+    next: extract
+  extract:
+    type: llm
+    model: legacy
+    prompt: "Extract the invoice from: {{ $input.text }}"
+    response: { vendor: string, total: number }
+    output: $invoice

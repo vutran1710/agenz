@@ -1,0 +1,12 @@
+agent: ../agents/38-ask-multi.agenz.yaml
+input: { cities: [Hanoi, Tokyo, Paris] }
+expect:
+  status: paused
+  pending: [plan.output.route.ask, plan.output.route.ask.2]
+then:
+  - answers:
+      plan.output.route.ask: Tokyo
+      plan.output.route.ask.2: Hanoi
+    expect:
+      status: completed
+      output: { route: "Tokyo -> Hanoi" }

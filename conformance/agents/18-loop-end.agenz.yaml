@@ -1,0 +1,48 @@
+# loop.on_limit: end stops the run (status stopped, stopped_by "loop:gate").
+# The declared outputs that state can provide are returned as `partial`.
+agenz: 1
+name: draft-until-approved
+inputs:
+  topic: string
+outputs:
+  drafts: list<string>
+  approved_by: string
+state:
+  drafts: list<string>
+  review: { approved: bool, reviewer: string }
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  writer: { gateway: local, model: mock-writer }
+  critic: { gateway: local, model: mock-critic }
+entry: write
+steps:
+  write:
+    type: llm
+    model: writer
+    prompt: "Write a short note about {{ $input.topic }}."
+    output: $drafts
+    next: review
+  review:
+    type: llm
+    model: critic
+    prompt: "Review the latest draft:\n{{ $drafts | bullet }}"
+    response: { approved: bool, reviewer: string }
+    output: $review
+    next: gate
+  gate:
+    type: match
+    on: $review.approved
+    cases:
+      true: sign_off
+      false: write
+    loop:
+      max_visits: 2
+      on_limit: end
+  sign_off:
+    type: end
+    output:
+      drafts: $drafts
+      approved_by: $review.reviewer

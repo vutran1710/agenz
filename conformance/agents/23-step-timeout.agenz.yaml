@@ -1,0 +1,59 @@
+# Step timeouts with each on_timeout form: a step id, `end` and `fail`. Tests
+# slow the tool down with mock.delays (300ms against a 100ms step timeout).
+agenz: 1
+name: rate-fetcher
+types:
+  Mode: fallback | stop | strict
+  Rates: { eur: number, usd: number }
+inputs:
+  mode: Mode
+outputs:
+  mode: Mode
+  rates: Rates
+state:
+  mode: Mode
+  rates: Rates
+requires:
+  tools:
+    fetch_rates:
+      input: { base: string }
+      output: Rates
+    cached_rates:
+      input: { base: string }
+      output: Rates
+entry: choose
+steps:
+  choose:
+    type: match
+    on: $input.mode
+    output: $mode
+    cases:
+      fallback: fetch_or_cache
+      stop: fetch_or_stop
+      strict: fetch_strict
+  fetch_or_cache:
+    type: tool
+    tool: fetch_rates
+    input: { base: GBP }
+    output: $rates
+    timeout: 100ms
+    on_timeout: use_cached
+  use_cached:
+    type: tool
+    tool: cached_rates
+    input: { base: GBP }
+    output: $rates
+  fetch_or_stop:
+    type: tool
+    tool: fetch_rates
+    input: { base: GBP }
+    output: $rates
+    timeout: 100ms
+    on_timeout: end
+  fetch_strict:
+    type: tool
+    tool: fetch_rates
+    input: { base: GBP }
+    output: $rates
+    timeout: 100ms
+    on_timeout: fail

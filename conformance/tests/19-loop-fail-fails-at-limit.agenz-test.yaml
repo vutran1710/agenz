@@ -1,0 +1,12 @@
+# The 3rd entry into push hits max_visits (2); the default on_limit is fail.
+agent: ../agents/19-loop-fail.agenz.yaml
+input: { account_id: acc-9 }
+mock:
+  tools:
+    push_changes: { ok: false, synced: 0 }
+expect:
+  status: failed
+  error: { kind: limit }
+  stopped_by: "loop:push"
+  visits: { push: 2, check: 2 }
+  steps: 4

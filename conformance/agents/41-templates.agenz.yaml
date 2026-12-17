@@ -1,0 +1,43 @@
+# Templates in end-step output leaves. Non-string values render as compact
+# JSON unless a filter is applied; `| json`, `| bullet` and `| yaml` format a
+# value. A string without `{{` or a `$name` is a literal, and `$$` is a literal
+# dollar (D-5). Record fields are declared in alphabetical order, so the
+# expected JSON does not depend on key order.
+agenz: 1
+name: ticket-digest
+types:
+  Ticket: { id: string, priority: int }
+inputs:
+  customer: string
+  tags: list<string>
+  ticket: Ticket
+  vip: bool
+  balance: number
+  note: string?
+outputs:
+  greeting: string
+  tags_inline: string
+  tags_json: string
+  name_json: string
+  tags_bullets: string
+  ticket_inline: string
+  ticket_yaml: string
+  scalars: string
+  note_text: string
+  coupon_hint: string
+  price_note: string
+steps:
+  render:
+    type: end
+    output:
+      greeting: "Hello {{ $input.customer }}!"
+      tags_inline: "Tags: {{ $input.tags }}"
+      tags_json: "{{ $input.tags | json }}"
+      name_json: "{{ $input.customer | json }}"
+      tags_bullets: "{{ $input.tags | bullet }}"
+      ticket_inline: "Ticket {{ $input.ticket }}"
+      ticket_yaml: "{{ $input.ticket | yaml }}"
+      scalars: "vip={{ $input.vip }} balance={{ $input.balance }} priority={{ $input.ticket.priority }}"
+      note_text: "Note: {{ $input.note }}"
+      coupon_hint: "Use $$COUPON at checkout"
+      price_note: "Save $5 today"

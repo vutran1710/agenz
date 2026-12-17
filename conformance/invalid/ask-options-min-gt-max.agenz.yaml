@@ -1,0 +1,19 @@
+# expect: AskOptionsInvalid @ steps.tag.input.labels
+#
+# `min` must not exceed `max`.
+agenz: 1
+name: ticket-tagger
+inputs:
+  suggested: list<string>
+human_hook: mock
+requires:
+  tools:
+    add_labels:
+      input: { labels: list<string> }
+      output: { ok: bool }
+steps:
+  tag:
+    type: tool
+    tool: add_labels
+    input:
+      labels: 'ask("Labels?", $input.suggested, select: many, min: 3, max: 2)'

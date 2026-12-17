@@ -1,0 +1,43 @@
+# Event stream order for tool, llm and custom steps (tests list it as a
+# subsequence of event types).
+agenz: 1
+name: invoice-notifier
+trace_content: true
+types:
+  Invoice: { amount: number, status: string }
+inputs:
+  invoice_id: string
+outputs:
+  message: string
+state:
+  invoice: Invoice
+  message: string
+  notified: bool
+requires:
+  tools:
+    lookup_invoice:
+      input: { invoice_id: string }
+      output: Invoice
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: fetch_invoice
+steps:
+  fetch_invoice:
+    type: tool
+    tool: lookup_invoice
+    input: { invoice_id: $input.invoice_id }
+    output: $invoice
+    next: draft
+  draft:
+    type: llm
+    model: fast
+    prompt: "Tell the customer invoice {{ $input.invoice_id }} is {{ $invoice.status }}."
+    output: $message
+    next: notify
+  notify:
+    type: custom
+    handler: record_notification

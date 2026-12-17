@@ -1,0 +1,19 @@
+# expect: UnknownField @ gateways.remote.config.api_key
+#
+# A missing environment variable in config, without a `??` default, is an error.
+# Validated like `agenz validate`: env from the process, missing variables are
+# errors. AGENZ_CONFORMANCE_UNSET_KEY must not be set.
+agenz: 1
+name: env-gateway
+gateways:
+  remote:
+    adapter: openai_compatible
+    config:
+      base_url: "https://llm.example.com/v1"
+      api_key: $env.AGENZ_CONFORMANCE_UNSET_KEY
+models:
+  fast: { gateway: remote, model: mock-fast }
+steps:
+  reply:
+    type: llm
+    prompt: "Hello"

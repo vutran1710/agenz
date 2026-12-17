@@ -1,0 +1,25 @@
+[package]
+name = "agenz-engine"
+description = "Agenz engine: executes programs on Tokio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+agenz-model.workspace = true
+agenz-ports.workspace = true
+agenz-expr.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+indexmap.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+tracing.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+agenz-testkit.workspace = true
+rstest.workspace = true

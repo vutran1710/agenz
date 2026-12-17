@@ -1,0 +1,24 @@
+# custom steps: host handlers return state patches ({ field: value }), each write
+# applied through the field's reducer and type-checked.
+agenz: 1
+name: customer-loader
+types:
+  Customer: { id: string, tier: string }
+inputs:
+  customer_id: string
+outputs:
+  customer: Customer
+  flags: list<string>
+state:
+  customer: Customer
+  flags: set<string>
+  loads: sum<int>
+entry: load
+steps:
+  load:
+    type: custom
+    handler: load_customer
+    next: annotate
+  annotate:
+    type: custom
+    handler: flag_customer

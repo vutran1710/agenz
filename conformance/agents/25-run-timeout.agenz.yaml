@@ -1,0 +1,35 @@
+# limits.timeout.run caps active execution time across steps; it follows
+# limits.on_timeout (D-18). Two 200ms steps exceed a 300ms run budget.
+agenz: 1
+name: two-pass-summary
+inputs:
+  text: string
+outputs:
+  first_pass: string
+  final: string
+state:
+  first_pass: string
+  final: string
+limits:
+  timeout:
+    run: 300ms
+  on_timeout: end
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  fast: { gateway: local, model: mock-fast }
+entry: first_pass
+steps:
+  first_pass:
+    type: llm
+    model: fast
+    prompt: "Summarize: {{ $input.text }}"
+    output: $first_pass
+    next: final
+  final:
+    type: llm
+    model: fast
+    prompt: "Tighten this summary: {{ $first_pass }}"
+    output: $final

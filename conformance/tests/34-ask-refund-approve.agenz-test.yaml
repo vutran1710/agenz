@@ -1,0 +1,14 @@
+# Unit variants are answered with the bare variant name (D-17).
+agent: ../agents/34-ask-refund.agenz.yaml
+input: { order_id: A-17, amount: 40 }
+mock:
+  answers:
+    review.on.ask: Approve
+  tools:
+    issue_refund: { amount: 40, refund_id: r-1 }
+expect:
+  status: completed
+  visited: [review, full_refund, refunded]
+  not_visited: [partial_refund, declined]
+  state: { decision: Approve }
+  output: { status: refunded, refunded: 40 }

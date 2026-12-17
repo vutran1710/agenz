@@ -1,0 +1,47 @@
+# list appends (one item or a list), set unions in canonical order, sum adds,
+# max/min keep the extreme, last/bare types keep the latest write, and map
+# combines per key with its inner reducer.
+agent: ../agents/13-reducers-patch.agenz.yaml
+input: {}
+mock:
+  handlers:
+    open_case:
+      log: opened
+      tags: [urgent, billing]
+      total: 2
+      spend: 1.25
+      peak: 3.5
+      low: 4
+      status: open
+      owner: ada
+      by_route: { billing: 1 }
+      watchers: { ada: [email] }
+      latest: { ada: hello }
+    update_case:
+      log: [triaged, assigned]
+      tags: billing
+      total: 5
+      spend: 2.5
+      peak: -1
+      low: 2
+      status: closed
+      owner: grace
+      by_route: { billing: 2, tech: 1 }
+      watchers: { ada: [sms, email], bob: [email] }
+      latest: { ada: bye, bob: hi }
+expect:
+  status: completed
+  output: { result: null }
+  state:
+    log: [opened, triaged, assigned]
+    tags: [billing, urgent]
+    total: 7
+    spend: 3.75
+    peak: 3.5
+    low: 2
+    status: closed
+    owner: grace
+    by_route: { billing: 3, tech: 1 }
+    watchers: { ada: [email, sms], bob: [email] }
+    latest: { ada: bye, bob: hi }
+  steps: 2

@@ -1,0 +1,11 @@
+# expect: UnknownType @ state.customer
+#
+# `Customer` is not declared under `types`.
+agenz: 1
+name: customer-loader
+state:
+  customer: Customer
+steps:
+  load:
+    type: custom
+    handler: load_customer

@@ -1,0 +1,12 @@
+agent: ../agents/31-parallel-collect.agenz.yaml
+input: { parcel_kg: 2.5 }
+mock:
+  tools:
+    quote_dhl: { carrier: DHL, price: 12.5 }
+    quote_ups: { carrier: UPS, price: 14 }
+expect:
+  status: completed
+  output:
+    quotes:
+      - { Ok: { carrier: DHL, price: 12.5 } }
+      - { Ok: { carrier: UPS, price: 14 } }

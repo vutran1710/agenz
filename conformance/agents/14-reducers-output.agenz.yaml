@@ -1,0 +1,68 @@
+# Reducers written through step `output:` in a bounded loop: list (append),
+# max, min and sum. `gate` reads its own visit count, which includes the current
+# visit, so the body runs exactly three times.
+agenz: 1
+name: draft-scoring
+inputs:
+  topic: string
+outputs:
+  drafts: list<string>
+  best: number
+  cheapest: number
+  tokens: int
+state:
+  drafts: list<string>
+  best: max<number>
+  cheapest: min<number>
+  tokens: sum<int>
+requires:
+  tools:
+    score_draft:
+      input: { topic: string }
+      output: number
+    estimate_cost:
+      input: { topic: string }
+      output: number
+    count_tokens:
+      input: { topic: string }
+      output: int
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  writer: { gateway: local, model: mock-writer }
+entry: draft
+steps:
+  draft:
+    type: llm
+    model: writer
+    prompt: "Draft #{{ $run.visits.draft }} about {{ $input.topic }}"
+    output: $drafts
+    next: score
+  score:
+    type: tool
+    tool: score_draft
+    input: { topic: $input.topic }
+    output: $best
+    next: cost
+  cost:
+    type: tool
+    tool: estimate_cost
+    input: { topic: $input.topic }
+    output: $cheapest
+    next: tally
+  tally:
+    type: tool
+    tool: count_tokens
+    input: { topic: $input.topic }
+    output: $tokens
+    next: gate
+  gate:
+    type: match
+    on: '$run.visits.gate < 3'
+    cases:
+      true: draft
+      false: end
+    loop:
+      max_visits: 3

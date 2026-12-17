@@ -1,0 +1,11 @@
+agent: ../agents/29-parallel-first.agenz.yaml
+input: { question: "What are your opening hours?" }
+mock:
+  steps:
+    ask_primary: "primary answer"
+    ask_backup: "backup answer"
+  delays:
+    ask_backup: 400ms
+expect:
+  status: completed
+  output: { answers: ["primary answer"] }

@@ -1,0 +1,29 @@
+# llm with system, prompt, input and a structured `response`. The reply is
+# type-checked against `response`; the output comes from the state field of the
+# same name at the implicit end (D-10).
+agenz: 1
+kind: agent
+name: answer-critic
+version: 1.2.0
+inputs:
+  question: string
+  draft: string
+outputs:
+  verdict: { pass: bool, notes: string }
+state:
+  verdict: { pass: bool, notes: string }
+gateways:
+  local:
+    adapter: openai_compatible
+    config: { base_url: "http://localhost:8000/v1" }
+models:
+  critic: { gateway: local, model: mock-critic }
+steps:
+  critique:
+    type: llm
+    model: critic
+    system: "You are a strict reviewer. Reply with pass and notes."
+    prompt: "Question: {{ $input.question }}"
+    input: $input.draft
+    response: { pass: bool, notes: string }
+    output: $verdict

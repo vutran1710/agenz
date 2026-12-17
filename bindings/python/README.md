@@ -1,0 +1,154 @@
+# agenz (Python binding)
+
+The Python binding of Agenz: load an agent written as YAML, register host callbacks,
+and run, stream, resume, cancel and collect runs in-process. The engine is the Rust
+facade crate `agenz`, exposed through PyO3 as `agenz._native` and wrapped by the
+pure-Python package `agenz` (`python/agenz`).
+
+```python
+from agenz import agent, Defer
+
+support = agent("support.agenz.yaml", checkpoints="sqlite:///abs/path/runs.db")
+
+@support.tool("lookup_invoice")
+async def lookup_invoice(invoice_id: str) -> dict:      # input object -> keyword args
+    return {"amount": 40, "status": "paid"}
+
+@support.step("load_customer")
+def load_customer(state) -> dict:                       # read-only Mapping: state, then inputs
+    return {"customer": {"id": state["customer_id"], "tier": "gold"}}
+
+@support.human("review_queue")
+async def review(req):                                  # AskRequest
+    await queue.push(req.run_id, req.key, req.question, req.answer_schema)
+    return Defer()                                      # pause; answer via resume()
+
+@support.llm("company_llm_proxy")                       # `adapter: custom` gateways
+async def proxy(request: dict):
+    return {"text": "...", "usage": {"input_tokens": 10, "output_tokens": 3}}
+
+result = await support.run(message="refund order 123", customer_id="c1")
+result.status, result.output, result.pending, result.error, result.meta
+
+async for ev in support.stream(message="..."):          # event dicts; last is run_ended
+    ...
+
+await support.resume(result.run_id, {"handle.on.ask": {"Partial": {"amount": 40}}})
+await support.cancel(run_id); await support.get(run_id); await support.wait(run_id, timeout=30)
+support.run_sync(message="...")                         # scripts only
+```
+
+## API
+
+| Call | Notes |
+|---|---|
+| `agent(path, *, checkpoints=None, env=None, tools=None, handlers=None, hooks=None, llms=None, poll_interval=None) -> Agent` | Loads the file (raises `LoadError`). `checkpoints`: URI (`memory`, `sqlite:///abs.db`, `sqlite://rel.db`) or a `CheckpointStore` object. `env`: the only variables `$env.X` sees (default: `os.environ`). Passing any of `tools/handlers/hooks/llms` registers them and runs the registration check immediately. |
+| `@a.tool(name=None)`, `@a.step(name=None)` (alias `handler`), `@a.human(name=None)` (alias `hook`), `@a.llm(name=None)` | Decorators (bare or with a name); `add_tool/add_handler/add_hook/add_llm(name, fn)` without decorating. Sync or `async def`. |
+| `a.check()` | Seals the agent: raises `RegistrationError` listing every missing tool, handler, hook and adapter, built-in hook names used by the host, and tool signatures that cannot take the contract's input. Registering after sealing raises `AgentError`. |
+| `await a.run(input=None, /, **inputs) -> RunResult` | Seals on first use. Cancelling the awaiting task cancels the run. |
+| `a.stream(input=None, /, **inputs) -> RunStream` | `async for ev in ...`; `.run_id`, `.result`, `.cancel()`, `aclose()`, `async with`, `collect()`. |
+| `await a.resume(run_id, answers, *, allow_upgrade=False) -> RunResult` | `a.stream_resume(...)` streams it. |
+| `await a.cancel(run_id)`, `await a.get(run_id)`, `await a.wait(run_id, timeout=None)` | `RunResult \| None`. Work before sealing (a collector process needs no callbacks). |
+| `a.run_sync(...)`, `a.resume_sync(...)` | Run on a fresh event loop; raise `RuntimeError` inside a running loop. |
+| `agent_swarm(...)` | Raises `NotImplementedError` (v2). |
+| `agenz.run_tests(paths, jobs=8)`, `agenz._native.discover_tests(paths)` | The conformance runner behind `agenz test`. |
+
+Data types (`agenz._types`): `RunResult` (`run_id, agent, status, output, partial,
+pending, error, meta`, `to_dict()`), `AskRequest` (`run_id, key, ask_id, step, branch,
+hook, question, choices, select, min, max, custom, answer_schema, deadline_ms`,
+`to_dict()`), `Choice`, `RunMeta`, `Usage`, `RunError` (data, not an exception),
+`StateView` (read-only `Mapping`; `.state`, `.input`, `.run_id`), `CheckpointStore`
+(protocol).
+
+Exceptions, all subclasses of `AgentError`: `LoadError` (`.diagnostics`),
+`RegistrationError` (`.missing_tools`, `.missing_handlers`, `.missing_hooks`,
+`.missing_adapters`, `.reserved_hooks`, `.signature_conflicts`), `ConfigError`,
+`InvalidInputError`, `InvalidAnswerError` (`.key`), `RunNotFoundError` (`.run_id`),
+`NotPausedError` (`.run_id`, `.status`), `IncompatibleCheckpointError`,
+`CheckpointStoreError`. A run that *fails* is not an exception: it returns
+`status="failed"` with `error`.
+
+Call context: every callback can see the call it serves (spec, "Host interface"). Declare
+a parameter named `ctx` to receive a `CallContext`, or call `agenz.current_call()`
+anywhere inside the callback (it returns the same object, and None outside callbacks):
+`kind`, `name`, `run_id`, `step`, `branch`, `attempt` (custom adapters: the model
+attempt), `deadline` (aware UTC `datetime` or None), `deadline_ms`, `traceparent`,
+`cancelled` (live; long sync callbacks should poll it) and `to_dict()`. `ctx` is never
+tool input: the registration check ignores it, and flags a contract input field named
+`ctx` on a tool that takes `ctx`.
+
+```python
+@support.tool("lookup_invoice")
+async def lookup_invoice(invoice_id: str, ctx: CallContext) -> dict:
+    headers = {"traceparent": ctx.traceparent} if ctx.traceparent else {}
+    ...
+```
+
+Callback results: a tool returns JSON-compatible data (checked against its contract); a
+handler returns `{field: value}`, `[{"field", "value"}]` or `None`; a hook returns the
+answer (`"Approve"`, `{"Partial": {"amount": 40}}`, `{"custom": "..."}`,
+`["a", "b"]`, `{"picked": [...], "custom": "..."}`) or `Defer()`; a custom adapter
+returns a string, `{"text", "tool_calls": [{id, name, arguments}], "usage", "finish"}`
+or the full `{"message": {"role", "parts"}, ...}` shape. Exceptions from tools, handlers
+and hooks fail the step (`HostError::Failed`, message `"<Type>: <text>"`); from an
+adapter they become gateway errors (`TimeoutError` → timeout, `ConnectionError` →
+connection, an int `status_code`/`status` attribute → that HTTP status, anything else →
+500), so the model's `retry` policy applies.
+
+A host `CheckpointStore` implements `load(run_id) -> dict | None` and
+`save(checkpoint, expected) -> bool | None` (compare-and-set on `version`; return
+`False` on a mismatch), optionally `purge(before_ms)` and `list(filter)`; methods may be
+sync or async.
+
+## Threading, the GIL and cancellation
+
+- The binding owns one multi-threaded Tokio runtime per process (`pyo3-async-runtimes`).
+  `run`/`resume`/`stream` spawn the run as a Tokio task and hand Python an awaitable;
+  nothing holds the GIL while the core awaits.
+- Each run binds the asyncio event loop and the `contextvars` context of the coroutine
+  that started it. Every callback is called on Tokio's blocking pool, attached to the
+  interpreter, inside a copy of that context with `agenz.current_call` set. A sync callback does its work there. If
+  the call returns an awaitable, it is scheduled on the run's event loop with
+  `asyncio.run_coroutine_threadsafe`; its result comes back through a done-callback, so
+  the core waits without the GIL and the loop is never blocked.
+- Cancelling the task awaiting `run`/`resume`/`stream` cancels the run's token; the run
+  stops at its next await point, ends `stopped` (`stopped_by: "cancelled"`) and is
+  saved. When the engine cancels a step (step timeout, run cancellation, a failing
+  sibling branch, or it drops the call), the in-flight coroutine is cancelled
+  (`task.cancel()`). A sync callback cannot be interrupted: the engine gets `Cancelled`
+  at once and the thread's late result is discarded.
+- `run_tests` and the sync twins block the calling thread (the GIL is released).
+- Do not `fork()` after the runtime has started.
+
+## Build and test
+
+Requires Rust (workspace toolchain), Python ≥ 3.10 and `uv`.
+
+```bash
+cd bindings/python
+uv venv .venv && source .venv/bin/activate
+uv pip install maturin pytest pytest-asyncio
+maturin develop                      # builds agenz._native into the venv (editable)
+pytest                               # tests/ (asyncio_mode=auto, see pyproject.toml)
+
+# Rust side (from the repository root)
+cargo clippy -p agenz-py --all-targets
+PYO3_PYTHON=$PWD/bindings/python/.venv/bin/python cargo test -p agenz-py
+```
+
+`maturin build --release` produces an abi3 wheel (CPython ≥ 3.10).
+
+Tests:
+
+- `tests/test_conformance.py`: the shared `conformance/` suite through the native runner,
+  one pytest case per test file and one per `conformance/invalid` fixture (ids are file
+  stems).
+- `tests/test_context.py`: `ctx=` and `current_call()` over callback kind x sync/async,
+  parallel branches, `cancelled` polling, adapter attempts, `ctx` vs the signature check.
+- `tests/test_callbacks.py`, `test_answers.py`: real Python tools, handlers, hooks and
+  custom adapters, each behaviour run with sync and async callbacks; answer shapes and
+  invalid answers, answered immediately and through `resume`.
+- `tests/test_registration.py`, `test_errors.py`: loading, the registration check, and
+  one case per error kind.
+- `tests/test_lifecycle.py`: cancellation, streaming, sync twins, sqlite and host
+  checkpoint stores, `get`/`wait`.

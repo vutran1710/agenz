@@ -1,0 +1,32 @@
+# A loop without `on_limit` fails the run when the limit is hit (D-19).
+agenz: 1
+name: flaky-sync
+types:
+  SyncResult: { ok: bool, synced: int }
+inputs:
+  account_id: string
+outputs:
+  sync: SyncResult
+state:
+  sync: SyncResult
+requires:
+  tools:
+    push_changes:
+      input: { account_id: string }
+      output: SyncResult
+entry: push
+steps:
+  push:
+    type: tool
+    tool: push_changes
+    input: { account_id: $input.account_id }
+    output: $sync
+    next: check
+    loop:
+      max_visits: 2
+  check:
+    type: match
+    on: $sync.ok
+    cases:
+      true: end
+      false: push
