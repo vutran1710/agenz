@@ -1,0 +1,11 @@
+agent: ../support.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: hmm
+context: { customer_id: c4 }
+mock:
+  steps: { topic: billing }
+  confidence: { topic: 0.3 }
+expect:
+  status: completed
+  not_ran: [answer]
+  output: { tag: needs_info }

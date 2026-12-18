@@ -1,0 +1,16 @@
+# The review never passes: a fourth draft would pass `max_runs`, so the run goes to `decide`.
+agent: ../support.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Refund please
+context: { customer_id: c3 }
+mock:
+  steps:
+    topic: billing
+    answer: Draft
+    review: { ok: false, notes: not good enough }
+  people:
+    decide: { reject: { reason: duplicate request } }
+expect:
+  status: completed
+  runs: { answer: 3, review: 3, decide: 1 }
+  output: { reply: "Sorry, we cannot help with this: duplicate request", tag: rejected }

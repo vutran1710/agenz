@@ -1,0 +1,20 @@
+agent: ../support.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: The app crashes on login
+context: { customer_id: c2 }
+mock:
+  steps:
+    topic: tech
+    answer: Try reinstalling.
+    review: { ok: true, notes: ok }
+  tools:
+    open_ticket: { ticket_id: T-9 }
+expect:
+  status: paused
+  pending: [decide]
+then:
+  - people: { decide: { escalate: { team: mobile } } }
+    expect:
+      status: completed
+      ran: [escalate, escalated]
+      output: { reply: { contains: right team }, tag: escalated }

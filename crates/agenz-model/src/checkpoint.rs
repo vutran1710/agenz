@@ -90,9 +90,9 @@ pub struct Thread {
     /// For a branch thread: where it came from and where it stops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<Branch>,
-    /// Work done inside the current step, so a resumed step does not repeat it:
-    /// finished `for_each` items, a prompt step's conversation and confirmed calls,
-    /// answers already used. Owned by the engine; opaque here.
+    /// Work done inside the current step, so a resumed step does not repeat it: a
+    /// prompt step's conversation and confirmed calls, answers already used. Owned by
+    /// the engine; opaque here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

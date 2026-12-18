@@ -1,27 +1,27 @@
 # Agenz
 
-Agenz runs agents written as YAML inside your application. Each agent file declares:
-- typed state with reducers;
-- steps (`llm`, `classify`, `match`, `tool`, `custom`, `parallel`, `map`, `end`);
-- bounded loops, limits and timeouts;
-- questions for people: `ask(...)` asks whoever started the run, `ask:admin(...)` asks
-  someone declared under `humans:`, reached through a channel (`http: <url>` built in;
-  Slack and the like as plugins in Python, TypeScript or Rust), by your code (`ask("admin", fn)`), or by pausing the run;
-- prompts inline, or as `<step>.md` files in a `prompts:` directory.
+Agenz runs agents written as YAML inside your application. An agent file starts at five
+lines and grows only as far as the agent needs:
+- named steps run in the order written: `prompt`, `tool`, `classify`, `ask`, `run`,
+  `return`, plus `set:`, `for_each`, cases under `next:` and parallel `next: [a, b]`;
+- plain type words (`text`, `yes/no`, `list of text`, `one of [a, b]`) and state that
+  combines writes by word (`list of`, `unique list of`, `total`, `highest`);
+- every loop bounded by `max_runs`, every step and run by limits and timeouts;
+- every tool the agent may call (`command`, `http`, `mcp`, or your app) and every person
+  it may ask (`http`, `pause`, the terminal, your app, or a plugin such as Slack written
+  in Python, TypeScript or Rust);
+- prompts inline, or as `<step>.md` files in a `prompts/` folder.
 
-A Rust core loads and validates the file, then executes it on Tokio. Python and
-TypeScript bindings, a CLI and an HTTP server (REST + SSE, AG-UI, A2A v1.0) sit on top of
-the same engine, so an agent behaves the same embedded or served.
+A Rust core loads and validates the file, then runs it on Tokio. Python and TypeScript
+bindings, a CLI and an HTTP server (REST + SSE, AG-UI, A2A v1.0) sit on top of the same
+engine, so an agent behaves the same embedded or served.
 
 ```yaml
-agenz: 1
 name: hello
-models:
-  default: { gateway: openrouter, model: anthropic/claude-haiku-5-5 }
+model: anthropic/claude-haiku-5-5
 steps:
   greet:
-    type: llm
-    prompt: "Say hi to {{ $input.name }}"
+    prompt: "Say hi to {{ $input }}"
 ```
 
 Website and docs: <https://vutran1710.github.io/agenz/>
@@ -42,21 +42,22 @@ cargo add agenz --git https://github.com/vutran1710/agenz
 ```bash
 cargo install agenz-cli --git https://github.com/vutran1710/agenz   # installs `agenz`
 
-agenz validate agent.agenz.yaml          # every validation rule; --json for tools
-agenz graph agent.agenz.yaml             # Mermaid flowchart
+agenz init hello                           # a starter agent, every optional field explained
+agenz validate hello.agent.yaml            # every validation rule; --json for tools
+agenz graph hello.agent.yaml               # Mermaid flowchart
 agenz test conformance/ examples/          # test files + invalid fixtures, in parallel
-agenz run agent.agenz.yaml -i name=Ada --mocks mocks.yaml
-agenz resume <run_id> --agent agent.agenz.yaml --answer 'decide.on.ask="Approve"'
-agenz codegen agent.agenz.yaml --lang py|ts   # Pydantic models / TS types + typed wrapper
+agenz run hello.agent.yaml "Ada" --context plan=pro --mocks mocks.yaml
+agenz resume <run_id> --agent support.agent.yaml --answer 'decide="approve"'
+agenz codegen hello.agent.yaml --lang py|ts   # Pydantic models / TS types + typed wrapper
 agenz schema                               # JSON Schema for editor support
-agenz serve --config server.agenz.yaml   # REST + SSE, AG-UI, A2A
+agenz serve --config server.yaml          # REST + SSE, AG-UI, A2A
 ```
 
 Set `AGENZ_LOG=debug` for logs. When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, spans for runs,
 steps, model attempts and host callbacks are exported over OTLP/HTTP.
 
-See [`examples/support`](examples/support) for an agent with tools, a critique loop and a
-human decision, plus its tests and mocks.
+See [`examples/support`](examples/support) for an agent with tools, a review loop and a
+person's decision, plus its tests and mocks.
 
 ## Embedding (Rust)
 

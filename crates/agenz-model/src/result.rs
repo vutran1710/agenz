@@ -59,7 +59,7 @@ pub struct RunResult {
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct RunMeta {
-    /// Step runs, all loops and `for_each` items included.
+    /// Step runs, all loops included.
     pub steps: u32,
     /// Runs per step (`$run.runs.<step>`).
     pub runs: IndexMap<String, u32>,

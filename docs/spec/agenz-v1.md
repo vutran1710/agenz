@@ -12,7 +12,7 @@ Agenz is the simplest declarative agent builder: one YAML file, readable top to 
 ### In scope
 - Rust crates for the engine, the CLI `agenz`, and the standalone server `agenz serve` (REST, AG-UI and A2A over SSE).
 - Bindings: Python (PyO3) and TypeScript (napi-rs).
-- Steps as a flat graph of named steps: `prompt`, `tool`, `classify`, `ask`, `run`, `return`, plus `set`, `for_each`, matching `next:` and parallel `next: [a, b]`.
+- Steps as a flat graph of named steps: `prompt`, `tool`, `classify`, `ask`, `run`, `return`, with matching `next:` and parallel `next: [a, b]`.
 - Tools by `command`, `http`, `mcp` or the app; people by `http`, `pause`, `cli` or the app, and by channel plugins (Slack, e-mail, chat apps) the app registers.
 - Checkpoint stores: `memory` and `sqlite` built in; others through the app.
 ### Out of scope for v1
@@ -45,8 +45,8 @@ steps:
 | `prompts` | no | `./prompts` if it exists | Prompt folder, or a map of prompt texts by step name |
 | `model` / `models` | one of them |  | One model for all steps, or named models |
 | `gateways` | no | OpenRouter, Anthropic, OpenAI from env keys | Where model calls go |
-| `state` | no | inferred from step names, `save:` and `set:` | How repeated writes to a field combine |
-| `types` | no | none | Reusable shapes for `returns:` and `choices:` |
+| `state` | no | inferred from step names and `save:` | How repeated writes to a field combine |
+| `types` | no | none | Every record and choice shape, by name; used by `returns:`, `input:` and `choices:` |
 | `tools` | no | none | Every tool the agent may call |
 | `ask` | no | one person, `user` | Every person or group the agent may ask |
 | `limits` | no | see Limits | Step, time and wait limits |
@@ -64,7 +64,7 @@ Users meet features only when they need them. Docs and `agenz init` follow this 
 | 1. Prompt | `model`, one prompt step | A summarizer |
 | 2. Steps and tools | several named steps, `tools`, `$` references | Look up an invoice, then reply |
 | 3. Decisions | `classify`, `ask`, matching in `next:` | Route a ticket, get approval |
-| 4. Advanced | parallel `next: [a, b]`, `for_each`, cycles with `max_runs`, `state`, `types`, custom gateways | A research pipeline |
+| 4. Advanced | parallel `next: [a, b]`, `wait`, cycles with `max_runs`, `state`, `types`, custom gateways | A research pipeline |
 ### Simplicity budget
 A new feature may not change the Level 1 example or add a required field anywhere. A proposal that breaks this rule needs an explicit decision to break it.
 ### agenz init
@@ -82,8 +82,9 @@ Users write plain type words; the engine maps them to algebraic types and lawful
 | `one of:` with `- name: { fields }` items | A choice that can carry fields | sum type with payloads |
 | `T?` | May be missing | optional |
 | A name from `types:` | That shape | named type |
+No inline types. Every record or choice shape is defined once, by name, under `types:`. `returns:`, `input:` and `choices:` take only a type word (`text`, `yes/no`, `list of text`) or a type name; `list of` follows the same rule, so it’s `list of Finding`, never `list of { … }`. Inside `types:`, a definition may use braces for its own fields and for a choice’s fields.
 ### State fields
-Every step’s result is saved under the step’s name (`$invoice`), or under `save: x` when a step sets it. `set:` writes other fields. By default a field keeps the latest value written. Declare it under `state:` only to combine writes differently:
+Every step’s result is saved under the step’s name (`$invoice`), or under `save: x` when the step sets it. Steps are the only thing that changes state. By default a field keeps the latest value written. Declare it under `state:` only to combine writes differently:
 | Write | Repeated writes | Engine reducer | Parallel writes |
 | `text`, `number`, any type (default) | Latest value replaces | `last` | not allowed |
 | `list of T` | Each value is appended | `append` | allowed; merged in input order |
@@ -92,7 +93,7 @@ Every step’s result is saved under the step’s name (`$invoice`), or under `s
 | `highest` / `lowest` | Keeps the max / min | `max` / `min` | allowed |
 - Parallel branches buffer their writes and merge them at the join, in branch or input order, so results are the same on every run.
 - A field that keeps only the latest value cannot be written by two parallel branches. The load fails with a plain message: “`answer` is written by two parallel steps and would keep only one. Use `list of text` to keep both.”
-- Values written with `set:` go through the same rules, so `set: { findings: $x }` appends when `findings` is a list.
+- Saving a list into a list field adds each item, so a step that returns `list of Finding` with `save: findings` appends all of them.
 ### Types
 ```yaml
 types:
@@ -107,7 +108,7 @@ A choice value is written `approve` or `{ partial: { amount: 40 } }`. In `next:`
 ### Reserved names
 State fields and steps may not be named `input`, `context`, `run`, `env`, `result` or `end`.
 ## Expressions, templates and prompts
-One reference syntax, `$name`, works everywhere a value is read: conditions, `with:`, `set:`, `check:` and prompts.
+One reference syntax, `$name`, works everywhere a value is read: `match:`, `with:`, `check:` and prompts.
 ### References
 | Reference | Resolves to |
 | `$input` | The run’s input text |
@@ -116,10 +117,9 @@ One reference syntax, `$name`, works everywhere a value is read: conditions, `wi
 | `$run.id`, `$run.steps`, `$run.runs.<step>` | Run metadata |
 | `$env.X` | An environment variable |
 ### Conditions
-- `match:`, `check:` and values in `with:` and `set:` use CEL underneath, with `$` references rewritten before compiling.
+- `match:`, `check:` and values in `with:` use CEL underneath, with `$` references rewritten before compiling.
 - Plain-word operators are accepted and preferred: `not`, `and`, `or`. They avoid YAML quoting problems (`!$x` at the start of a value is a YAML error).
 - Helpers: `has($context.email)` (value present), `first_of($a, $b)` (the first value present), `size($list)`, `contains`, `startsWith`, `matches`.
-- `$result` is the current step’s result, inside its own `set:`.
 - Expressions compile at load. A `$` reference to a name that is neither a step, a saved field nor declared state fails `validate`. Paths inside untyped values (tool results) are checked when the step runs.
 ### Templates
 Prompt text and string values use minijinja: `{{ $x }}`, `{% if $x %}…{% endif %}`, `{% for x in $list %}…{% endfor %}`, filters such as `truncate(2000)`. Non-text values render as compact JSON.
@@ -132,7 +132,7 @@ prompts: ./prompts          # a folder (default: ./prompts if it exists), or…
 
 steps:
   plan:                     # text from prompts/plan.md
-    returns: { questions: list of text }
+    returns: Plan
   review:
     prompt: "Review: {{ $plan }}"   # inline instruction
 ```
@@ -167,7 +167,7 @@ steps:
   decide:                            # reads both results, so it waits for both
     ask: billing_lead
     question: "Refund {{ $invoice.amount }}?"
-    choices: [yes, no]
+    choices: yes/no
     next: reply
   reply:
     prompt: "Answer: {{ $input }}"
@@ -191,9 +191,7 @@ A step with no action and a `match:` is a routing step: it only decides where to
 | `next` | the next step written | Where to go after this step; see Flow |
 | `match` | the step’s own result | The value `next:` cases are matched against |
 | `save` | the step name | Field that receives the result |
-| `set` | none | Writes state after the step; `$result` is this step’s result |
 | `wait` | `all` | For results from parallel branches: `all`, `first`, or a list of step names to wait for |
-| `for_each`, `as`, `max_parallel` | none, 4 | Runs this step once per item, in parallel |
 | `max_runs`, `on_max` | none | Required on steps in a cycle; `on_max` is a step, `stop` or `fail` |
 | `check` | none | Validates values before the step runs, e.g. `$invoice.amount: number > 0` |
 | `timeout` | `limits.step_timeout` | Time limit, retries included |
@@ -205,16 +203,9 @@ review:
   system: Be strict.
   model: fast                     # with named models
   tools: [lookup_invoice]         # the model may call these itself
-  returns: { ok: yes/no, notes: text }   # structured output, validated; default text
+  returns: Review                 # a type name; structured output, validated; default text
 ```
 Tool results are untyped. They are saved as returned. Data is validated where it is used: by the next tool’s declared `input`, by `check:`, or by `returns:`. Reading a missing path is a step error with a clear message.
-### set
-```yaml
-plan:
-  returns: { questions: list of text }
-  set: { open_questions: $result.questions }
-```
-`set` runs after the action. Writes follow each field’s rules (Values and state), so a list field appends and a `total` adds. Writing a list into a list field adds each item. On a `for_each` step, `set` runs once per item, in input order, with `$result` bound to that item’s result.
 ### Output
 The run’s output is the result of the last step that ran. A `return` step ends the run with exactly its value. `validate` warns when different ends produce results of different shapes, and when a run can end right after a tool with `confirm:`.
 ## Flow
@@ -229,7 +220,7 @@ After a step, the run follows its `next:`. Without `next:`, it goes to the next 
 ```yaml
 editor:
   ask: editor
-  choices: { one of: [approve, revise: { notes: text }, reject: { reason: text }] }
+  choices: EditorDecision        # defined under types:
   next:                         # matches the step's own result
     approve: publish
     revise: draft               # $editor.revise.notes is available in draft
@@ -238,7 +229,7 @@ editor:
 review:                         # routing step: no action
   match: [$fact_check.ok, $style_check.ok]
   next:
-    "no, _": { to: research, set: { open_questions: $fact_check.gaps } }
+    "no, _": research    # research reads $fact_check.gaps
     "yes, no": draft
     "yes, yes": editor
 ```
@@ -251,7 +242,7 @@ review:                         # routing step: no action
 | `"a, b"` | Several values at once, when `match:` is a list |
 - Cases are tried top to bottom; the first match wins.
 - Matching must be exhaustive: every possible value is covered, or there is a `_`. A missing case fails `validate` and names it.
-- A case’s target is a step, `end`, a parallel list `[a, b]`, or `{ to: step, set: { … } }` to update state on the way. On a classify step the cases are the categories, and a case may add a description for the model.
+- A case’s target is a step, `end`, or a parallel list `[a, b]`. On a classify step the cases are the categories, and a case may be written `{ to: step, description: … }` to describe its category to the model.
 - `match:` defaults to the step’s own result. Set it to match anything else: `match: $review.ok`, `match: has($context.email)`.
 - YAML 1.1 parsers read `yes:` and `no:` keys as booleans. The engine uses a YAML 1.2 parser, and accepts either form.
 ### Parallel branches
@@ -279,16 +270,6 @@ reply:
   wait: first                   # use whichever answer is ready first
   return: { answer: first_of($fast_answer, $smart_answer) }
 ```
-### Per item: for_each
-```yaml
-research:
-  for_each: $open_questions
-  as: question
-  max_parallel: 5
-  tools: [web_search, fetch_page]
-  returns: { answer: text, urls: list of text }
-```
-The step runs once per item, in parallel, and its result is the list of item results in input order. For several actions per item, the next step can `for_each` over this step’s results. An empty list completes at once with `[]`.
 ### Cycles
 Any edge back to an earlier step makes a cycle. Every cycle must contain at least one step with `max_runs`; when that step would run once more, the run goes to its `on_max` instead (a step, `stop`, or `fail`). A cycle without `max_runs` fails to load. `$run.runs.<step>` is how many times a step has run, and `limits.max_steps` caps all step runs as a backstop.
 ### What agenz graph shows
@@ -373,7 +354,7 @@ A person declared `{}` needs a handler: without one the agent fails to start. Th
 refund:
   ask: billing_lead
   question: "Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?"
-  choices: Refund               # a type, or a list: [yes, no]
+  choices: Refund               # a type name, or yes/no
   pick: one                     # one (default) | many
   min: 1                        # only with pick: many
   max: 3                        # only with pick: many
@@ -420,7 +401,7 @@ limits:
 | Model attempt | One model call, before a retry | `models.<name>.timeout` |
 | Tool call | One tool call | `tools.<name>.timeout` |
 | Step | All attempts and tool calls of one step | the step’s `timeout`, else `limits.step_timeout` |
-| Parallel group | Parallel branches, from the split until their results are read, or a `for_each` step | that step’s `timeout` |
+| Parallel group | Parallel branches, from the split until their results are read | that step’s `timeout` |
 | Waiting for a person | One ask | the ask’s `timeout` |
 | Loop | Runs of one step in a cycle | `max_runs` on a step in the cycle |
 | Run, working | All execution time | `limits.timeout` |
@@ -488,13 +469,13 @@ The `tools:` block is the complete list of what an agent can call. A tool either
 tools:
   lookup_invoice:
     description: Find the latest invoice for a customer   # shown to the model
-    input: { customer_id: text }    # optional; validates arguments
+    input: InvoiceLookup            # optional; a type name; validates arguments
     command: [./bin/invoice, lookup]
     cwd: ./tools                    # optional; default: the agent's folder
     env: [BILLING_DB_URL]           # optional; env vars passed through
     timeout: 10s                    # optional
   issue_refund:
-    input: { invoice_id: text, amount: number }
+    input: RefundRequest
     http: { url: https://billing.internal/refunds, headers: { Authorization: "Bearer {{ $env.BILLING_TOKEN }}" } }
     confirm: admin                  # ask a person before every call
   search_docs:
@@ -702,7 +683,7 @@ Exact AG-UI event and interrupt payloads are pinned to a specific AG-UI release 
 - People declared with `http`, `pause` or `cli` work as declared (`cli` pauses: a server has no terminal). People declared as `{}` default to `pause` unless `provide:` says otherwise. Plugin kinds need an embedding app; the server refuses agents that use them.
 ### Concurrency on Tokio
 - One multi-threaded Tokio runtime; worker threads default to the CPU count.
-- Each run is one Tokio task. Parallel branches and `for_each` items are child tasks; `for_each` items are bounded by `max_parallel` with a semaphore.
+- Each run is one Tokio task. Parallel branches are child tasks in a `JoinSet`, bounded by a semaphore.
 - Admission control: a server-wide and a per-agent semaphore. When both the run slots and the queue are full, new runs get `429` with `Retry-After`.
 - Blocking work never runs on worker threads: SQLite calls use `spawn_blocking`; CEL evaluation stays on workers because it is bounded and fast.
 - Cancellation: client disconnect from a non-async run cancels it unless `?detach=true`. Cancel propagates through `Cx` to gateways and tool calls.
@@ -720,7 +701,7 @@ Loading runs every check below and reports all failures at once. Each message is
 | `StepKind` | error | Each step has at most one action; a step without one has a `match:` or a prompt in `prompts:` |
 | `PromptsBoth` | error | `prompts:` is a folder or a map, not both; a step’s text (or system prompt) comes from one place, its own field or `prompts:` |
 | `UnknownStep` | error | Every `next`, case target, `on_max` and `on_error` names a step (or `end`) |
-| `UnknownName` | error | Every `$` reference is a step result, saved or declared field, `$result`, or `input`, `context`, `run`, `env` |
+| `UnknownName` | error | Every `$` reference is a step result, saved or declared field, or `input`, `context`, `run`, `env` |
 | `ReservedName` | error | No step or field named `input`, `context`, `run`, `env`, `result` or `end` |
 | `UnknownTool` | error | Steps and prompt `tools:` use only tools in `tools:` |
 | `UnknownPerson` | error | `ask:` and `confirm:` use only people in `ask:` (or the implicit `user`) |
@@ -782,7 +763,7 @@ expect:
 ```
 ### Rules
 - A prompt or classify step without a mock is an error, unless the test sets `live: true`.
-- Steps, people and `for_each` items are named by step name (`research.2` for the third item).
+- Steps and people are named by step name.
 - A mocked value is checked like a real one: against `returns:`, a classify step’s `next:` cases or the ask’s choices.
 - Matchers: exact value, `contains`, `matches` (regex), `size`, `any`.
 - Tests run in parallel, each with a fresh `memory` store.
@@ -830,10 +811,10 @@ The existing type sketch has one cycle: `host` and `adapters` import `Cx` from `
 Build in seven milestones, each ending with the conformance tests for what it adds passing. The spec and the conformance suite come first, so every later piece is built against tests.
 1. Spec and suite: JSON Schema for the agent file; the reference file; 30 or more conformance agents with test files; `agenz schema` and `agenz init`.
 2. Loader and validator: order-preserving YAML 1.2 parsing with duplicate-key errors; named steps to the internal graph (default edges, cases, parallel groups, joins, cycles); plain type words to internal types; prompt resolution by step name; CEL with `$` and `not`/`and`/`or`; match patterns; every validation rule with plain messages; `agenz validate` and `agenz graph`.
-3. Sequential engine: `prompt`, `tool`, `classify`, `run`, `set`, `return`; matching `next:`; cycles with `max_runs`; limits and timeouts; reducers; `memory` store; `agenz test` with mocks.
+3. Sequential engine: `prompt`, `tool`, `classify`, `run`, `return`; matching `next:`; cycles with `max_runs`; limits and timeouts; reducers; `memory` store; `agenz test` with mocks.
 4. Gateways: `openrouter`, `anthropic`, `openai`, `cloudflare`; retry and fallback; streaming; usage.
 5. Tools and people: `command`, `http`, `mcp` tools; `confirm`; `ask` with `http`, `pause`, `cli`; pause and resume; `sqlite` store; digest checks.
-6. Concurrency: parallel groups and joins, `for_each`, as Tokio tasks; buffered writes and ordered merge; one level of nesting; per-branch pause.
+6. Concurrency: parallel branches as Tokio tasks; consumer-side `wait`; buffered writes and ordered merge; one level of nesting; per-branch pause.
 7. Bindings and tracing: Python and TypeScript; app callbacks; cancellation; OpenTelemetry; `get` and `wait`; `agenz codegen`; both bindings pass the full suite.
 8. Server: `agenz serve` with REST and SSE, AG-UI, A2A v1.0; `provide:`; `http`, `pause` and `cli` people; auth; admission control; graceful shutdown; OpenAPI; load test at 256 concurrent runs.
 ### Crate layout
@@ -877,6 +858,8 @@ state:                             # optional — only to change how writes comb
 
 types:
   Review: { ok: yes/no, notes: text }
+  InvoiceLookup: { customer_id: text }
+  RefundRequest: { invoice_id: text, amount: number }
   Refund:
     one of:
       - approve
@@ -886,12 +869,12 @@ types:
 tools:                             # every tool the agent may call
   lookup_invoice:
     description: Find the latest invoice for a customer
-    input: { customer_id: text }   # optional — validates arguments
+    input: InvoiceLookup           # optional — validates arguments
     command: [./bin/invoice, lookup]   # JSON on stdin, result on stdout; no shell
     env: [BILLING_DB_URL]          # optional — env vars passed through
     timeout: 10s                   # optional
   issue_refund:
-    input: { invoice_id: text, amount: number }
+    input: RefundRequest
     http:
       url: https://billing.internal/refunds
       headers: { Authorization: "Bearer {{ $env.BILLING_TOKEN }}" }
@@ -971,10 +954,10 @@ steps:
     prompt: "List 3 short tags for: {{ $input }}"
     returns: list of text
 
-  tips:                            # once per tag, in parallel
-    for_each: $tags
-    as: tag
-    prompt: "One help-center tip about {{ $tag }}"
+  tips:
+    returns: list of text
+    # one tip per tag
+    prompt: "Give one help-center tip for each of these tags: {{ $tags }}"
 
   reply:
     prompt: |
@@ -1029,20 +1012,32 @@ models:
     via: anthropic
     fallback: [fast]
 
+types:
+  Plan: { questions: list of text }
+  Finding: { question: text, answer: text, urls: list of text }
+  FactCheck: { ok: yes/no, gaps: list of text }
+  StyleCheck: { ok: yes/no, notes: text }
+  EditorDecision:
+    one of:
+      - approve
+      - revise: { notes: text }
+      - reject: { reason: text }
+  SearchQuery: { query: text }
+  PageRequest: { url: text }
+
 state:
-  sources: unique list of text     # every URL used, no duplicates
-  findings: list of text           # grows with each research round
+  findings: list of Finding        # a list field: each research round appends
   cost: total
 
 tools:
   web_search:
     description: Search the web and return the top results with URLs
-    input: { query: text }
+    input: SearchQuery
     mcp: { server: https://search.internal/mcp, tool: search }
     retries: 2
   fetch_page:
     description: Download a page and return its readable text
-    input: { url: text }
+    input: PageRequest
     command: [./bin/fetch-readable]
     timeout: 20s
     retries: 1
@@ -1062,22 +1057,16 @@ checkpoints: sqlite
 steps:
   plan:                            # prompts/plan.md
     model: smart
-    returns: { questions: list of text }
-    set: { open_questions: $result.questions }
+    returns: Plan
 
-  research:                        # prompts/research.md; once per question
-    for_each: $open_questions
-    as: question
-    max_parallel: 5
+  research:                        # prompts/research.md: the plan's questions, later the gaps
     tools: [web_search, fetch_page]
-    max_tool_rounds: 6
+    max_tool_rounds: 12
     model: fast
-    returns: { answer: text, urls: list of text }
+    returns: list of Finding
+    save: findings                 # appends this round's answers
     max_runs: 3                    # review can send the run back here
     on_max: draft
-    set:                           # runs once per item, in order
-      findings: $result.answer
-      sources: $result.urls
 
   draft:                           # prompts/draft.md
     model: smart
@@ -1087,31 +1076,27 @@ steps:
 
   fact_check:                      # prompts/fact_check.md
     model: smart
-    returns: { ok: yes/no, gaps: list of text }
+    returns: FactCheck
     next: review
 
   style_check:                     # prompts/style_check.md
     model: fast
-    returns: { ok: yes/no, notes: text }
+    returns: StyleCheck
     next: review
 
-  review:                          # routing step: reads both reviews' results, so it waits for both
+  review:                          # routing step: reads both reviews, so it waits for both
     match: [$fact_check.ok, $style_check.ok]
     next:
-      "no, _": { to: research, set: { open_questions: $fact_check.gaps } }
+      "no, _": research            # research reads $fact_check.gaps
       "yes, no": draft
       "yes, yes": editor
 
   editor:
     ask: editor
     question: |
-      Report on "{{ $input }}" is ready ({{ size($sources) }} sources).
+      Report on "{{ $input }}" is ready ({{ size($findings) }} findings).
       {{ $draft | truncate(1500) }}
-    choices:
-      one of:
-        - approve
-        - revise: { notes: text }
-        - reject: { reason: text }
+    choices: EditorDecision
     timeout: 48h
     default: reject
     next:
@@ -1121,12 +1106,12 @@ steps:
 
   publish:
     tool: publish
-    with: { title: $input, body: $draft, sources: $sources }
+    with: { title: $input, body: $draft, sources: $findings }
     check:
       $draft: text
 
   published:
-    return: { status: published, url: $publish.url, sources: $sources }
+    return: { status: published, url: $publish.url }
 
   rejected:
     return: { status: rejected, reason: $editor.reject.reason }
@@ -1144,17 +1129,19 @@ List 3 to 6 specific questions a solid report on this topic must answer.
 Each question should be answerable from public sources.
 
 <!-- prompts/research.md -->
-Question: {{ $question }}
+Research these questions:
+{% for q in first_of($fact_check.gaps, $plan.questions) %}- {{ q }}
+{% endfor %}
 
-Use web_search to find sources, then fetch_page to read the most promising ones.
-Answer in 3 to 5 sentences, citing the URLs you used inline.
-Return the answer and the list of URLs.
+For each one, use web_search to find sources and fetch_page to read the most
+promising ones. Answer in 3 to 5 sentences, citing the URLs you used inline.
+Return one entry per question: the question, the answer and the URLs.
 
 <!-- prompts/draft.md -->
 Write a report on: {{ $input }}
 
 Findings:
-{% for f in $findings %}- {{ f }}
+{% for f in $findings %}- {{ f.question }}: {{ f.answer }} (sources: {{ f.urls }})
 {% endfor %}
 {% if $style_check and not $style_check.ok %}Style fixes requested: {{ $style_check.notes }}{% endif %}
 {% if $editor and $editor.revise %}Editor notes: {{ $editor.revise.notes }}{% endif %}
@@ -1168,7 +1155,7 @@ Report:
 {{ $draft }}
 
 Findings:
-{% for f in $findings %}- {{ f }}
+{% for f in $findings %}- {{ f.question }}: {{ f.answer }} (sources: {{ f.urls }})
 {% endfor %}
 
 List every claim the findings do not support, phrased as a question to research.

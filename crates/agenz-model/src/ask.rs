@@ -13,16 +13,12 @@ pub struct AskRequest {
     /// The declaration in `Program::asks`.
     pub ask_id: AskId,
     /// What `resume` answers it by. The step name for an `ask:` step (`refund`);
-    /// `<step>.<item>` inside `for_each` (`research.2`); `<step>.<path>` for an inline
-    /// ask (`send.with.body`); `<step>.confirm` for a tool confirmation
+    /// `<step>.<path>` for an inline ask (`send.with.body`); `<step>.confirm` for a tool confirmation
     /// (`<step>.confirm.<n>` for the n-th confirmed call a prompt step's model makes).
     /// When several people are asked, each gets their own request, `<key>@<person>`.
     pub key: String,
     pub run_id: RunId,
     pub step: StepId,
-    /// The `for_each` item index, inside a `for_each` step.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub item: Option<u32>,
     /// Who is asked: a name from the agent's `ask:` block, or `user`.
     pub to: String,
     pub kind: AskKind,

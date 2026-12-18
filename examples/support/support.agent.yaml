@@ -1,0 +1,99 @@
+# A support agent: classify the message, draft an answer with tool use, review it in a
+# bounded loop, then ask a person what to do with it. Run it with
+#   agenz test examples/support/tests
+#   agenz run examples/support/support.agent.yaml "I was charged twice" \
+#       --context customer_id=c1 --mocks examples/support/mocks.yaml
+name: support-answer
+version: 1.0.0
+description: Answers support messages, with a person deciding how to handle each case.
+
+models:                                # no gateways block: openrouter uses OPENROUTER_API_KEY
+  fast: { use: anthropic/claude-haiku-5-5 }
+  smart: { use: anthropic/claude-sonnet-5-5, timeout: 45s, fallback: [fast] }
+
+types:
+  Review: { ok: yes/no, notes: text }
+  InvoiceLookup: { customer_id: text }
+  Ticket: { team: text, summary: text }
+  Decision:
+    one of:
+      - approve
+      - reject: { reason: text }
+      - escalate: { team: text }
+
+tools:
+  lookup_invoice:                      # provided by the app
+    description: Fetch the customer's latest invoice
+    input: InvoiceLookup
+  open_ticket:                         # provided by the app
+    description: Open a ticket for another team
+    input: Ticket
+
+ask:
+  lead: pause                          # the run pauses; answer with resume (the CLI asks in the terminal)
+
+limits:
+  max_steps: 50
+  timeout: 5m
+
+checkpoints: sqlite                    # ./agenz.db
+
+steps:
+  topic:
+    classify: $input
+    model: fast
+    min_confidence: 0.6
+    unsure: other
+    next:
+      billing: { to: answer, description: "Charges, refunds, invoices" }
+      tech: { to: answer, description: "Bugs, errors, how-to questions" }
+      other: { to: unsure, description: Anything else }
+
+  answer:
+    model: smart
+    system: You are a support agent. Use the tools to check facts before answering.
+    prompt: |
+      Customer {{ $context.customer_id }} writes ({{ $topic }}):
+      {{ $input }}
+      {% if $review %}Fix this in your new draft: {{ $review.notes }}{% endif %}
+    tools: [lookup_invoice]
+    max_tool_rounds: 3
+    max_runs: 3                        # `review` sends the run back here
+    on_max: decide
+    next: review
+
+  review:
+    model: fast
+    prompt: "Is this reply accurate, polite and complete? {{ $answer }}"
+    returns: Review
+    match: $review.ok
+    next:
+      yes: decide
+      no: answer
+
+  decide:
+    ask: lead
+    question: "Send this reply to {{ $context.customer_id }}? {{ $answer }}"
+    choices: Decision
+    timeout: 24h
+    next:
+      approve: approved
+      reject: rejected
+      escalate: escalate
+
+  approved:
+    return: { reply: $answer, tag: answered }
+
+  rejected:
+    return: { reply: "Sorry, we cannot help with this: {{ $decide.reject.reason }}", tag: rejected }
+
+  escalate:
+    tool: open_ticket
+    with: { team: $decide.escalate.team, summary: $input }
+    next: escalated
+
+  escalated:
+    return: { reply: We passed your message to the right team., tag: escalated }
+
+  unsure:
+    return: { reply: Could you tell us a bit more?, tag: needs_info }

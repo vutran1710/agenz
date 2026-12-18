@@ -1,0 +1,17 @@
+agent: ../support.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice
+context: { customer_id: c1 }
+mock:
+  steps:
+    topic: billing
+  sequences:
+    answer: [Draft one, Draft two]
+    review: [{ ok: false, notes: cite the invoice }, { ok: true, notes: ok }]
+  people:
+    decide: approve
+expect:
+  status: completed
+  ran: [topic, answer, review, answer, review, decide, approved]
+  runs: { answer: 2, review: 2 }
+  output: { reply: Draft two, tag: answered }

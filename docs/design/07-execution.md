@@ -19,8 +19,6 @@ Names an expression or template can read:
 | `$field`, `$field.a.b` | A state field as this thread sees it; a missing field or path reads as null |
 | `$run.id`, `$run.steps`, `$run.runs.<step>` | Run id, step runs so far, runs of one step |
 | `$env.X` | Environment variable (also resolved at load when a config value is exactly `$env.X`) |
-| `$result` | Inside a step's `set:` and its cases' `set:`: this step's result (one item's, on `for_each`) |
-| `$<as>` | Inside a `for_each` step: the current item (`as:`, default `item`) |
 | `$_` | Inside a `check:` rule: the value checked |
 
 A choice value is `"approve"` (a choice without fields) or `{"partial": {"amount": 40}}`.
@@ -108,7 +106,7 @@ For thread T at step S:
 3. **Checks.** Each `check:` in order: the value must have the type, and `cond` (with
    `$_` bound) must be true. A failure is a step error of kind `Check`.
 4. **Action**, bounded by S's `timeout` or `limits.step_timeout` (asks' waiting time
-   excluded):
+   excluded). There is no per-item step: a step runs its action once.
    - `prompt`: system (`PromptAction.system`), user message (rendered prompt), model
      (`models[model]` with retries, timeout per attempt and `fallback`), tools the
      model may call (each call goes through the tool's `confirm:` first), up to
@@ -123,23 +121,18 @@ For thread T at step S:
    - `run`: `Host::run_handler(name, with, StateView, cx)`; its value is the result.
    - `return`: the value is the run's output; the run ends (main thread only).
    - `route`: no action, no result.
-5. **for_each.** Evaluate `items` (a list). Run the action once per item with `$<as>`
-   bound, at most `max_parallel` at a time, each item bounded by
-   `limits.step_timeout` (S's own `timeout`, if set, bounds the whole step). The result
-   is the list of item results in input order; an empty list gives `[]` at once.
-   Finished items are kept in `progress`, so a resumed step reruns only unfinished
-   items.
-6. **Errors.** A failed action (error or timeout) goes to `on_error`: `fail` fails the
+5. **Errors.** A failed action (error or timeout) goes to `on_error`: `fail` fails the
    thread (main: the run, with `stopped_by: timeout:S` for a timeout); `skip` gives an
    empty (null) result: nothing is saved and `next` is followed as usual; a step name
    goes there.
-7. **Save.** The result is written to `save` through its reducer (append for `list
-   of`, etc.). Then each `set:` entry in order with `$result` bound (per item, in input
-   order, on `for_each`). Writes on a branch thread go to its `state` and `writes`.
-   T's `last` becomes the result (steps without a result leave it).
-8. **Next.** `Default` → the next step written, or the end. `To` → its target. `Cases`
+6. **Save.** Steps are the only thing that changes state: the result is written to
+   `save` through its reducer (append for `list of`, union for `unique list of`, and
+   so on; saving a list into a list field adds each item). Writes on a branch thread
+   go to its `state` and `writes`. T's `last` becomes the result (steps without a
+   result leave it).
+7. **Next.** `Default` → the next step written, or the end. `To` → its target. `Cases`
    → evaluate `match_on` (or the result), take the first case whose pattern matches,
-   apply the case's `set:`, go to its target. No case matching at run time (an
+   go to its target. No case matching at run time (an
    untyped value) is a step error. `end` on the main thread ends the run.
 
 Every write emits `state_updated`; every step ends with `step_ended`.
@@ -151,7 +144,6 @@ Every ask has a **key**, which `resume` answers by:
 | Ask | Key |
 | --- | --- |
 | `ask:` step | the step name: `refund` |
-| inside `for_each` item `i` (0-based) | `research.2` |
 | inline `ask.<person>(...)` | the step name plus the value's path: `send.with.body` |
 | a tool step's `confirm:` | `full_refund.confirm` |
 | the n-th confirmed call a prompt step's model makes (1-based) | `reply.confirm.2` |

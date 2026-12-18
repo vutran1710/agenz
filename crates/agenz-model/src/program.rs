@@ -39,11 +39,11 @@ pub struct Program {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub digest: Digest,
-    /// `types:`, plus the synthetic types the loader makes: classify categories
-    /// (`<step>.categories`) and inline `choices:` (`<step>.choices`).
+    /// `types:` (every record and choice shape, by name), plus the synthetic type the
+    /// loader makes for each classify step's categories (`<step>.categories`).
     pub types: TypeTable,
-    /// Every state field: step results under their `save` name, `set:` targets, and
-    /// `state:` entries. Undeclared fields keep the latest value written.
+    /// Every state field: step results under their `save` name, and `state:` entries.
+    /// Undeclared fields keep the latest value written.
     pub state: IndexMap<String, FieldType>,
     pub gateways: IndexMap<String, GatewayDecl>,
     /// Named models. `model: x` gives one model named [`DEFAULT_MODEL`]. Steps without
@@ -131,12 +131,9 @@ pub struct Step {
     pub id: StepId,
     pub action: Action,
     /// The field the step's result is saved under: `save:`, default the step name.
-    /// `None` for steps without a result (routing steps, `return`).
+    /// `None` for steps without a result (routing steps, `return`). Steps are the only
+    /// thing that changes state.
     pub save: Option<String>,
-    /// `set:`: state writes after the action. `$result` is this step's result (on a
-    /// `for_each` step: one item's result, applied per item in input order).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub set: Vec<SetWrite>,
     pub next: Next,
     /// `match:`: what the `next:` cases are matched against. `None`: the step's own
     /// result.
@@ -144,8 +141,6 @@ pub struct Step {
     pub match_on: Option<MatchOn>,
     /// `wait:` for results of parallel branches still running.
     pub wait: Wait,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub for_each: Option<ForEach>,
     /// `max_runs` / `on_max`: required on some step of every cycle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_runs: Option<MaxRuns>,
@@ -156,10 +151,10 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<Dur>,
     pub on_error: OnError,
-    /// State fields this step reads anywhere (action, `with`, prompts, `match`, `set`,
-    /// `check`, case `set`s), for waiting on parallel branches. Computed by the loader.
+    /// State fields this step reads anywhere (action, `with`, prompts, `match`,
+    /// `check`), for waiting on parallel branches. Computed by the loader.
     pub reads: Vec<String>,
-    /// The static type of this step's result (one item's, for `for_each`).
+    /// The static type of this step's result.
     pub result_ty: Ty,
     #[serde(skip, default)]
     pub span: Span,
@@ -257,13 +252,6 @@ pub struct RunAction {
     pub with: Option<ValueExpr>,
 }
 
-/// One `set:` entry: a state field and the value written to it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SetWrite {
-    pub field: String,
-    pub value: ValueExpr,
-}
-
 /// `match:`: one value, or a list matched by `"a, b"` patterns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "m", content = "of", rename_all = "snake_case")]
@@ -284,18 +272,6 @@ pub enum Wait {
     /// Until the results of these steps exist.
     Steps(Vec<StepId>),
 }
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ForEach {
-    /// The list (`for_each: $open_questions`).
-    pub items: ExprRef,
-    /// `as:` (without `$`); default `item`.
-    pub binding: String,
-    /// `max_parallel`, default [`DEFAULT_MAX_PARALLEL`].
-    pub max_parallel: u32,
-}
-
-pub const DEFAULT_MAX_PARALLEL: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaxRuns {
@@ -381,10 +357,8 @@ pub struct Case {
     /// The case key as written (`"no, _"`), for graphs and messages.
     pub label: String,
     pub target: Target,
-    /// `{ to: x, set: { ... } }`: writes made on the way.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub set: Vec<SetWrite>,
-    /// A classify category's `description`, shown to the model.
+    /// A classify category's `description` (`{ to: step, description: ... }`), shown to
+    /// the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
@@ -562,10 +536,10 @@ pub enum Need {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum ChoiceSource {
-    /// The choices of a `one of` type: declared, or inline (`<step>.choices`).
+    /// The choices of a `one of` type named under `types:`.
     Type { name: String },
-    /// A literal list: `choices: [yes, no]`.
-    Values { values: Vec<Value> },
+    /// `choices: yes/no`.
+    YesNo,
     /// A list read from state: `ask.customer("Which draft?", $drafts)`.
     Expr { expr: ExprRef },
 }

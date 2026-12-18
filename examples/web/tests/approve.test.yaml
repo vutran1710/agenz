@@ -1,0 +1,18 @@
+agent: ../agents/refund-desk.agent.yaml
+input: I was charged twice
+context: { order_id: A-1 }
+mock:
+  steps:
+    draft: We are sorry about the double charge.
+  tools:
+    lookup_order: { status: paid, amount: 40 }
+    issue_refund: { refund_id: R-1 }
+expect:
+  status: paused
+  pending: [decide]
+then:
+  - people: { decide: approve }
+    expect:
+      status: completed
+      ran: [refund, approved]
+      output: { reply: We are sorry about the double charge., refunded: true }

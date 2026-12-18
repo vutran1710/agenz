@@ -17,7 +17,6 @@ mock:
   steps:                                 # step -> the model's answer (prompt text / returns value / classify category)
     topic: billing
     reply: "Sorry about that."
-    research.1: { answer: "b", urls: [] } # one for_each item (0-based); `research` covers every item
   sequences:                             # step -> answers for successive runs of the step (last repeats)
     review: [{ ok: false, notes: "a" }, { ok: true, notes: "b" }]
   confidence:                            # classify step -> confidence of the mocked category (default 1.0)
@@ -61,9 +60,6 @@ then:                                    # optional resume phases, in order
 
 * A `prompt` or `classify` step reached without a mock (`mock.steps` / `mock.sequences`)
   fails the test, unless `live: true`.
-* A `for_each` step's item `i` takes `steps["<step>.<i>"]`, else `steps["<step>"]`, else
-  `sequences["<step>"][<run>]`, where `<run>` counts the step's runs (every item of one
-  run gets the same answer).
 * Mocked answers are checked exactly like real ones: against `returns:`, a classify
   step's categories, the ask's choices.
 * `calls` makes the mocked model ask for those tool calls in its first round; the

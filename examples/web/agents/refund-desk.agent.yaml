@@ -1,0 +1,70 @@
+# Shared by the FastAPI, Next.js and axum examples. Looks up an order, drafts a reply
+# with a model, then asks a person whether to refund. The model is a `custom` gateway
+# the app implements (deterministic, no API key). The reviewer is `pause`: the run
+# pauses, and the app answers later through `resume`, from any process that shares
+# the sqlite store.
+name: refund-desk
+version: 0.1.0
+description: Drafts a reply to a refund request and asks a person to approve the refund.
+
+gateways:
+  demo_model: { type: custom }         # the app registers a function under this name
+models:
+  demo: { use: demo-1, via: demo_model }
+
+types:
+  OrderLookup: { order_id: text }
+  RefundRequest: { order_id: text, amount: number }
+  Decision:
+    one of:
+      - approve
+      - reject: { reason: text }
+
+tools:                                 # both provided by the app
+  lookup_order:
+    description: Fetch an order
+    input: OrderLookup
+  issue_refund:
+    description: Refund an order
+    input: RefundRequest
+
+ask:
+  reviewer: pause
+
+limits:
+  max_steps: 20
+  timeout: 30s
+  step_timeout: 10s
+
+# The apps pass `checkpoints="sqlite:///<abs path>"` so every process shares one store.
+checkpoints: { store: sqlite, path: runs.db, keep: 1d }
+
+steps:
+  order:
+    tool: lookup_order
+    with: { order_id: $context.order_id }
+
+  draft:
+    prompt: |
+      Order {{ $context.order_id }} is {{ $order.status }} ({{ $order.amount }} USD).
+      The customer writes: {{ $input }}
+      Draft a short, polite reply.
+
+  decide:
+    ask: reviewer
+    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }}?"
+    choices: Decision
+    timeout: 1h
+    next:
+      approve: refund
+      reject: rejected
+
+  refund:
+    tool: issue_refund
+    with: { order_id: $context.order_id, amount: $order.amount }
+
+  approved:
+    return: { reply: $draft, refunded: true }
+
+  rejected:
+    return: { reply: "Sorry, no refund: {{ $decide.reject.reason }}", refunded: false }

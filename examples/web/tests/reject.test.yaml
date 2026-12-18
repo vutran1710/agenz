@@ -1,0 +1,14 @@
+agent: ../agents/refund-desk.agent.yaml
+input: Refund please
+context: { order_id: A-2 }
+mock:
+  steps:
+    draft: Let me check.
+  tools:
+    lookup_order: { status: shipped, amount: 99 }
+  people:
+    decide: { reject: { reason: already shipped } }
+expect:
+  status: completed
+  not_ran: [refund]
+  output: { reply: "Sorry, no refund: already shipped", refunded: false }

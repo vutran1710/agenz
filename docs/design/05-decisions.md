@@ -436,3 +436,61 @@ the file pins `store: memory` itself; `agenz serve` with a memory store logs its
 warning instead. `store: sqlite` without `path` (and the URIs `sqlite`, `sqlite://`) uses
 `agenz.db` in the working directory (next to the config for the server), creating the
 file and any missing directories.
+
+## The redesigned agent format (spec of 2026-12-18)
+
+The spec was rewritten around a plain-words YAML: no format version, no `inputs`,
+`outputs` or `entry`, steps without `type:`, people in an `ask:` block. Earlier
+decisions that name the old syntax (`agenz: 1`, `inputs`, `type: llm|match|parallel|map`,
+`call`/`return` subroutines, `humans:`, `ask:name(...)`, `on_timeout`) describe the
+previous format and are superseded where they conflict with D-59 to D-66.
+
+**D-59. One format, no converter.** The new format is the only one the loader reads.
+Nothing was published, so every agent, test, example and doc was rewritten by hand.
+`agenz migrate` exists for future format changes and reports current files as up to
+date. Agent files are `*.agent.yaml` (or `agent.yaml` in a folder); tests are
+`*.test.yaml`.
+
+**D-60. Slack and e-mail are plugins.** The spec lists `slack` and `email` as built-in
+channels; per the user's choice they stay out of the core and ship as channel plugins
+(D-56). Built in: `http`, `{}` (the app), `pause`, `cli`. The spec copy says so.
+
+**D-61. `person` in code.** Answering a person in code is `@agent.person("admin")` in
+Python, `agent.person("admin", fn)` in Node and `.person("admin", f)` in Rust, as in the
+spec (it replaces `ask`, D-56). A person declared `{}` needs one; the implicit `user`
+pauses without one.
+
+**D-62. Threads, joins and waits.** The engine runs a set of threads
+(`07-execution.md`). A fork's join is the nearest common post-dominator of its targets;
+none is `UnjoinedBranches` (an addition to the spec's codes), and so is a branch that
+can end the run before the join. A step waits for unmerged child branches that may
+write what it reads, by its `wait:`; with `first` or a list the others are detached. The
+run waits for branches still running when it ends unless they were detached, which are
+cancelled: `wait: first` keeps its latency benefit, and side effects nobody declined
+still finish.
+
+**D-63. Ask keys.** Asks are answered by key: the step name; `step.<path>` for an
+inline `ask.<person>(...)`; `step.confirm` (a
+tool step) or `step.confirm.<n>` (the n-th confirmed call of a prompt step); `key@person`
+when several people are asked. A declined confirmation gives the call's result
+`{"declined": true, "by": person}`.
+
+**D-64. The `http` channel may pause.** The user chose "post, then wait, with retries";
+the new spec says the receiver answers through resume. Both hold: a 2xx with
+`{"answer": ...}` answers at once, any other 2xx pauses the run until resume.
+
+**D-65. `PromptsBoth` covers one step's text.** Besides a `prompts:` that is both a
+folder and a map, a step whose text (or system prompt) is given inline and in
+`prompts:` is `PromptsBoth`. `UnusedPromptFile` stays as a warning (an addition).
+
+**D-66. `stopped_by` on failed runs.** `stopped_by` names the limit whether the run
+stopped (`on_limit: stop`, `on_max: stop`) or failed because of it, so a failed run says
+which timeout or bound ended it. A step timeout that fails the run is `timeout:<step>`.
+
+**D-67. No `for_each`, no `set:`, no inline types.** The user removed them from the spec
+(2026-12-18). Steps are the only thing that changes state, through `save:`; saving a list
+into a list field adds each item, so per-item work is one step that returns a list
+(`returns: list of Finding`, `save: findings`). `returns:`, tool `input:` and ask
+`choices:` take a type word or a type name; every record and choice shape is defined
+once under `types:`. `choices:` is a type name or `yes/no`; the inline
+`ask.<person>("q", $list)` still takes its choices from a `$` expression.
