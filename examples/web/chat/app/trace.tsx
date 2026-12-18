@@ -4,14 +4,10 @@ import { yaml as yamlLanguage } from "@codemirror/lang-yaml";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import CodeMirror, { Decoration, EditorView, StateEffect, StateField, type Range, type ReactCodeMirrorRef } from "@uiw/react-codemirror";
-import { BaseEdge, Handle, MarkerType, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
-import "@xyflow/react/dist/base.css";
 import type { RunEvent } from "agenz";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { curveBasis, line } from "d3-shape";
-
-import { DOT, H, W, type Graph, type GraphEdge } from "./graph";
+import { DOT, type Graph } from "./graph";
 
 const short = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
@@ -43,77 +39,48 @@ function progress(events: RunEvent[]) {
   return { state, taken, flowing };
 }
 
-const EDGE = { idle: "#333", taken: "#fff", flowing: "#4d8dff" };
-
-type Dot = Node<{ kind: string; state: string }, "dot">;
-
-/** A step: a solid dot (edges meet it), its name and kind under it. */
-function DotNode({ id, data }: NodeProps<Dot>) {
-  return (
-    <div className={`step ${data.state}`} style={{ width: W, height: H }}>
-      <Handle type="target" position={Position.Left} isConnectable={false} style={{ left: W / 2 - DOT, top: DOT }} />
-      <Handle type="source" position={Position.Right} isConnectable={false} style={{ left: W / 2 + DOT, right: "auto", top: DOT }} />
-      <span className="dot" />
-      <span className="name">{id}</span>
-      {data.kind && <span className="kind">{data.kind}</span>}
-    </div>
-  );
-}
-const nodeTypes = { dot: DotNode };
-
-type Route = Edge<{ points: GraphEdge["points"] }, "route">;
-const curve = line<{ x: number; y: number }>((p) => p.x, (p) => p.y).curve(curveBasis);
-
-/** An edge along dagre's route, smoothed; its label at the middle of the route. */
-function RouteEdge({ data, label, markerEnd, style }: EdgeProps<Route>) {
-  const points = data!.points;
-  const mid = points[Math.floor(points.length / 2)];
-  return <BaseEdge path={curve(points) ?? ""} markerEnd={markerEnd} style={style} label={label} labelX={mid.x} labelY={mid.y} />;
-}
-const edgeTypes = { route: RouteEdge };
-
-/** The agent's graph, drawn by React Flow, with the step the run is on lit up. */
+/** The agent's graph, with the step the run is on lit up. */
 function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }) {
-  const nodes: Dot[] = graph.nodes.map((n) => ({
-    id: n.id,
-    type: "dot",
-    position: { x: n.x, y: n.y },
-    data: { kind: n.kind, state: run.state[n.id] ?? "" },
-  }));
-  const edges: Route[] = graph.edges.map((e) => {
-    const key = `${e.from}>${e.to}`;
-    const cls = key === run.flowing ? "flowing" : run.taken.has(key) ? "taken" : "idle";
-    return {
-      id: key + (e.dashed ? " max" : ""),
-      type: "route",
-      source: e.from,
-      target: e.to,
-      data: { points: e.points },
-      className: `${cls} ${e.dashed ? "dashed" : ""}`,
-      label: cls === "idle" ? undefined : e.label, // an edge's cases show once the run takes it
-      animated: cls === "flowing",
-      markerEnd: { type: MarkerType.ArrowClosed, color: EDGE[cls], width: 14, height: 14 },
-    };
-  });
   return (
-    <div className="flow h-60 rounded-box bg-neutral">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        onInit={(flow) => flow.fitBounds(graph.bounds, { padding: 0.04 })}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={false}
-        panOnDrag={false}
-        zoomOnScroll={false}
-        zoomOnPinch={false}
-        zoomOnDoubleClick={false}
-        preventScrolling={false}
-        proOptions={{ hideAttribution: true }}
-        aria-label="The agent's steps"
-      />
+    <div className="rounded-box bg-neutral px-2 py-3">
+    <svg viewBox={`0 0 ${graph.width} ${graph.height}`} className="flow mx-auto max-h-[48vh] w-full" role="img" aria-label="The agent's steps">
+      <defs>
+        {["idle", "taken", "flowing"].map((m) => (
+          <marker key={m} id={`arrow-${m}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" className={`arrow ${m}`} />
+          </marker>
+        ))}
+      </defs>
+      {graph.edges.map((e) => {
+        const id = `${e.from}>${e.to}`;
+        const cls = id === run.flowing ? "flowing" : run.taken.has(id) ? "taken" : "idle";
+        return (
+          <g key={id + e.label} className={`edge ${cls} ${e.dashed ? "dashed" : ""}`}>
+            <path d={e.d} markerEnd={`url(#arrow-${cls})`} />
+            {e.label && (
+              <text x={e.lx} y={e.ly} textAnchor="middle" dominantBaseline="middle">
+                {e.label.split("\n").map((line, i, all) => (
+                  <tspan key={line} x={e.lx} dy={i === 0 ? `${-(all.length - 1) * 0.6}em` : "1.2em"}>{line}</tspan>
+                ))}
+              </text>
+            )}
+          </g>
+        );
+      })}
+      {graph.nodes.map((n) => {
+        const state = run.state[n.id] ?? "";
+        return (
+          <g key={n.id} className={`node ${state} ${n.id === "end" ? "end" : ""}`} transform={`translate(${n.x},${n.y})`}>
+            {(state === "active" || state === "waiting") && <circle r={DOT} className="pulse" />}
+            <circle r={DOT} className="dot" />
+            <text y={DOT + 15} textAnchor="middle" dominantBaseline="middle" className="name">{n.id}</text>
+            {n.kind.split("\n").map((line, i) => (
+              <text key={i} y={DOT + 30 + i * 13} textAnchor="middle" dominantBaseline="middle" className="kind">{line}</text>
+            ))}
+          </g>
+        );
+      })}
+    </svg>
     </div>
   );
 }
