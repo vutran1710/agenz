@@ -8,8 +8,9 @@ TypeScript layer on top gives you the API from the spec ("Runtime API, bindings 
 npm install agenz
 ```
 
-Prebuilt addons ship for macOS (arm64, x64), Linux glibc (x64, arm64) and Windows (x64);
-npm installs only the one for your platform (`agenz-<platform>`).
+Prebuilt addons ship for macOS (arm64, x64) and Linux glibc (x64, arm64); npm installs
+only the one for your platform (`agenz-<platform>`). Windows is not supported: npm refuses
+to install the package there.
 
 ```ts
 import { agent, Defer } from "agenz";

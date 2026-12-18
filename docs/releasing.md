@@ -8,7 +8,7 @@ package `agenz` on PyPI and the Node package `agenz` on npm.
 |---|---|---|
 | `agenz` | PyPI | `abi3` wheels for CPython 3.10+: Linux manylinux_2_28 x86_64 and aarch64, macOS arm64 and x86_64, Windows x64; and the source distribution |
 | `agenz` | npm | The TypeScript API and the loader |
-| `agenz-<platform>` | npm | One prebuilt addon each: `darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu` (glibc 2.28+, as for Node.js itself), `win32-x64-msvc`. npm installs only the one that matches |
+| `agenz-<platform>` | npm | One prebuilt addon each: `darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu` (glibc 2.28+, as for Node.js itself); no Windows build. npm installs only the one that matches |
 
 The Rust crates and the `agenz` CLI are not published to crates.io yet; install them
 from git (`cargo install agenz-cli --git https://github.com/vutran1710/agenz`).

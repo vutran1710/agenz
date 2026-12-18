@@ -74,7 +74,6 @@ jobs:
           # they need glibc 2.28, as Node.js 18 and later do themselves.
           - { host: ubuntu-latest, target: x86_64-unknown-linux-gnu, container: "quay.io/pypa/manylinux_2_28_x86_64", suite: true }
           - { host: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, container: "quay.io/pypa/manylinux_2_28_aarch64", suite: true }
-          - { host: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.host }}
     container: ${{ matrix.container }}
     steps:
