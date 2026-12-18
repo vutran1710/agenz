@@ -48,11 +48,11 @@
    show their cases; the one being taken runs blue. React Flow draws it; these are its
    classes. */
 .flow { --blue: #4d8dff; }
-.flow .step { display: flex; flex-direction: column; align-items: center; font-family: var(--font-mono); line-height: 1.25; white-space: nowrap; }
+.flow .step { display: flex; flex-direction: column; align-items: center; font-family: var(--font-mono); line-height: 1.2; text-align: center; }
 .flow .step .react-flow__handle { opacity: 0; min-width: 0; min-height: 0; width: 1px; height: 1px; border: 0; }
-.flow .dot { position: relative; width: 14px; height: 14px; margin-bottom: 4px; border-radius: 50%; background: #4a4a4a; transition: background 0.35s; }
-.flow .step .name { font-size: 12px; font-weight: 600; color: #9a9a9a; transition: color 0.35s; }
-.flow .step .kind { font-size: 9.5px; color: #6b6b6b; }
+.flow .dot { position: relative; flex: none; width: 18px; height: 18px; margin-bottom: 5px; border-radius: 50%; background: #4a4a4a; transition: background 0.35s; }
+.flow .step .name { font-size: 14px; font-weight: 600; white-space: nowrap; color: #9a9a9a; transition: color 0.35s; }
+.flow .step .kind { font-size: 11px; color: #7a7a7a; }
 .flow .step.done .dot { background: #fff; }
 .flow .step.done .name { color: #fff; }
 .flow .step.active .dot, .flow .step.waiting .dot { background: var(--blue); }
@@ -66,7 +66,7 @@
 .flow .react-flow__edge.taken .react-flow__edge-path { stroke: #fff; stroke-width: 1.75; }
 .flow .react-flow__edge.flowing .react-flow__edge-path { stroke: var(--blue); stroke-width: 2.5; }
 .flow .react-flow__edge-textbg { fill: var(--color-neutral); }
-.flow .react-flow__edge-text { font: 10px var(--font-mono); fill: #fff; }
+.flow .react-flow__edge-text { font: 11px var(--font-mono); fill: #fff; }
 
 /* The agent file: the lines of each step, in the step's state. */
 .line { border-radius: 3px; transition: background 0.35s, color 0.35s; }

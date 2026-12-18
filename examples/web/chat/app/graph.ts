@@ -42,9 +42,9 @@ export function graphOf(yaml: string): Graph {
 
   // Each step takes the room of its name and kind under the dot.
   const g = new dagre.graphlib.Graph({ multigraph: true });
-  g.setGraph({ rankdir: "LR", nodesep: 14, ranksep: 22 });
+  g.setGraph({ rankdir: "LR", nodesep: 10, ranksep: 6 });
   g.setDefaultEdgeLabel(() => ({}));
-  for (const n of names) g.setNode(n, { width: 84, height: 44 });
+  for (const n of names) g.setNode(n, { width: 80, height: 62 });
   edges.forEach((e, i) => g.setEdge(e.from, e.to, {}, String(i)));
   dagre.layout(g);
 

@@ -42,7 +42,7 @@ function progress(events: RunEvent[]) {
 }
 
 // A step's box is as wide as its label; its dot sits at the top, centred, and edges meet the dot.
-const [W, H, DOT] = [84, 44, 7];
+const [W, H, DOT] = [80, 62, 9];
 const EDGE = { idle: "#333", taken: "#fff", flowing: "#4d8dff" };
 
 type Dot = Node<{ kind: string; state: string }, "dot">;
@@ -83,13 +83,13 @@ function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }
     };
   });
   return (
-    <div className="flow h-52 rounded-box bg-neutral">
+    <div className="flow h-60 rounded-box bg-neutral">
       <ReactFlow
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.06 }}
+        fitViewOptions={{ padding: 0.04 }}
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
