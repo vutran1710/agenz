@@ -1,0 +1,32 @@
+# Unsure ("delivery issue"): the customer is asked what went wrong and taps a problem;
+# the bill leader sees it in their question, approves, and the refund is issued.
+agent: ../refund-desk.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { order_id: A-1 }
+input: delivery issue
+mock:
+  steps:
+    screen: safe
+    topic: never_arrived
+  confidence: { topic: 0.3 }
+  tools:
+    lookup_order: { order_id: A-1, amount: 42, status: delivered }
+    issue_refund: { refund_id: RF-1, order_id: A-1, amount: 42 }
+expect:
+  status: paused
+  pending:
+    - { key: clarify, to: customer, question: { contains: What went wrong with this order? } }
+then:
+  - people:
+      clarify: never_arrived
+    expect:
+      status: paused
+      not_ran: [recheck]
+      pending:
+        - { key: approval, to: bill_leader, question: { contains: "Problem: never arrived." } }
+  - people:
+      approval: approve
+    expect:
+      status: completed
+      ran: [screen, topic, clarify, order, approval, refund]
+      output: { refund_id: RF-1 }

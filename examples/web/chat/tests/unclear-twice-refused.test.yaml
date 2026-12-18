@@ -1,0 +1,22 @@
+# Still unclear after the customer's own words: the desk refuses, saying what it handles.
+agent: ../refund-desk.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { order_id: A-1 }
+input: delivery issue
+mock:
+  steps:
+    screen: safe
+    topic: never_arrived
+    recheck: never_arrived
+  confidence: { topic: 0.3, recheck: 0.3 }
+expect:
+  status: paused
+  pending: [clarify]
+then:
+  - people:
+      clarify: { other: not sure really }
+    expect:
+      status: completed
+      ran: [screen, topic, clarify, recheck, refuse]
+      not_ran: [order, approval]
+      output: { contains: I can only help with refunds }

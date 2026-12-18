@@ -6,6 +6,8 @@ description: Refunds an order once the bill leader approves; refuses anything th
 model: anthropic/claude-haiku-5.5         # through OpenRouter, with the key you enter
 
 types:
+  Problem:
+    one of: [charged_twice, never_arrived, damaged]
   OrderLookup: { order_id: text }
   RefundRequest: { order_id: text, amount: number }
   Decision:
@@ -22,7 +24,8 @@ tools:
     input: RefundRequest
     command: [node, -e, "process.stdin.on('data', (d) => console.log(JSON.stringify({ refund_id: 'RF-' + Date.now(), ...JSON.parse(d) })))"]
 
-ask:                                       # the run pauses until the bill leader answers
+ask:                                       # the run pauses until the chat answers
+  customer: pause
   bill_leader: pause
 
 steps:
@@ -39,7 +42,28 @@ steps:
       never_arrived: order
       damaged: order
       off_topic: refuse
-      unclear: unclear
+      unclear: clarify
+
+  clarify:                                 # too vague to sort: ask the customer
+    ask: customer
+    question: What went wrong with this order?
+    choices: Problem
+    allow_other: true                      # they may answer in their own words
+    next:
+      charged_twice: order
+      never_arrived: order
+      damaged: order
+      other: recheck
+
+  recheck:                                 # sort the customer's own words
+    type: classify
+    from: $clarify.other
+    next:
+      charged_twice: order
+      never_arrived: order
+      damaged: order
+      off_topic: refuse
+      unclear: refuse
 
   order:
     tool: lookup_order
@@ -48,7 +72,7 @@ steps:
 
   approval:
     ask: bill_leader
-    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ $topic | replace('_', ' ') }}."
+    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ first_of($recheck, $clarify, $topic) | replace('_', ' ') }}."
     choices: Decision
     next:
       approve: refund
@@ -61,6 +85,3 @@ steps:
 
   refuse:
     return: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged."
-
-  unclear:                                 # a refund request too vague to sort: ask, don't refuse
-    return: "What went wrong with this order: did it never arrive, did it arrive damaged, or were you charged twice?"
