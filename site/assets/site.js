@@ -1,4 +1,4 @@
-// Tabs (install commands, code samples) and the route map's replay button.
+// Tabs: the install commands and the code samples.
 
 for (const group of document.querySelectorAll("[data-tabs]")) {
   const tabs = [...group.querySelectorAll('[role="tab"]')];
@@ -22,14 +22,4 @@ for (const group of document.querySelectorAll("[data-tabs]")) {
       t.focus();
     });
   }
-}
-
-const ride = document.getElementById("ride");
-const replay = document.querySelector(".replay");
-if (ride && replay && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  ride.addEventListener("endEvent", () => { replay.hidden = false; });
-  replay.addEventListener("click", () => {
-    replay.hidden = true;
-    ride.beginElement();
-  });
 }

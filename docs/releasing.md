@@ -64,6 +64,11 @@ Then run the `pages` workflow by hand (or push a change to the docs). Until Page
 enabled, the workflow builds the site and skips the deploy. The site is published at
 <https://vutran1710.github.io/agenz/>.
 
+The landing page's demo plays back the events of a real run of
+`examples/web/agents/refund-desk.agenz.yaml`, recorded into `site/assets/demo-run.js`
+by `site/record_demo.py`. CI records the run again and fails if the events differ, for
+example after a change to the event format; rerun the script and commit the result.
+
 ## Dry run
 
 Before the first release, and whenever the packaging changes, open Actions, pick

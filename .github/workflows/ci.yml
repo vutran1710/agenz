@@ -68,6 +68,9 @@ jobs:
           . .venv/bin/activate
           maturin develop
           pytest -q
+      - name: Website demo matches the engine
+        # The landing page plays back recorded events; fail if the engine now emits others.
+        run: bindings/python/.venv/bin/python site/record_demo.py --check
       - name: Rust tests
         run: |
           export LD_LIBRARY_PATH="$pythonLocation/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

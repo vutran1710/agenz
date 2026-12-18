@@ -109,7 +109,8 @@ bindings/node       napi-rs binding + `agenz` npm package
 conformance/        agents, test files and invalid fixtures every binding must pass
 examples/           an agent with tests and mocks; web apps for FastAPI, Next.js and axum
 schema/             JSON Schema of the agent file format (a copy of crates/agenz/schema)
-site/               the website: landing page, and build.py renders the docs from this repo
+site/               the website: landing page (its demo replays a run recorded by
+                    record_demo.py), and build.py renders the docs from this repo
 scripts/            layer check, set_version.py, release smoke tests
 layers.toml         crate layers and dependency allowlists (scripts/check_layers.py)
 ```

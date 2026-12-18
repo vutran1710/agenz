@@ -43,7 +43,7 @@ DOCS = [
 BY_SOURCE = {src: slug for slug, _, src, _ in DOCS}
 
 TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
-HEADING = re.compile(r"<(h[2-4])>(.*?)</\1>", re.S)
+HEADING = re.compile(r"<(h[2-4])>(.*?)</\1>", re.DOTALL)
 HREF = re.compile(r'(href|src)="([^"]+)"')
 
 
@@ -172,7 +172,7 @@ def render(md: MarkdownIt, slug: str, source: str) -> str:
     text = fix_tables((ROOT / source).read_text(encoding="utf-8"))
     body = md.render(text)
     body = wrap_tables(rewrite_links(anchor_headings(body), source))
-    m = re.search(r"<h1>(.*?)</h1>", body, re.S)
+    m = re.search(r"<h1>(.*?)</h1>", body, re.DOTALL)
     title = re.sub(r"<[^>]+>", "", m.group(1)) if m else slug
     return PAGE.format(title=html.escape(html.unescape(title)), nav=nav(slug), body=body, source=source, repo=REPO)
 
