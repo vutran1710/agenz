@@ -506,15 +506,16 @@ impl AgentBuilder {
             if [channel_kind::APP, channel_kind::PAUSE, channel_kind::CLI].contains(&kind) {
                 continue;
             }
-            let channel = match self.channels.get(kind) {
-                Some(c) => Some(c.clone()),
-                None if kind == channel_kind::HTTP => match used.get(kind) {
+            let channel =
+                match self.channels.get(kind) {
                     Some(c) => Some(c.clone()),
-                    None => Some(Arc::new(agenz_tools::HttpChannel::new().map_err(AgentError::Config)?)
-                        as Arc<dyn HumanChannel>),
-                },
-                None => None,
-            };
+                    None if kind == channel_kind::HTTP => match used.get(kind) {
+                        Some(c) => Some(c.clone()),
+                        None => Some(Arc::new(agenz_tools::HttpChannel::new().map_err(AgentError::Config)?)
+                            as Arc<dyn HumanChannel>),
+                    },
+                    None => None,
+                };
             match channel {
                 Some(c) => {
                     // Without the registration check (a binding's probe, built before

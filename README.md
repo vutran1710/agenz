@@ -31,7 +31,7 @@ Website and docs: <https://vutran1710.github.io/agenz/>
 
 ```bash
 pip install agenz             # Python 3.10+
-npm install agenz       # Node.js 18+ (`agenz` on npm is an unrelated package)
+npm install agenz               # Node.js 18+
 cargo add agenz --git https://github.com/vutran1710/agenz
 ```
 

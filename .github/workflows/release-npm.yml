@@ -5,8 +5,8 @@
 # scripts/set_version.py), or by hand from the Actions tab. By hand, `publish` is off by
 # default: everything is built, tested and packed, and nothing is uploaded.
 #
-# Setup (once): an npm org `agenz`, a repository secret NPM_TOKEN (a granular token
-# that can publish @agenz/*), and optionally an environment `npm` with reviewers.
+# Setup (once): a repository secret NPM_TOKEN (a granular npm token that can publish
+# `agenz` and `agenz-*`), and optionally an environment `npm` with reviewers.
 # See docs/releasing.md.
 
 # Third-party actions are pinned to commit SHAs (the version is in the comment): this

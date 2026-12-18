@@ -35,7 +35,6 @@ The first release of Agenz v1, as specified in
   calls or MCP servers from configuration.
 - **Python.** `pip install agenz`: a PyO3 binding with an asyncio API.
 - **Node.js.** `npm install agenz`: a napi-rs binding with a TypeScript API.
-  (`agenz` on npm is an unrelated package.)
 - **Several processes on one store.** Resuming a run first claims its checkpoint, so when
   several processes resume the same pause, exactly one does and the others get
   `NotPaused`. Example apps for FastAPI, Next.js and axum show it working, and CI tests

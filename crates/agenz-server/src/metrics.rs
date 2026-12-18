@@ -145,11 +145,8 @@ impl Metrics {
             for (agent, h) in &m.duration {
                 let a = esc(agent);
                 for (i, b) in BUCKETS.iter().enumerate() {
-                    let _ = writeln!(
-                        out,
-                        "agenz_run_duration_seconds_bucket{{agent=\"{a}\",le=\"{b}\"}} {}",
-                        h.counts[i]
-                    );
+                    let _ =
+                        writeln!(out, "agenz_run_duration_seconds_bucket{{agent=\"{a}\",le=\"{b}\"}} {}", h.counts[i]);
                 }
                 let _ = writeln!(out, "agenz_run_duration_seconds_bucket{{agent=\"{a}\",le=\"+Inf\"}} {}", h.count);
                 let _ = writeln!(out, "agenz_run_duration_seconds_sum{{agent=\"{a}\"}} {}", h.sum);

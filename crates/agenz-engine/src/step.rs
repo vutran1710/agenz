@@ -136,7 +136,8 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
         Timeout,
         Cancelled,
     }
-    let span = tracing::info_span!("agenz.step", agenz.step = %id, agenz.run_id = %sh.run_id, kind = run.step.kind_name());
+    let span =
+        tracing::info_span!("agenz.step", agenz.step = %id, agenz.run_id = %sh.run_id, kind = run.step.kind_name());
     let res = async {
         let fut = run.body();
         let mut fut = std::pin::pin!(fut);
@@ -540,7 +541,8 @@ impl StepRun {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let span = tracing::info_span!("agenz.host", agenz.step = %cx.step, callback = "tool", tool = %tool.name, attempt);
+            let span =
+                tracing::info_span!("agenz.host", agenz.step = %cx.step, callback = "tool", tool = %tool.name, attempt);
             let fut = self.sh.inner.host.call_tool(&tool.name, input.clone(), cx).instrument(span);
             let r = match timeout {
                 Some(t) => tokio::time::timeout(t.duration(), fut).await.unwrap_or(Err(HostError::Timeout)),
@@ -646,7 +648,8 @@ impl StepRun {
             run_id: Some(self.sh.run_id),
         };
         let cx = self.cx();
-        let span = tracing::info_span!("agenz.host", agenz.step = %self.step.id, callback = "handler", handler = %ra.handler);
+        let span =
+            tracing::info_span!("agenz.host", agenz.step = %self.step.id, callback = "handler", handler = %ra.handler);
         self.sh.inner.host.run_handler(&ra.handler, with, view, &cx).instrument(span).await.map_err(|e| {
             let mut err = RunError::from(e);
             if err.kind == ErrorKind::Host {

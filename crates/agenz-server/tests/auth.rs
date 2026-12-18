@@ -164,9 +164,8 @@ async fn keys_from_env_csv() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_config(&dir, &["greet"], &tools, "auth: { api_keys: $env.KEYS }\n");
     let src = std::fs::read_to_string(&path).unwrap();
-    let cfg =
-        agenz_server::ServerConfig::from_yaml(&src, dir.path(), &|k| (k == "KEYS").then(|| "a1, b2".to_string()))
-            .unwrap();
+    let cfg = agenz_server::ServerConfig::from_yaml(&src, dir.path(), &|k| (k == "KEYS").then(|| "a1, b2".to_string()))
+        .unwrap();
     let server = agenz_server::build(cfg).await.unwrap();
     let router = server.router();
     for (cred, ok) in [(Cred::Bearer("a1"), true), (Cred::XApiKey("b2"), true), (Cred::Bearer("a1, b2"), false)] {
@@ -245,9 +244,7 @@ async fn jwt_via_oidc_discovery(#[case] t: Tok, #[case] status: u16) {
     let iss = issuer().await;
     let h = harness(
         &["greet", "approve"],
-        &format!(
-            "auth:\n  jwt: {{ issuer: \"{iss}\", audience: agenz, algorithms: [HS256], agents_claim: agents }}\n"
-        ),
+        &format!("auth:\n  jwt: {{ issuer: \"{iss}\", audience: agenz, algorithms: [HS256], agents_claim: agents }}\n"),
     )
     .await;
     let jwt = match t {

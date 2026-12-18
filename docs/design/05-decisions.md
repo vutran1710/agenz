@@ -341,10 +341,10 @@ Within one process the facade also refuses a resume of a run it is executing rig
 (`NotPaused`, status `running`) without touching the store, so the running call keeps
 its in-flight entry and stays reachable by `cancel` and `wait`.
 
-**D-53. npm package name.** The spec names the npm package `agenz`, but that name
-belongs to an unrelated package. The Node binding is published as `agenz` (npm
-org `agenz`), with prebuilt addons in `agenz-<platform>` packages that npm
-installs as optional dependencies. The Python package keeps the name `agenz` on PyPI.
+**D-53. Package names.** The Node binding is published as `agenz` on npm, with prebuilt
+addons in `agenz-<platform>` packages that npm installs as optional dependencies; the
+Python package is `agenz` on PyPI; the CLI is `agenz`; the Rust crates are `agenz` and
+`agenz-*`.
 
 **D-54. Web framework smoke tests.** `examples/web` holds one agent and three host apps
 that prove the deployment modes promised for sqlite checkpoints ("many processes, one

@@ -28,10 +28,13 @@ build and test everything and upload nothing.
 
 ### npm
 
-1. On npmjs.com, create the organization `agenz` (free for public packages). The
-   package names `agenz` and `agenz-*` live in its scope.
-2. Create a granular access token with read and write access to the `@agenz` scope.
-   It must be able to publish without an interactive two-factor prompt.
+1. On npmjs.com, sign in to the account that will own the packages. `agenz` and its
+   platform packages (`agenz-darwin-arm64`, `agenz-linux-x64-gnu`, …) are unscoped, so
+   no organization is needed.
+2. Create a granular access token with read and write access to all packages (the
+   platform packages do not exist before the first release, so the token cannot be
+   limited to them yet; narrow it to `agenz` and `agenz-*` afterwards). It must be able
+   to publish without an interactive two-factor prompt.
 3. In the GitHub repository, open Settings, then Secrets and variables, then Actions, and
    add a repository secret named `NPM_TOKEN` holding the token.
 4. Optional: under Settings, then Environments, create an environment named `npm` and add
