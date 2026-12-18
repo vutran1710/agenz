@@ -2,7 +2,8 @@ import { parse } from "yaml";
 
 /** A step, placed: (x, y) is its centre. */
 export type GraphNode = { id: string; kind: string; x: number; y: number };
-/** A `next:` edge: `d` is its SVG path, (lx, ly) where its label goes. */
+/** A `next:` edge: `d` is its SVG path, (lx, ly) where its label goes; cases that lead to
+ * the same step share one edge, their names one per line. */
 export type GraphEdge = { from: string; to: string; label?: string; dashed?: boolean; d: string; lx: number; ly: number };
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; width: number; height: number };
 
@@ -35,7 +36,12 @@ export function graphOf(yaml: string): Graph {
     const next = s.next ?? (action === "return" ? "end" : names[i + 1]);
     const cases: [string | undefined, unknown][] =
       next && typeof next === "object" && !Array.isArray(next) ? Object.entries(next) : [[undefined, next]];
-    for (const [label, t] of cases) for (const to of targets(t)) raw.push({ from: name, to, label: s.max_runs ? `max ${s.max_runs} runs` : label });
+    for (const [label, t] of cases)
+      for (const to of targets(t)) {
+        const same = raw.find((e) => e.from === name && e.to === to && !e.dashed);
+        if (same && label && !s.max_runs) same.label = same.label ? `${same.label}\n${label}` : label;
+        else if (!same) raw.push({ from: name, to, label: s.max_runs ? `max ${s.max_runs} runs` : label });
+      }
     if (s.on_max) raw.push({ from: name, to: s.on_max === "fail" || s.on_max === "stop" ? "end" : s.on_max, label: `then ${s.on_max}`, dashed: true });
   });
 

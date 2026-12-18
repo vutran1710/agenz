@@ -52,7 +52,13 @@ function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }
         return (
           <g key={id + e.label} className={`edge ${cls} ${e.dashed ? "dashed" : ""}`}>
             <path d={e.d} markerEnd={`url(#arrow-${cls})`} />
-            {e.label && <text x={e.lx} y={e.ly} textAnchor="middle" dominantBaseline="middle">{e.label}</text>}
+            {e.label && (
+              <text x={e.lx} y={e.ly} textAnchor="middle" dominantBaseline="middle">
+                {e.label.split("\n").map((line, i, all) => (
+                  <tspan key={line} x={e.lx} dy={i === 0 ? `${-(all.length - 1) * 0.6}em` : "1.2em"}>{line}</tspan>
+                ))}
+              </text>
+            )}
           </g>
         );
       })}

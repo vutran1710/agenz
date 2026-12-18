@@ -63,7 +63,7 @@ function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) 
         {inChat && ask.allowOther && onAnswer && <p className="mt-2 text-xs opacity-60">Or answer below, in your own words.</p>}
         {out?.refund_id && <>Refunded {out.amount} USD. Reference {out.refund_id}.</>}
         {out?.reject && <>No refund: {out.reject.reason}</>}
-        {r?.status === "stopped" && <>I can only help with refund requests. Start again with what went wrong with your order.</>}
+        {typeof r?.output === "string" && r.output}
         {r?.status === "failed" && r.error?.message}
       </div>
     </div>
