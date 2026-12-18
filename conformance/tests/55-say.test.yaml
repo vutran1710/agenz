@@ -1,0 +1,12 @@
+# Two `say` steps in a row, neither waits; the step after them receives the draft.
+agent: ../agents/55-say.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: late parcel
+mock:
+  steps: { draft: Sorry your parcel is late. }
+expect:
+  status: completed
+  runs: { apologise: 1, notify: 1 }
+  output:
+    kept: Sorry your parcel is late.
+    told_lead: "We apologised for \"late parcel\": Sorry your parcel is late."

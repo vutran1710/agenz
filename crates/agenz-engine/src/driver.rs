@@ -1187,7 +1187,7 @@ fn _assert_send() {
 /// other step passes on its result.
 fn passes_on(p: &Program, step: &Step, input: &Value, result: Option<&Value>) -> Value {
     match &step.action {
-        Action::Route => input.clone(),
+        Action::Route | Action::Say(_) => input.clone(),
         Action::Ready(r) if matches!(r.kind.kind(), ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
         Action::Ask(a) if p.asks.get(&a.ask).is_some_and(|d| d.allow_other) => match result {
             Some(Value::Object(m)) if m.len() == 1 && m.get("other").is_some_and(Value::is_string) => {

@@ -7,7 +7,7 @@
 // the dispatcher never throws and never leaves a call unanswered.
 
 import type * as Api from "../index.js";
-import { fromChatResponse, toAskRequest, toChatRequest, toPerson, toStateView } from "./convert.js";
+import { fromChatResponse, toAskRequest, toChatRequest, toPerson, toSayRequest, toStateView } from "./convert.js";
 import { errorMessage } from "./errors.js";
 import { native } from "./native.js";
 
@@ -31,8 +31,9 @@ export const Defer = (registry[DEFER_KEY] ??= Object.freeze(new DeferSentinel())
  * `person`: a question to the person named by the call's `name`; the payload is the request.
  * `channel`: a question through the plugin serving the channel kind `name`; the payload
  * is `{ person, request }`.
+ * `channel_say`: a `say:` message through that plugin's optional `say`; same payload.
  */
-type Kind = "tool" | "handler" | "person" | "llm" | "channel";
+type Kind = "tool" | "handler" | "person" | "llm" | "channel" | "channel_say";
 
 interface WireContext {
   runId: string;
@@ -232,6 +233,14 @@ export class CallbackTable {
             throw new TypeError(`channel \`${m.name}\` returned undefined: return an answer or Defer`);
           }
           return ok(answer);
+        }
+        case "channel_say": {
+          const plugin = this.lookup(this.channels, "channel", m.name);
+          if (typeof plugin.say === "function") {
+            const person = deepFreeze(toPerson(m.payload.person));
+            await plugin.say(person, toSayRequest(m.payload.request), ctx);
+          }
+          return ok(null);
         }
         default:
           throw new TypeError(`unknown callback kind \`${String((m as { kind: unknown }).kind)}\``);

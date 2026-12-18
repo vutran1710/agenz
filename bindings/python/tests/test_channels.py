@@ -310,3 +310,67 @@ def test_registering_a_channel_after_sealing_raises(write) -> None:
     a = agenz.agent(write("oncall", ONCALL_SLACK), env=ENV, channels=[Plugin("slack", lambda p, r: "approve")])
     with pytest.raises(agenz.AgentError, match="sealed"):
         a.add_channel("telegram", lambda person, request: "approve")
+
+
+SAY = """
+name: incident
+ask:
+  oncall:
+    slack: { channel: "#ops", token: $env.SLACK_TOKEN }
+  lead: pause
+steps:
+  tell:
+    say: oncall
+    message: "{{ $input }} is down."
+  note:
+    say: lead
+    message: "Paged oncall about {{ $input }}."
+"""
+
+
+def _say_agent(write, form: str, say: Callable[..., Any] | None) -> agenz.Agent:
+    """`SAY`, with a `slack` plugin whose `say` is `say` (none when `None`)."""
+    ask = lambda person, request: Defer()  # noqa: E731
+    path = write("say", SAY)
+    plugin = Plugin("slack", ask)
+    if say is not None:
+        plugin.say = say
+    if form == "up-front":
+        return agenz.agent(path, env=ENV, channels=[plugin])
+    a = agenz.agent(path, env=ENV)
+    if form == "decorator":
+        a.channel("slack", say=say)(ask)
+    elif form == "object":
+        a.add_channel(plugin)
+    else:
+        a.add_channel("slack", ask, say=say)
+    return a
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_a_plugin_says_it(write, form: str, mode: str) -> None:
+    told: list[tuple[str, agenz.SayRequest]] = []
+    a = _say_agent(write, form, variant(mode, lambda person, request: told.append((person.name, request))))
+    events = await a.stream("billing").collect()
+    assert [(e["to"], e["message"]) for e in events if e["type"] == "said"] == [
+        ("oncall", "billing is down."),
+        ("lead", "Paged oncall about billing."),
+    ]
+    assert [(n, r.step, r.to, r.message, r.key) for n, r in told] == [
+        ("oncall", "tell", "oncall", "billing is down.", "tell#1")
+    ]
+
+
+# (the plugin's `say`, the run's status)
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize(
+    ("say", "status"),
+    [(None, "completed"), (_raise(RuntimeError("slack is down")), "failed")],
+    ids=["no_say", "raises"],
+)
+async def test_a_plugin_without_say_or_failing(write, form: str, say: Any, status: str) -> None:
+    r = await _say_agent(write, form, say).run("billing")
+    assert r.status == status
+    if status == "failed":
+        assert r.error is not None and "slack is down" in r.error.message

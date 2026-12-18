@@ -62,6 +62,11 @@ export function toAskRequest(w: Obj): Api.AskRequest {
   });
 }
 
+/** What a channel plugin's `say` receives. */
+export function toSayRequest(w: Obj): Api.SayRequest {
+  return { key: w.key, runId: w.run_id, step: w.step, to: w.to, message: w.message };
+}
+
 /** A person as channel plugins see them (`PersonDecl::plugin_view`). The config is data: untouched. */
 export function toPerson(w: Obj): Api.Person {
   return { name: w.name, channel: w.channel, config: w.config ?? null };
@@ -98,6 +103,8 @@ export function toEvent(w: Obj): Api.RunEvent {
       return { ...base, type: "state_updated", field: w.field, value: w.value };
     case "ask_pending":
       return { ...base, type: "ask_pending", request: toAskRequest(w.request) };
+    case "said":
+      return defined({ ...base, type: "said" as const, step: w.step, branch, to: w.to, message: w.message });
     case "step_ended":
       return defined({ ...base, type: "step_ended" as const, step: w.step, branch, durationMs: w.duration_ms });
     case "run_ended":

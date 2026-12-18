@@ -309,7 +309,7 @@
       ]
     },
     "step": {
-      "description": "A step: one action (`prompt`, `tool`, `ask`, `run`, `return`), or a ready-made step (`type:`). A step with no action is a prompt step whose text is in the prompts folder or map under its name, or, with `match:`, a routing step.",
+      "description": "A step: one action (`prompt`, `tool`, `ask`, `say`, `run`, `return`), or a ready-made step (`type:`). A step with no action is a prompt step whose text is in the prompts folder or map under its name, or, with `match:`, a routing step. Each step receives one value, `$input`: what the user typed for the first step, otherwise what the step before it passed on.",
       "anyOf": [
         {
           "type": "null"
@@ -339,6 +339,10 @@
               "$ref": "#/$defs/names",
               "description": "Who to ask: a person from `ask:` (or `user`), or a list with `need:`. On `type: extract`, who is asked when a required field is missing; without it nobody is. `type: classify` never asks."
             },
+            "say": {
+              "type": "string",
+              "description": "Tell a person from `ask:` (or `user`) the `message`, without waiting for an answer. The result is the message; the step passes on what it received."
+            },
             "run": {
               "type": "string",
               "description": "A handler the app registers under this name."
@@ -348,7 +352,12 @@
               "description": "End the run with exactly this value."
             },
             "with": {
-              "$ref": "#/$defs/value"
+              "$ref": "#/$defs/value",
+              "description": "The value sent to the tool or handler. Without it, a tool whose `input:` is declared is sent `$input`."
+            },
+            "message": {
+              "type": "string",
+              "description": "What a `say:` step says (a template)."
             },
             "system": {
               "type": "string"
@@ -373,7 +382,7 @@
             "from": {
               "type": "string",
               "pattern": "^\\$",
-              "description": "A ready-made step's value to read: one `$` reference; default `$input`."
+              "description": "A ready-made step's value to read: one `$` reference; default `$input`, what the step received."
             },
             "using": {
               "description": "`type: reply`: the facts the answer may use, `$` references.",
@@ -623,6 +632,34 @@
             {
               "if": {
                 "required": [
+                  "say"
+                ]
+              },
+              "then": {
+                "propertyNames": {
+                  "enum": [
+                    "say",
+                    "message",
+                    "next",
+                    "match",
+                    "save",
+                    "wait",
+                    "max_runs",
+                    "on_max",
+                    "check",
+                    "timeout",
+                    "on_error"
+                  ]
+                },
+                "required": [
+                  "say",
+                  "message"
+                ]
+              }
+            },
+            {
+              "if": {
+                "required": [
                   "return"
                 ]
               },
@@ -748,6 +785,7 @@
                 "propertyNames": {
                   "enum": [
                     "type",
+                    "from",
                     "using",
                     "model",
                     "next",
@@ -811,6 +849,11 @@
                     {
                       "required": [
                         "ask"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "say"
                       ]
                     },
                     {
@@ -936,6 +979,42 @@
                   {
                     "required": [
                       "return",
+                      "type"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "prompt",
+                      "say"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "tool",
+                      "say"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "ask",
+                      "say"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "say",
+                      "run"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "say",
+                      "return"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "say",
                       "type"
                     ]
                   }

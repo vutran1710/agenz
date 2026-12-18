@@ -403,8 +403,10 @@ impl NativeAgent {
     /// Register the channel plugin for `kind` (replacing an earlier one, or the built-in
     /// `http`): `ask(person, request)` puts a question to a person declared with
     /// `ask.<name>.<kind>`; `check(person)`, synchronous, runs once per such person
-    /// when the agent is sealed and raises to reject their config.
-    #[pyo3(signature = (kind, ask, check = None, *, ctx = false))]
+    /// when the agent is sealed and raises to reject their config; `say(person,
+    /// request)` tells a person what a `say:` step says.
+    #[pyo3(signature = (kind, ask, check = None, *, ctx = false, say = None, say_ctx = false))]
+    #[allow(clippy::too_many_arguments)]
     fn register_channel(
         &self,
         py: Python<'_>,
@@ -412,6 +414,8 @@ impl NativeAgent {
         ask: Bound<'_, PyAny>,
         check: Option<Bound<'_, PyAny>>,
         ctx: bool,
+        say: Option<Bound<'_, PyAny>>,
+        say_ctx: bool,
     ) -> PyResult<()> {
         if !agenz::model::ids::is_ident(&kind) {
             return Err(PyValueError::new_err(format!(
@@ -433,8 +437,20 @@ impl NativeAgent {
                 )));
             }
         }
+        let say = say.filter(|s| !s.is_none());
+        if let Some(s) = &say
+            && !s.is_callable()
+        {
+            return Err(PyTypeError::new_err(format!("channel `{kind}`: `say` must be callable")));
+        }
         let _open = self.open(Kind::Channel, &kind)?;
-        self.host.register_channel(kind, ask.unbind(), ctx, check.map(Bound::unbind));
+        self.host.register_channel(
+            kind,
+            ask.unbind(),
+            ctx,
+            check.map(Bound::unbind),
+            say.map(|s| (s.unbind(), say_ctx)),
+        );
         Ok(())
     }
 

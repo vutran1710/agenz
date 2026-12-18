@@ -1,4 +1,6 @@
-use agenz_model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, Map, PersonDecl, RunId, Value};
+use agenz_model::{
+    AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, Map, PersonDecl, RunId, SayRequest, Value,
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +104,14 @@ pub trait Host: Send + Sync {
     /// Put a question to `person` (a name in the agent's `ask:` block, or `user`): answer
     /// now, or defer (pause until the answer comes through `resume`).
     async fn ask_person(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
+
+    /// Tell `person` what a `say:` step says, on their channel. Nothing comes back; an
+    /// error fails the step. By default nothing is delivered beyond the run's `said`
+    /// event.
+    async fn tell_person(&self, person: &PersonDecl, request: &SayRequest, cx: &Cx) -> Result<(), HostError> {
+        let _ = (person, request, cx);
+        Ok(())
+    }
 
     /// `type: custom` gateways.
     async fn custom_llm(&self, gateway: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError>;

@@ -177,6 +177,8 @@ pub enum Action {
     /// `type: <kind>`: a ready-made step whose prompt is fixed inside Agenz.
     Ready(ReadyAction),
     Ask(AskAction),
+    /// `say: <person>`: tells them `message`, without waiting.
+    Say(SayAction),
     Run(RunAction),
     /// `return:`: ends the run with this value as its output.
     Return {
@@ -193,6 +195,7 @@ impl Action {
             Action::Tool(_) => "tool",
             Action::Ready(r) => r.kind.kind().as_str(),
             Action::Ask(_) => "ask",
+            Action::Say(_) => "say",
             Action::Run(_) => "run",
             Action::Return { .. } => "return",
             Action::Route => "route",
@@ -323,6 +326,13 @@ pub enum Length {
 pub struct AskAction {
     /// The ask's declaration in `Program::asks` (its id is the step name).
     pub ask: AskId,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SayAction {
+    /// Who is told: a name from the agent's `ask:` block, or `user`.
+    pub to: String,
+    pub message: TemplateRef,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

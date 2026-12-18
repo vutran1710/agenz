@@ -28,6 +28,7 @@ fn node(id: &str, step: &Step) -> String {
             ReadyKind::Extract | ReadyKind::Reply | ReadyKind::Summarize => format!("[\"{l}\"]"),
         },
         Action::Ask(_) => format!("[/\"{l}\"/]"),
+        Action::Say(_) => format!("[\\\"{l}\"\\]"),
         Action::Tool(_) => format!("[[\"{l}\"]]"),
         Action::Return { .. } => format!("([\"{l}\"])"),
         Action::Prompt(_) | Action::Run(_) => format!("[\"{l}\"]"),

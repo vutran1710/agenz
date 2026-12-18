@@ -116,6 +116,10 @@ fn plain(s: &Step, a: &Action, out: &mut String) {
             }
         }
         Action::Ask(ask) => setting(out, "asks", &ask.ask, false),
+        Action::Say(say) => {
+            setting(out, "tells", &say.to, false);
+            setting(out, "message", &say.message.src, false);
+        }
         Action::Return { value } => setting(out, "return", src(value), false),
         _ => {}
     }

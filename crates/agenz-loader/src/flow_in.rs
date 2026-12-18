@@ -64,7 +64,7 @@ fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
 /// What a step passes on, given what it received.
 fn passes_on(shape: &Shape, input: &Ty) -> Ty {
     match shape.act {
-        Act::Route | Act::Ready(ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
+        Act::Route | Act::Say | Act::Ready(ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
         Act::Ask if shape.ask.as_ref().is_some_and(|a| a.allow_other) => Ty::Json,
         _ => shape.result_ty.clone(),
     }

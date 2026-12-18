@@ -140,14 +140,27 @@ class Agent:
     def add_channel(self, plugin: Channel, /) -> None: ...
     @overload
     def add_channel(
-        self, kind: str, ask: Callable[..., Any], /, *, check: Callable[[Person], Any] | None = None
+        self,
+        kind: str,
+        ask: Callable[..., Any],
+        /,
+        *,
+        check: Callable[[Person], Any] | None = None,
+        say: Callable[..., Any] | None = None,
     ) -> None: ...
     def add_channel(
-        self, plugin: Any, ask: Callable[..., Any] | None = None, /, *, check: Callable[[Person], Any] | None = None
+        self,
+        plugin: Any,
+        ask: Callable[..., Any] | None = None,
+        /,
+        *,
+        check: Callable[[Person], Any] | None = None,
+        say: Callable[..., Any] | None = None,
     ) -> None:
         """Register a channel plugin: an object with `kind`, `ask(person, request)` and
-        optionally `check(person)` (see `Channel`), or `add_channel(kind, ask, check=None)`.
-        It replaces an earlier plugin of the same kind (or the built-in `http`).
+        optionally `check(person)` and `say(person, request)` (see `Channel`), or
+        `add_channel(kind, ask, check=None, say=None)`. It replaces an earlier plugin of
+        the same kind (or the built-in `http`).
 
         Raises `TypeError` for an `async` `check` (it runs when the agent is sealed),
         `ValueError` for a kind that is not an identifier."""
@@ -157,21 +170,26 @@ class Agent:
             if fn is None:
                 raise TypeError("add_channel(kind, ask): `ask` is required")
         else:
-            if ask is not None or check is not None:
-                raise TypeError("add_channel(plugin) takes the plugin alone: its `kind`, `ask` and `check`")
+            if ask is not None or check is not None or say is not None:
+                raise TypeError("add_channel(plugin) takes the plugin alone: its `kind`, `ask`, `check` and `say`")
             kind, fn = getattr(plugin, "kind", None), getattr(plugin, "ask", None)
             if not isinstance(kind, str):
                 raise TypeError(f"a channel plugin needs a `kind` string: {plugin!r}")
             check = getattr(plugin, "check", None)
+            say = getattr(plugin, "say", None)
         if not callable(fn):
             raise TypeError(f"channel `{kind}`: `ask` must be callable")
         if check is not None and not callable(check):
             raise TypeError(f"channel `{kind}`: `check` must be callable")
+        if say is not None and not callable(say):
+            raise TypeError(f"channel `{kind}`: `say` must be callable")
         self._native.register_channel(
             kind,
             _callbacks.channel(fn),
             None if check is None else _callbacks.channel_check(kind, check),
             ctx=_callbacks.takes_ctx(fn),
+            say=None if say is None else _callbacks.channel_say(say),
+            say_ctx=say is not None and _callbacks.takes_ctx(say),
         )
 
     def _decorator(self, add: Callable[[str, Any], None], name: str | Callable[..., Any] | None) -> Any:
@@ -255,21 +273,34 @@ class Agent:
     def channel(self, kind: F, /) -> F: ...
     @overload
     def channel(
-        self, kind: str | None = None, /, *, check: Callable[[Person], Any] | None = None
+        self,
+        kind: str | None = None,
+        /,
+        *,
+        check: Callable[[Person], Any] | None = None,
+        say: Callable[..., Any] | None = None,
     ) -> Callable[[F], F]: ...
-    def channel(self, kind: Any = None, /, *, check: Callable[[Person], Any] | None = None) -> Any:
+    def channel(
+        self,
+        kind: Any = None,
+        /,
+        *,
+        check: Callable[[Person], Any] | None = None,
+        say: Callable[..., Any] | None = None,
+    ) -> Any:
         """Decorator: register a channel plugin inline (`@agent.channel("slack",
         check=check_slack)`; the kind defaults to the function's name). The function is its
         `ask(person, request[, ctx])`: it puts the question to a `Person` declared with
         `ask.<name>.<kind>` and returns the answer, or `Defer()` once it is delivered.
         `check(person)`, synchronous, runs once per such person when the agent is sealed
-        and raises to reject their config. See `Channel`."""
+        and raises to reject their config; `say(person, request[, ctx])` tells them what a
+        `say:` step says. See `Channel`."""
         if callable(kind):
             self.add_channel(kind.__name__, kind)
             return kind
 
         def register(fn: F) -> F:
-            self.add_channel(kind or fn.__name__, fn, check=check)
+            self.add_channel(kind or fn.__name__, fn, check=check, say=say)
             return fn
 
         return register

@@ -76,10 +76,12 @@ struct Entry {
     ctx: bool,
 }
 
-/// A channel plugin: how to ask, and how to check a person's config (optional).
+/// A channel plugin: how to ask, how to check a person's config and how to tell a
+/// person something (both optional).
 struct ChannelEntry {
     ask: Entry,
     check: Option<Arc<Py<PyAny>>>,
+    say: Option<Entry>,
 }
 
 #[derive(Default)]
@@ -158,10 +160,19 @@ impl PyHost {
 
     /// Register the channel plugin for `kind` (replacing an earlier one): `ask(person,
     /// request)`, and `check(person)` run once per person of that kind when sealing.
-    pub fn register_channel(&self, kind: String, ask: Py<PyAny>, ctx: bool, check: Option<Py<PyAny>>) {
+    pub fn register_channel(
+        &self,
+        kind: String,
+        ask: Py<PyAny>,
+        ctx: bool,
+        check: Option<Py<PyAny>>,
+        say: Option<(Py<PyAny>, bool)>,
+    ) {
         let mut t = self.table.write().unwrap_or_else(|e| e.into_inner());
         self.version.fetch_add(1, Ordering::Relaxed);
-        t.channels.insert(kind, ChannelEntry { ask: Entry { func: Arc::new(ask), ctx }, check: check.map(Arc::new) });
+        let say = say.map(|(f, ctx)| Entry { func: Arc::new(f), ctx });
+        t.channels
+            .insert(kind, ChannelEntry { ask: Entry { func: Arc::new(ask), ctx }, check: check.map(Arc::new), say });
     }
 
     /// Changes whenever something is registered.
@@ -179,7 +190,8 @@ impl PyHost {
             .map(|k| {
                 let c = &t.channels[k];
                 let ask = Callback { func: c.ask.func.clone(), ctx: c.ask.ctx };
-                PyChannel::new(k.clone(), ask, c.check.clone(), self.clone())
+                let say = c.say.as_ref().map(|s| Callback { func: s.func.clone(), ctx: s.ctx });
+                PyChannel::new(k.clone(), ask, c.check.clone(), say, self.clone())
             })
             .collect()
     }

@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use agenz_model::{
     AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, HostError, Message, Need, Part,
-    PromptAction, RunAction, RunError, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty, ValueExpr,
+    PromptAction, RunAction, RunError, SayAction, SayRequest, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty,
+    ValueExpr,
 };
 use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
 use indexmap::IndexMap;
@@ -204,7 +205,7 @@ fn value_exprs(step: &Step) -> Vec<&ExprRef> {
             }
         }
         Action::Return { value } => vals.push(value),
-        Action::Prompt(_) | Action::Ask(_) | Action::Route => {}
+        Action::Prompt(_) | Action::Ask(_) | Action::Say(_) | Action::Route => {}
     }
     match &step.match_on {
         Some(MatchOn::One(v)) => vals.push(v),
@@ -325,6 +326,7 @@ impl StepRun {
                     None => return Ok(Body::Paused),
                 }
             }
+            Action::Say(sa) => (Some(self.say(sa, &locals).await?), false),
             Action::Run(ra) => (Some(self.run_handler(ra, &locals).await?), false),
             Action::Return { value } => (Some(self.eval(value, &locals)?), true),
             Action::Route => (None, false),
@@ -664,6 +666,35 @@ impl StepRun {
             }
             err
         })
+    }
+
+    /// `say:`: render the message, put it in the run's events, and hand it to the
+    /// person's channel. The result is the message.
+    async fn say(&self, sa: &SayAction, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
+        let message = self.sh.inner.compiled.render(sa.message.id, &self.scope(locals)).map_err(RunError::from)?;
+        self.sh.emitter.emit(Event::Said {
+            step: self.step.id.clone(),
+            branch: self.job.branch,
+            to: sa.to.clone(),
+            message: message.clone(),
+        });
+        let runs = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
+        let key = match self.job.branch {
+            Some(b) => format!("{}#{runs}.{b}", self.step.id),
+            None => format!("{}#{runs}", self.step.id),
+        };
+        let req = SayRequest { key, run_id: self.sh.run_id, step: self.step.id.clone(), to: sa.to.clone(), message };
+        let to = ask::person(self.p(), &sa.to);
+        let cx = self.cx();
+        let span = tracing::info_span!("agenz.host", agenz.step = %self.step.id, callback = "say", to = %sa.to);
+        self.sh.inner.host.tell_person(&to, &req, &cx).instrument(span).await.map_err(|e| {
+            let mut err = RunError::from(e);
+            if err.kind == ErrorKind::Host {
+                err.message = format!("telling `{}`: {}", sa.to, err.message);
+            }
+            err
+        })?;
+        Ok(Value::String(req.message))
     }
 
     // ---------------------------------------------------------------------------------

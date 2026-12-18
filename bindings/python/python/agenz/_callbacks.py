@@ -20,7 +20,7 @@ import typing
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, TypeVar
 
-from ._types import AskRequest, Person, StateView
+from ._types import AskRequest, Person, SayRequest, StateView
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -125,6 +125,11 @@ def person(fn: Callable[..., Any]) -> Callable[..., Any]:
 def channel(fn: Callable[..., Any]) -> Callable[..., Any]:
     """A channel plugin's `ask(person, request[, ctx])`."""
     return adapt_args(fn, lambda person, request: (Person._from_dict(person), AskRequest._from_dict(request)))
+
+
+def channel_say(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """A channel plugin's `say(person, request[, ctx])`."""
+    return adapt_args(fn, lambda person, request: (Person._from_dict(person), SayRequest._from_dict(request)))
 
 
 def channel_check(kind: str, fn: Callable[..., Any]) -> Callable[[Any], None]:

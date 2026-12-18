@@ -36,6 +36,19 @@ pub struct AskRequest {
     pub deadline_ms: Option<u64>,
 }
 
+/// What a person told something by a `say:` step receives. Nothing is answered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SayRequest {
+    /// `<step>#<n>`: the step and how many times it has run, the same on every
+    /// delivery attempt of one message.
+    pub key: String,
+    pub run_id: RunId,
+    pub step: StepId,
+    /// Who is told: a name from the agent's `ask:` block, or `user`.
+    pub to: String,
+    pub message: String,
+}
+
 /// An ask, or a confirmation before a tool call.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

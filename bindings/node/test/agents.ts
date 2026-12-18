@@ -79,7 +79,7 @@ steps:
     next: [customer, history, label]
   customer:
     tool: lookup_customer
-    with: { ticket_id: $input }
+    with: { ticket_id: $run.input }
     next: note_crm
   note_crm:
     run: note_source
@@ -93,7 +93,7 @@ steps:
     next: done
   label:
     ask: triage
-    question: "Label for {{ $input }}?"
+    question: "Label for {{ $run.input }}?"
     choices: Label
     next: done
   done:
@@ -292,6 +292,22 @@ steps:
  * `token` comes from the `env` option (`SLACK_TOKEN`). `lead` (`pause`, never asked) is
  * declared after them, out of name order.
  */
+/** \`say:\` to someone on Slack, then to someone who has no channel. */
+export const SAY_SLACK = `
+name: incident
+ask:
+  oncall:
+    slack: { channel: "#ops", token: $env.SLACK_TOKEN }
+  lead: pause
+steps:
+  tell:
+    say: oncall
+    message: "{{ $input }} is down."
+  note:
+    say: lead
+    message: "Paged oncall about {{ $input }}."
+`;
+
 export const ASK_SLACK = `
 name: incident
 types:

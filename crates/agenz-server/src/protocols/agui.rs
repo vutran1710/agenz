@@ -285,6 +285,11 @@ impl Mapper {
                 out.push(json!({"type": "STATE_DELTA", "delta": [{"op": "add", "path": format!("/{}", pointer_token(field)), "value": value}]}));
             }
             Event::AskPending { .. } => {}
+            // Told to a named person, not necessarily the one watching the run: the app
+            // decides whether to show it.
+            Event::Said { step, branch, to, message } => {
+                out.push(json!({"type": "CUSTOM", "name": "agenz.said", "value": {"step": step_name(step, *branch), "to": to, "message": message}}));
+            }
             Event::RunEnded { result } => out.extend(self.finish(result)),
         }
         out
@@ -388,6 +393,7 @@ mod tests {
         &["TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT"]
     )]
     #[case::state(Event::StateUpdated { field: "count".into(), value: json!(2) }, &["STATE_DELTA"])]
+    #[case::said(Event::Said { step: "s".into(), branch: None, to: "lead".into(), message: "done".into() }, &["CUSTOM"])]
     fn event_mapping(#[case] event: Event, #[case] want: &[&str]) {
         let mut m = Mapper::new("t", "r");
         let out = m.map(&env(RunId::new(), event));

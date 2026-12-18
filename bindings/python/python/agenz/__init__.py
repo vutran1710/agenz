@@ -41,6 +41,7 @@ from ._types import (
     RunMeta,
     RunResult,
     RunStatus,
+    SayRequest,
     StateView,
     Usage,
 )
@@ -69,6 +70,7 @@ __all__ = [
     "RunResult",
     "RunStatus",
     "RunStream",
+    "SayRequest",
     "StateView",
     "Usage",
     "__version__",

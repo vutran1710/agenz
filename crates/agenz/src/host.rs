@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use agenz_model::{
-    AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, PersonDecl, Program, ToolRunner, Value,
+    AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, PersonDecl, Program, SayRequest, ToolRunner, Value,
     channel_kind,
 };
 use agenz_ports::{Cx, Host, HumanChannel, HumanReply, Registry, StateView, ToolSignature, async_trait};
@@ -152,6 +152,10 @@ impl Host for FnHost {
 ///   on); the first layer that answers for the person; the person's channel (`http` or
 ///   a plugin); the `fallback` host (the CLI's terminal), for people with no channel
 ///   that answers (`pause`, `cli`, the implicit `user`); and otherwise the run pauses.
+/// * A `say:` goes to the `answer_all` host alone when one is set (mocked runs reach no
+///   channel); otherwise to the person's channel (`http` or a plugin), else the
+///   `fallback` host. People declared `{}`, `pause` and the implicit `user` get only the
+///   run's `said` event.
 #[derive(Clone, Default)]
 pub struct CompositeHost {
     layers: Vec<Arc<dyn Host>>,
@@ -271,6 +275,20 @@ impl Host for CompositeHost {
         match &self.fallback {
             Some(h) => h.ask_person(person, request, cx).await,
             None => Ok(HumanReply::Defer),
+        }
+    }
+    async fn tell_person(&self, person: &PersonDecl, request: &SayRequest, cx: &Cx) -> Result<(), HostError> {
+        if let Some(h) = &self.answer_all {
+            return h.tell_person(person, request, cx).await;
+        }
+        let kind = person.channel.kind.as_str();
+        let built_in = [channel_kind::APP, channel_kind::PAUSE, channel_kind::CLI].contains(&kind);
+        if !built_in && let Some(c) = self.channels.get(kind) {
+            return c.say(person, request, cx).await;
+        }
+        match &self.fallback {
+            Some(h) => h.tell_person(person, request, cx).await,
+            None => Ok(()),
         }
     }
     async fn custom_llm(&self, gateway: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {

@@ -140,9 +140,11 @@ class NativeAgent:
         check: Callable[[dict[str, Any]], Any] | None = None,
         *,
         ctx: bool = False,
+        say: Callable[..., Any] | None = None,
+        say_ctx: bool = False,
     ) -> None:
         """Register the channel plugin for `kind` (replacing an earlier one, or the
-        built-in `http`). Raises `ValueError` for a kind that is not an identifier and
+        built-in `http`); `say` tells a person what a `say:` step says. Raises `ValueError` for a kind that is not an identifier and
         `TypeError` for a coroutine-function `check`."""
 
     def check(self) -> None:

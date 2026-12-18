@@ -3,7 +3,9 @@
 //! `agent.channel(...)`.
 //!
 //! `ask` goes through the bridge as a call of kind `channel`, named by the channel kind,
-//! with the payload `{"person": <plugin view>, "request": <AskRequest>}`.
+//! with the payload `{"person": <plugin view>, "request": <AskRequest>}`; `say` as a call
+//! of kind `channel_say` with `{"person", "request": <SayRequest>}` (a plugin without
+//! `say` returns null at once).
 //!
 //! `check` cannot call JavaScript: the facade runs it synchronously inside `seal`, on the
 //! thread that blocks JavaScript. So the wrapper runs every plugin's `check` just before
@@ -15,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use agenz::HumanChannel;
-use agenz::model::{AskRequest, HostError, PersonDecl};
+use agenz::model::{AskRequest, HostError, PersonDecl, SayRequest};
 use agenz::ports::{Cx, HumanReply, async_trait};
 use serde_json::{Value, json};
 
@@ -94,6 +96,15 @@ impl HumanChannel for NodeChannel {
         match self.bridge.call("channel", &self.spec.kind, payload, cx).await {
             Ok(Reply::Value(v)) => Ok(HumanReply::Answer(v)),
             Ok(Reply::Defer) => Ok(HumanReply::Defer),
+            Err(e) => Err(e.into_host()),
+        }
+    }
+
+    async fn say(&self, person: &PersonDecl, request: &SayRequest, cx: &Cx) -> Result<(), HostError> {
+        let request = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
+        let payload = json!({ "person": person.plugin_view(), "request": request });
+        match self.bridge.call("channel_say", &self.spec.kind, payload, cx).await {
+            Ok(_) => Ok(()),
             Err(e) => Err(e.into_host()),
         }
     }

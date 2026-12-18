@@ -13,12 +13,15 @@
 //! <run_id>/<ask key>` each time so the receiver can tell a retry from a new question.
 //! Any other status fails the step. The wait never runs past the ask's own deadline
 //! (`cx.deadline`); when it passes, or every attempt timed out, the ask has timed out.
+//!
+//! A `say:` step POSTs `{"type": "say", ...}` (a [`SayRequest`]) the same way, with
+//! `Idempotency-Key: <run_id>/<say key>`; any 2xx delivers it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agenz_model::{AskRequest, Backoff, HostError, PersonDecl, RetryPolicy, Value, channel_kind};
+use agenz_model::{AskRequest, Backoff, HostError, PersonDecl, RetryPolicy, SayRequest, Value, channel_kind};
 use agenz_ports::{Cx, HumanChannel, HumanReply, async_trait};
 use reqwest::StatusCode;
 use reqwest::header::{HeaderName, HeaderValue};
@@ -138,9 +141,17 @@ impl HttpChannel {
         Ok(t)
     }
 
-    async fn attempt(&self, ch: &Target, what: &str, request: &AskRequest, cx: &Cx) -> Result<HumanReply, Failure> {
-        let mut req = ch.request.json(&self.http, request, cx);
-        if let Ok(v) = HeaderValue::from_str(&format!("{}/{}", request.run_id, request.key)) {
+    /// One POST of `body`: the status and body of a 2xx response.
+    async fn attempt(
+        &self,
+        ch: &Target,
+        what: &str,
+        body: &impl serde::Serialize,
+        idempotency: &str,
+        cx: &Cx,
+    ) -> Result<(StatusCode, Vec<u8>), Failure> {
+        let mut req = ch.request.json(&self.http, body, cx);
+        if let Ok(v) = HeaderValue::from_str(idempotency) {
             req = req.header(HeaderName::from_static(IDEMPOTENCY_HEADER), v);
         }
         let sent = req.send();
@@ -165,7 +176,42 @@ impl HttpChannel {
             let e = status_error(what, status, &body);
             return Err(if retryable_status(status) { Failure::Retry(e) } else { Failure::Final(e) });
         }
-        Ok(reply(status, &body))
+        Ok((status, body))
+    }
+
+    /// POST `body` to `person`, retrying as their `retry:` says: the 2xx response.
+    async fn post(
+        &self,
+        person: &PersonDecl,
+        what: &str,
+        body: &impl serde::Serialize,
+        idempotency: &str,
+        cx: &Cx,
+    ) -> Result<(StatusCode, Vec<u8>), HostError> {
+        let ch = self
+            .target(person)
+            .map_err(|e| HostError::failed(format!("ask.{}.{}: {e}", person.name, channel_kind::HTTP)))?;
+        let mut n = 0;
+        loop {
+            tracing::debug!(to = %person.name, key = %idempotency, attempt = n + 1, "posting to a person");
+            match self.attempt(&ch, what, body, idempotency, cx).await {
+                Ok(got) => return Ok(got),
+                Err(Failure::Final(e)) => return Err(e),
+                Err(Failure::Retry(e)) => {
+                    let pause = backoff(ch.retry.backoff, n);
+                    let out_of_time = cx.remaining().is_some_and(|left| left <= pause);
+                    if n >= ch.retry.attempts || out_of_time {
+                        return Err(e);
+                    }
+                    tracing::warn!(to = %person.name, key = %idempotency, error = %e, "posting failed; retrying");
+                    tokio::select! {
+                        _ = cx.cancel.cancelled() => return Err(HostError::Cancelled),
+                        _ = tokio::time::sleep(pause) => {}
+                    }
+                    n += 1;
+                }
+            }
+        }
     }
 }
 
@@ -195,31 +241,18 @@ impl HumanChannel for HttpChannel {
     }
 
     async fn ask(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
-        let ch = self
-            .target(person)
-            .map_err(|e| HostError::failed(format!("ask.{}.{}: {e}", person.name, channel_kind::HTTP)))?;
         let what = format!("asking `{}`", person.name);
-        let mut n = 0;
-        loop {
-            tracing::debug!(to = %person.name, ask = %request.key, attempt = n + 1, "posting the question");
-            match self.attempt(&ch, &what, request, cx).await {
-                Ok(reply) => return Ok(reply),
-                Err(Failure::Final(e)) => return Err(e),
-                Err(Failure::Retry(e)) => {
-                    let pause = backoff(ch.retry.backoff, n);
-                    let out_of_time = cx.remaining().is_some_and(|left| left <= pause);
-                    if n >= ch.retry.attempts || out_of_time {
-                        return Err(e);
-                    }
-                    tracing::warn!(to = %person.name, ask = %request.key, error = %e, "asking failed; retrying");
-                    tokio::select! {
-                        _ = cx.cancel.cancelled() => return Err(HostError::Cancelled),
-                        _ = tokio::time::sleep(pause) => {}
-                    }
-                    n += 1;
-                }
-            }
-        }
+        let key = format!("{}/{}", request.run_id, request.key);
+        let (status, body) = self.post(person, &what, request, &key, cx).await?;
+        Ok(reply(status, &body))
+    }
+
+    async fn say(&self, person: &PersonDecl, request: &SayRequest, cx: &Cx) -> Result<(), HostError> {
+        let what = format!("telling `{}`", person.name);
+        let key = format!("{}/{}", request.run_id, request.key);
+        let mut body = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
+        body["type"] = Value::String("say".into());
+        self.post(person, &what, &body, &key, cx).await.map(|_| ())
     }
 }
 

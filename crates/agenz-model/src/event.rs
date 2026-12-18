@@ -47,6 +47,14 @@ pub enum Event {
     AskPending {
         request: AskRequest,
     },
+    /// A `say:` step told `to` something.
+    Said {
+        step: StepId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<u32>,
+        to: String,
+        message: String,
+    },
     StepEnded {
         step: StepId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +75,7 @@ impl Event {
             Event::ToolCalled { .. } => "tool_called",
             Event::StateUpdated { .. } => "state_updated",
             Event::AskPending { .. } => "ask_pending",
+            Event::Said { .. } => "said",
             Event::StepEnded { .. } => "step_ended",
             Event::RunEnded { .. } => "run_ended",
         }

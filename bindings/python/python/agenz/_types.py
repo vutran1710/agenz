@@ -64,6 +64,25 @@ class Confirm:
 
 
 @dataclass(frozen=True)
+class SayRequest:
+    """What a `say:` step tells a person: what a channel plugin's `say` receives (and the
+    body the `http` channel posts, with `"type": "say"`). Nothing is answered."""
+
+    key: str
+    """`<step>#<n>`: the step and how many times it has run; the same on every delivery
+    attempt of one message."""
+    run_id: str
+    step: str
+    to: str
+    """Who is told: a name from the agent's `ask:` block, or `user`."""
+    message: str
+
+    @classmethod
+    def _from_dict(cls, d: Mapping[str, Any]) -> SayRequest:
+        return cls(key=d["key"], run_id=d["run_id"], step=d["step"], to=d.get("to", ""), message=d.get("message", ""))
+
+
+@dataclass(frozen=True)
 class AskRequest:
     """A question put to a person: what a person handler and a channel plugin receive (and
     the body the `http` channel posts), and what a paused run lists in `pending`."""
@@ -176,6 +195,9 @@ class Channel(Protocol):
     - `check(person)` (optional, synchronous): runs once per person of this kind when the
       agent is sealed; raise (e.g. `ValueError("missing token")`) to reject their
       config, and sealing raises `ConfigError` naming `ask.<name>.<kind>`.
+    - `say(person, request[, ctx])` (optional): tell `person` what a `say:` step says (the
+      request is a `SayRequest`); nothing comes back. Sync or `async`; a raised exception
+      fails the step. Without it the message reaches only the run's `said` event.
     """
 
     kind: str

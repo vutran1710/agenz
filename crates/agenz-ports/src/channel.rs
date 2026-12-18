@@ -1,6 +1,6 @@
 //! [`HumanChannel`]: how a question reaches a person declared in the `ask:` block.
 
-use agenz_model::{AskRequest, HostError, PersonDecl};
+use agenz_model::{AskRequest, HostError, PersonDecl, SayRequest};
 use async_trait::async_trait;
 
 use crate::{Cx, HumanReply};
@@ -31,4 +31,12 @@ pub trait HumanChannel: Send + Sync {
     /// time (the ask's `default`, else the step's `on_error`). `cx.deadline` is the
     /// ask's deadline, and `cx.cancel` fires when the run is cancelled.
     async fn ask(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
+
+    /// Tell `person` what a `say:` step says; nothing comes back. An error fails the
+    /// step. A channel that leaves this out delivers nothing (the run's `said` event
+    /// still carries the message).
+    async fn say(&self, person: &PersonDecl, request: &SayRequest, cx: &Cx) -> Result<(), HostError> {
+        let _ = (person, request, cx);
+        Ok(())
+    }
 }

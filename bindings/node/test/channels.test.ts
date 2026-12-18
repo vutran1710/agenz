@@ -5,7 +5,18 @@
 
 import { describe, expect, test } from "vitest";
 
-import type { Agent, AskRequest, CallContext, Channel, ChannelAskFn, Person, PersonFn, RunResult } from "../index.js";
+import type {
+  Agent,
+  AskRequest,
+  CallContext,
+  Channel,
+  ChannelAskFn,
+  Person,
+  PersonFn,
+  RunEvent,
+  RunResult,
+  SayRequest,
+} from "../index.js";
 import { files, SLACK_ENV } from "./files.js";
 import { sdk, sleep } from "./helpers.js";
 
@@ -272,5 +283,37 @@ describe("channel registration", () => {
   test("registering a channel after sealing is a Sealed error", async () => {
     const support = await agent(files.askSlack, { env: SLACK_ENV, channels: [{ kind: "slack", ask: () => "wait" }] });
     expect(() => support.channel("slack", () => "rollback")).toThrow(expect.objectContaining({ code: "Sealed" }));
+  });
+});
+
+describe("say: telling people", () => {
+  test("a plugin's say gets the person and the message; the run streams both said events", async () => {
+    const said: [string, SayRequest][] = [];
+    const a = await agent(files.saySlack, {
+      env: SLACK_ENV,
+      channels: [{ kind: "slack", ask: () => Defer, say: (person, request) => void said.push([person.name, request]) }],
+    });
+    const events: RunEvent[] = [];
+    for await (const e of a.stream(input)) events.push(e);
+    expect(said).toEqual([["oncall", expect.objectContaining({ step: "tell", to: "oncall", message: "billing is down.", key: "tell#1" })]]);
+    expect(events.filter((e) => e.type === "said")).toEqual([
+      expect.objectContaining({ type: "said", step: "tell", to: "oncall", message: "billing is down." }),
+      expect.objectContaining({ type: "said", step: "note", to: "lead", message: "Paged oncall about billing." }),
+    ]);
+  });
+
+  test("a plugin without say: the run still completes", async () => {
+    const a = await agent(files.saySlack, { env: SLACK_ENV, channels: [{ kind: "slack", ask: () => Defer }] });
+    const r = await a.run(input);
+    expect(r).toMatchObject({ status: "completed", output: "Paged oncall about billing." });
+  });
+
+  test("a say that throws fails the step", async () => {
+    const say = () => {
+      throw new Error("slack is down");
+    };
+    const a = await agent(files.saySlack, { env: SLACK_ENV, channels: [{ kind: "slack", ask: () => Defer, say }] });
+    const r = await a.run(input);
+    expect(r).toMatchObject({ status: "failed", error: { kind: "host", step: "tell", message: expect.stringContaining("slack is down") } });
   });
 });

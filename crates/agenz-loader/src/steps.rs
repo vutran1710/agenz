@@ -40,6 +40,8 @@ pub(crate) enum Act {
     PromptFromFile,
     Tool,
     Ask,
+    /// `say: <person>`: tells them `message`.
+    Say,
     Run,
     Return,
     Route,
@@ -49,7 +51,7 @@ pub(crate) enum Act {
     Invalid,
 }
 
-const ACTIONS: &[&str] = &["prompt", "tool", "ask", "run", "return"];
+const ACTIONS: &[&str] = &["prompt", "tool", "ask", "say", "run", "return"];
 const COMMON: &[&str] = &["next", "match", "save", "wait", "max_runs", "on_max", "check", "timeout", "on_error"];
 const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "returns"];
 /// The `classify:` action, replaced by `type: classify` in 0.2.0.
@@ -57,11 +59,12 @@ const REMOVED_CLASSIFY: &str = "the `classify:` action was replaced by `type: cl
      names only (descriptions and `unsure:` are gone), and it reads `from:` (default `$input`)";
 const ASK_KEYS: &[&str] = &["question", "choices", "pick", "min", "max", "allow_other", "default", "need"];
 const VALUE_KEYS: &[&str] = &["with"];
+const SAY_KEYS: &[&str] = &["message"];
 const READY_KEYS: &[&str] = &["type", "from", "using", "language", "length"];
 
 fn all_step_keys() -> Vec<&'static str> {
     let mut v: Vec<&str> = vec![];
-    for group in [ACTIONS, COMMON, PROMPT_KEYS, ASK_KEYS, VALUE_KEYS, READY_KEYS, &["min_confidence"]] {
+    for group in [ACTIONS, COMMON, PROMPT_KEYS, ASK_KEYS, VALUE_KEYS, SAY_KEYS, READY_KEYS, &["min_confidence"]] {
         for k in group {
             if !v.contains(k) {
                 v.push(k);
@@ -77,6 +80,7 @@ fn keys_for(act: Act) -> Vec<&'static str> {
         Act::Prompt | Act::PromptFromFile => v.extend(PROMPT_KEYS),
         Act::Tool | Act::Run => v.extend(VALUE_KEYS),
         Act::Ask => v.extend(ASK_KEYS),
+        Act::Say => v.extend(SAY_KEYS),
         Act::Ready(k) => {
             v.retain(|c| *c != "match" || k != ReadyKind::Classify);
             v.extend(ready::keys(k));
@@ -91,6 +95,7 @@ fn act_name(act: Act) -> &'static str {
         Act::Prompt | Act::PromptFromFile => "prompt",
         Act::Tool => "tool",
         Act::Ask => "ask",
+        Act::Say => "say",
         Act::Run => "run",
         Act::Return => "return",
         Act::Route => "routing",
@@ -195,6 +200,7 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
                 "prompt" => Act::Prompt,
                 "tool" => Act::Tool,
                 "ask" => Act::Ask,
+                "say" => Act::Say,
                 "run" => Act::Run,
                 _ => Act::Return,
             },
@@ -241,6 +247,10 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
             out.ask = step_ask(s, dc, d);
             out.result_ty = out.ask.as_ref().map(|a| a.result_ty.clone()).unwrap_or(Ty::Json);
         }
+        Act::Say => {
+            out.result_ty = Ty::String;
+            step_say(s, dc, d);
+        }
         Act::Ready(kind) => ready::shape(&mut out, s, kind, dc, d),
         Act::Return | Act::Route => out.result_ty = Ty::Null,
         Act::Invalid => {}
@@ -276,7 +286,7 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
 
 fn no_action_msg(id: &str, prompts: &Prompts) -> String {
     format!(
-        "step `{id}` has no action: give it one (`prompt:`, `tool:`, `ask:`, `run:` or `return:`), make it a \
+        "step `{id}` has no action: give it one (`prompt:`, `tool:`, `ask:`, `say:`, `run:` or `return:`), make it a \
          ready-made step (`type: classify`, ...), add its text as `{}`, or add `match:` to make it a routing step",
         prompts.place(id)
     )
@@ -532,6 +542,26 @@ fn default_answer(
                 Ok(Value::Object(m))
             }
         },
+    }
+}
+
+/// A `say:` step: one declared person, and a `message` that is text.
+fn step_say(s: &StepSrc, dc: &Decls, d: &mut Diags) {
+    let n = s.node;
+    let who = n.get("say").expect("a say step");
+    let path = join(&s.path, "say");
+    match who.as_str() {
+        Some(p) if !p.is_empty() => {
+            people_of(&[(p.to_string(), who.span)], &path, dc.people, d);
+        }
+        _ => d.at(DiagCode::Parse, &path, who, "`say:` names one person from `ask:` (or `user`)"),
+    }
+    match n.get("message") {
+        None => d.at(DiagCode::Parse, &s.path, who, "a `say:` step needs a `message`"),
+        Some(m) if m.as_str().is_none() => {
+            d.at(DiagCode::Parse, &join(&s.path, "message"), m, "`message` is text (it may use `{{ }}`)")
+        }
+        Some(_) => {}
     }
 }
 
@@ -1239,6 +1269,12 @@ impl<'a, 's> Pass2<'a, 's> {
                 let question = self.template(text, q, &join(path, "question"), None)?;
                 self.declare_ask(AskId::new(id), AskSite::Step, a, question);
                 Action::Ask(AskAction { ask: AskId::new(id) })
+            }
+            Act::Say => {
+                let to = n.get("say")?.as_str()?.to_string();
+                let m = n.get("message")?;
+                let message = self.template(m.as_str()?, m, &join(path, "message"), None)?;
+                Action::Say(agenz_model::SayAction { to, message })
             }
             Act::Return => {
                 let v = n.get("return").expect("return");

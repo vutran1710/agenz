@@ -1,0 +1,18 @@
+# `say:` tells a declared person something and does not wait. Its result is the
+# message; it passes on what it received, so the step after it works on the same value.
+name: say
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+  lead: pause
+steps:
+  draft:
+    prompt: "Write a one-line apology for: {{ $input }}"
+  apologise:
+    say: customer
+    message: "{{ $input }}"
+  notify:
+    say: lead
+    message: "We apologised for \"{{ $run.input }}\": {{ $apologise }}"
+  done:
+    return: { kept: $input, told_lead: $notify }

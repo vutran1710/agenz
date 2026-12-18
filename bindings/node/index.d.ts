@@ -202,6 +202,15 @@ export interface AskPendingEvent extends EventEnvelope {
   request: AskRequest;
 }
 
+/** A `say:` step told `to` something; nothing is answered. */
+export interface SaidEvent extends EventEnvelope {
+  type: "said";
+  step: string;
+  branch?: number;
+  to: string;
+  message: string;
+}
+
 export interface StepEndedEvent extends EventEnvelope {
   type: "step_ended";
   step: string;
@@ -222,6 +231,7 @@ export type RunEvent =
   | ToolCalledEvent
   | StateUpdatedEvent
   | AskPendingEvent
+  | SaidEvent
   | StepEndedEvent
   | RunEndedEvent;
 
@@ -382,6 +392,19 @@ export interface Person {
  */
 export type ChannelAskFn = (person: Person, request: AskRequest, ctx: CallContext) => Answer | Defer | Promise<Answer | Defer>;
 
+/** What a `say:` step tells a person: nothing comes back. */
+export interface SayRequest {
+  /** `<step>#<n>`: the step and how many times it has run; the same on every delivery attempt. */
+  key: string;
+  runId: string;
+  step: string;
+  /** Who is told: a name from the agent's `ask:` block, or `user`. */
+  to: string;
+  message: string;
+}
+
+export type ChannelSayFn = (person: Person, request: SayRequest, ctx: CallContext) => void | Promise<void>;
+
 /**
  * A channel plugin: how questions reach the people declared with its `kind`. A plugin
  * package exports one of these (or a factory that returns one).
@@ -402,6 +425,11 @@ export interface Channel {
   check?(person: Person): void;
   /** Put a question to one of its people. */
   ask: ChannelAskFn;
+  /**
+   * Tell one of its people what a `say:` step says. Optional: without it the message
+   * reaches only the run's `said` event. Throwing fails the step.
+   */
+  say?: ChannelSayFn;
 }
 
 // ---------------------------------------------------------------- Agents

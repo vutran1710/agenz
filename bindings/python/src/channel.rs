@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use agenz::HumanChannel;
-use agenz::model::{AskRequest, HostError, PersonDecl};
+use agenz::model::{AskRequest, HostError, PersonDecl, SayRequest};
 use agenz::ports::{Cx, HumanReply, async_trait};
 use pyo3::prelude::*;
 
@@ -22,13 +22,21 @@ pub(crate) struct PyChannel {
     ask: Callback,
     /// `check(person)`, synchronous; raising rejects the person's config.
     check: Option<Arc<Py<PyAny>>>,
+    /// `say(person, request[, ctx=])`, if the plugin tells people things.
+    say: Option<Callback>,
     /// For the event loop of the run an ask belongs to.
     host: Arc<PyHost>,
 }
 
 impl PyChannel {
-    pub fn new(kind: String, ask: Callback, check: Option<Arc<Py<PyAny>>>, host: Arc<PyHost>) -> Self {
-        PyChannel { kind, ask, check, host }
+    pub fn new(
+        kind: String,
+        ask: Callback,
+        check: Option<Arc<Py<PyAny>>>,
+        say: Option<Callback>,
+        host: Arc<PyHost>,
+    ) -> Self {
+        PyChannel { kind, ask, check, say, host }
     }
 }
 
@@ -65,4 +73,20 @@ impl HumanChannel for PyChannel {
             .await
             .map_err(|e| host_error(Kind::Channel, &self.kind, e))
     }
+
+    async fn say(&self, person: &PersonDecl, request: &SayRequest, cx: &Cx) -> Result<(), HostError> {
+        let Some(say) = &self.say else { return Ok(()) };
+        let req = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
+        let args = Args::Many(vec![person.plugin_view(), req]);
+        let cb = Callback { func: say.func.clone(), ctx: say.ctx };
+        let context = Some(CallContext::new(Kind::Channel, &self.kind, cx));
+        call(cb, args, self.host.locals(cx.run_id), context, ignore)
+            .await
+            .map_err(|e| host_error(Kind::Channel, &self.kind, e))
+    }
+}
+
+/// Whatever `say` returns is ignored.
+fn ignore(_: &Bound<'_, PyAny>) -> Result<(), String> {
+    Ok(())
 }

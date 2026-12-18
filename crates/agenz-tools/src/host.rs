@@ -3,7 +3,8 @@
 use std::fmt;
 
 use agenz_model::{
-    AskRequest, Channel, ChatRequest, ChatResponse, GatewayError, HostError, PersonDecl, Value, channel_kind, json,
+    AskRequest, Channel, ChatRequest, ChatResponse, GatewayError, HostError, PersonDecl, SayRequest, Value,
+    channel_kind, json,
 };
 use agenz_ports::{Cx, Host, HumanChannel, HumanReply, Registry, StateView, ToolSignature, async_trait};
 use indexmap::IndexMap;
@@ -232,6 +233,13 @@ impl Host for ConfigHost {
         match self.people.get(&person.name) {
             Some(Person::Http(p)) => self.channel.ask(p, request, cx).await,
             Some(Person::Pause) | None => Ok(HumanReply::Defer),
+        }
+    }
+
+    async fn tell_person(&self, person: &PersonDecl, request: &SayRequest, cx: &Cx) -> Result<(), HostError> {
+        match self.people.get(&person.name) {
+            Some(Person::Http(p)) => self.channel.say(p, request, cx).await,
+            Some(Person::Pause) | None => Ok(()),
         }
     }
 

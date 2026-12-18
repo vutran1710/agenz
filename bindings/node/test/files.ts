@@ -19,6 +19,7 @@ export const files = {
   askCustomer: writeAgent("ask-customer", A.ASK_CUSTOMER),
   askHttp: writeAgent("ask-http", A.ASK_HTTP),
   askSlack: writeAgent("ask-slack", A.ASK_SLACK),
+  saySlack: writeAgent("say-slack", A.SAY_SLACK),
   askHttpSigned: writeAgent("ask-http-signed", A.ASK_HTTP_SIGNED),
   llm: writeAgent("llm", A.CUSTOM_LLM),
   llmTools: writeAgent("llm-tools", A.CUSTOM_LLM_TOOLS),

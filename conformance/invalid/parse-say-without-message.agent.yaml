@@ -1,0 +1,8 @@
+# expect: Parse @ steps.tell
+# A `say:` step needs the `message` it says.
+name: say-no-message
+ask:
+  lead: pause
+steps:
+  tell:
+    say: lead

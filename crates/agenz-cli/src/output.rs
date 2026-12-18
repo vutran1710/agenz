@@ -86,6 +86,7 @@ pub fn render_event(e: &EventEnvelope) -> Option<String> {
             dim(&format!("  ${field} = {v}"))
         }
         Event::AskPending { request } => format!("  {} {} {}", yellow("?"), request.key, dim("(pending)")),
+        Event::Said { to, message, .. } => format!("  {} {}: {message}", dim("→"), bold(to)),
         Event::StepEnded { .. } => return None,
         Event::RunEnded { result } => {
             format!("{} {}", status_word(result.status), dim(&format!("({} steps)", result.meta.steps)))
