@@ -523,6 +523,8 @@ fn default_answer(
                 types.conform(choice_ty, v).map_err(|e| format!("`default` is not a valid answer: {e}"))
             }
             (ChoiceSource::Expr { .. }, _) => Ok(v),
+            (ChoiceSource::Text, Value::String(_)) => Ok(v),
+            (ChoiceSource::Text, _) => Err(format!("`default` must be text, not {v}")),
         }
     };
     match pick {

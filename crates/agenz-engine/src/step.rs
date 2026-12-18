@@ -195,6 +195,12 @@ fn value_exprs(step: &Step) -> Vec<&ExprRef> {
         Action::Tool(t) => vals.extend(t.with.iter()),
         Action::Run(r) => vals.extend(r.with.iter()),
         Action::Classify(c) => vals.push(&c.value),
+        Action::Ready(r) => {
+            vals.push(&r.from);
+            if let agenz_model::Ready::Reply { using } = &r.kind {
+                vals.extend(using.iter());
+            }
+        }
         Action::Return { value } => vals.push(value),
         Action::Prompt(_) | Action::Ask(_) | Action::Route => {}
     }
@@ -313,6 +319,9 @@ impl StepRun {
                 None => return Ok(Body::Paused),
             },
             Action::Classify(ca) => (Some(self.classify(ca, &locals).await?), false),
+            Action::Ready(_) => {
+                return Err(RunError::new(ErrorKind::Internal, "ready-made steps run from Task 5 on"));
+            }
             Action::Ask(aa) => {
                 let decl = self.decl(&aa.ask)?;
                 match self.ask(decl, aa.ask.as_str(), AskKind::Ask, &locals).await? {

@@ -58,6 +58,7 @@ fn choices(
             None => vec![],
         },
         ChoiceSource::YesNo => yes_no(),
+        ChoiceSource::Text => vec![],
         ChoiceSource::Expr { expr } => match compiled.eval(expr.id, scope)? {
             Value::Array(items) => items
                 .into_iter()
@@ -88,6 +89,7 @@ pub(crate) fn answer_schema(program: &Program, decl: &AskDecl, choices: &[Choice
         ChoiceSource::Type { name } => schema_for(&program.types, &Ty::Named(name.clone()), SchemaMode::Standard),
         ChoiceSource::YesNo => json!({"anyOf": [{"enum": ["yes", "no"]}, {"type": "boolean"}]}),
         ChoiceSource::Expr { .. } => json!({ "enum": choices.iter().map(|c| c.value.clone()).collect::<Vec<_>>() }),
+        ChoiceSource::Text => json!({ "type": "string" }),
     };
     let other = json!({
         "type": "object",
@@ -187,6 +189,10 @@ fn check_choice(program: &Program, decl: &AskDecl, req: &AskRequest, v: Value) -
                 Err(format!("{} is not one of the offered choices", compact(&v)))
             }
         }
+        ChoiceSource::Text => match v {
+            Value::String(_) => Ok(v),
+            other => Err(format!("expected text, found {}", agenz_model::json::kind_name(&other))),
+        },
     }
 }
 

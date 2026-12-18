@@ -15,6 +15,7 @@ pub mod ids;
 pub mod json;
 pub mod patch;
 pub mod program;
+pub mod ready;
 pub mod reducer;
 pub mod result;
 pub mod schema;

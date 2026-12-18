@@ -175,6 +175,8 @@ pub enum Action {
     Prompt(PromptAction),
     Tool(ToolAction),
     Classify(ClassifyAction),
+    /// `type: <kind>`: a ready-made step whose prompt is fixed inside Agenz.
+    Ready(ReadyAction),
     Ask(AskAction),
     Run(RunAction),
     /// `return:`: ends the run with this value as its output.
@@ -191,6 +193,7 @@ impl Action {
             Action::Prompt(_) => "prompt",
             Action::Tool(_) => "tool",
             Action::Classify(_) => "classify",
+            Action::Ready(r) => r.kind.kind().as_str(),
             Action::Ask(_) => "ask",
             Action::Run(_) => "run",
             Action::Return { .. } => "return",
@@ -226,6 +229,100 @@ pub struct ToolAction {
     /// `with:`; `None`: the tool gets `{}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with: Option<ValueExpr>,
+}
+
+/// A ready-made step (`type: classify`, ...): data and settings only, no prompt.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReadyAction {
+    pub kind: Ready,
+    /// `from:` (default `$input`); `reply` reads `$input`.
+    pub from: ValueExpr,
+    pub model: String,
+}
+
+/// The kind of a ready-made step, with its settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Ready {
+    /// The categories are the `next:` case names, in order; `ask` is the step's ask when
+    /// `ask:` names a person.
+    Classify {
+        categories: Vec<String>,
+        min_confidence: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<AskId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+    },
+    /// `returns`: a record type's name; `asks`: each required top-level field's ask
+    /// (empty without `ask:`).
+    Extract {
+        returns: String,
+        #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+        asks: IndexMap<String, AskId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+    },
+    Guard,
+    Reply {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        using: Vec<ValueExpr>,
+    },
+    Summarize {
+        #[serde(default)]
+        length: Length,
+    },
+}
+
+impl Ready {
+    pub fn kind(&self) -> ReadyKind {
+        match self {
+            Ready::Classify { .. } => ReadyKind::Classify,
+            Ready::Extract { .. } => ReadyKind::Extract,
+            Ready::Guard => ReadyKind::Guard,
+            Ready::Reply { .. } => ReadyKind::Reply,
+            Ready::Summarize { .. } => ReadyKind::Summarize,
+        }
+    }
+}
+
+/// The ready-made step types, by the name written after `type:`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReadyKind {
+    Classify,
+    Extract,
+    Guard,
+    Reply,
+    Summarize,
+}
+
+impl ReadyKind {
+    pub const ALL: [ReadyKind; 5] =
+        [ReadyKind::Classify, ReadyKind::Extract, ReadyKind::Guard, ReadyKind::Reply, ReadyKind::Summarize];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReadyKind::Classify => "classify",
+            ReadyKind::Extract => "extract",
+            ReadyKind::Guard => "guard",
+            ReadyKind::Reply => "reply",
+            ReadyKind::Summarize => "summarize",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ReadyKind> {
+        ReadyKind::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+}
+
+/// `summarize`'s `length:`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Length {
+    #[default]
+    Short,
+    Medium,
+    Long,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -550,6 +647,8 @@ pub enum ChoiceSource {
     YesNo,
     /// A list read from state: `ask.customer("Which draft?", $drafts)`.
     Expr { expr: ExprRef },
+    /// Free text only: a ready-made step's field question. The answer is text.
+    Text,
 }
 
 /// What kind of site an ask is.
@@ -562,6 +661,9 @@ pub enum AskSite {
     Inline,
     /// A tool's `confirm:`, asked before every call; the id is `confirm:<tool>`.
     Confirm { tool: String },
+    /// A ready-made step's fixed question; the id is the step name (`classify`) or
+    /// `<step>.<field>` (`extract`).
+    Ready,
 }
 
 /// One ask: an `ask:` step, an inline `ask.<person>(...)`, or a tool's `confirm:`.

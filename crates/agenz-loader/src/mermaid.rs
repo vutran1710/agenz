@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use agenz_model::{Action, Next, OnError, OnMax, Program, Step, Target};
+use agenz_model::{Action, Next, OnError, OnMax, Program, ReadyKind, Step, Target};
 
 fn esc(s: &str) -> String {
     s.replace('"', "#quot;")
@@ -23,6 +23,10 @@ fn node(id: &str, step: &Step) -> String {
     let l = esc(&label);
     match &step.action {
         Action::Classify(_) | Action::Route => format!("{{\"{l}\"}}"),
+        Action::Ready(r) => match r.kind.kind() {
+            ReadyKind::Classify | ReadyKind::Guard => format!("{{\"{l}\"}}"),
+            ReadyKind::Extract | ReadyKind::Reply | ReadyKind::Summarize => format!("[\"{l}\"]"),
+        },
         Action::Ask(_) => format!("[/\"{l}\"/]"),
         Action::Tool(_) => format!("[[\"{l}\"]]"),
         Action::Return { .. } => format!("([\"{l}\"])"),
