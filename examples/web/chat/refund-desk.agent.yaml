@@ -3,7 +3,7 @@
 name: refund-desk
 description: Refunds an order once the bill leader approves; refuses anything that isn't a refund request.
 
-model: anthropic/claude-haiku-5.5         # through OpenRouter, with the key you enter
+model: anthropic/claude-haiku-5.5
 
 types:
   Problem:
@@ -16,26 +16,26 @@ types:
       - reject: { reason: text }
 
 tools:
-  lookup_order:                            # provided in code, by route.ts
+  lookup_order:
     description: Fetch an order
     input: OrderLookup
-  issue_refund:                            # runs from this file: input on stdin, result on stdout
+  issue_refund:
     description: Refund an order
     input: RefundRequest
     command: [node, -e, "process.stdin.on('data', (d) => console.log(JSON.stringify({ refund_id: 'RF-' + Date.now(), ...JSON.parse(d) })))"]
 
-ask:                                       # the run pauses until the chat answers
+ask:
   customer: pause
   bill_leader: pause
 
 steps:
-  screen:                                  # the chat box is free text: check it is safe to act on
+  screen:
     type: guard
     next:
       safe: topic
       unsafe: refuse
 
-  topic:                                   # then sort it; unsure counts as unclear, the last case
+  topic:
     type: classify
     next:
       charged_twice: order
@@ -44,18 +44,18 @@ steps:
       off_topic: refuse
       unclear: clarify
 
-  clarify:                                 # too vague to sort: ask the customer
+  clarify:
     ask: customer
     question: What went wrong with this order?
     choices: Problem
-    allow_other: true                      # they may answer in their own words
+    allow_other: true
     next:
       charged_twice: order
       never_arrived: order
       damaged: order
       other: recheck
 
-  recheck:                                 # sort the customer's own words
+  recheck:
     type: classify
     from: $clarify.other
     next:
@@ -76,7 +76,7 @@ steps:
     choices: Decision
     next:
       approve: refund
-      reject: end                          # the run's output is the decision, with its reason
+      reject: end
 
   refund:
     tool: issue_refund

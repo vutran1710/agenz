@@ -4,12 +4,14 @@ import { yaml as yamlLanguage } from "@codemirror/lang-yaml";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import CodeMirror, { Decoration, EditorView, StateEffect, StateField, type Range, type ReactCodeMirrorRef } from "@uiw/react-codemirror";
-import { Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import { BaseEdge, Handle, MarkerType, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
 import type { RunEvent } from "agenz";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Graph } from "./graph";
+import { curveBasis, line } from "d3-shape";
+
+import { DOT, H, W, type Graph, type GraphEdge } from "./graph";
 
 const short = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
@@ -41,8 +43,6 @@ function progress(events: RunEvent[]) {
   return { state, taken, flowing };
 }
 
-// A step's box is as wide as its label; its dot sits at the top, centred, and edges meet the dot.
-const [W, H, DOT] = [80, 62, 9];
 const EDGE = { idle: "#333", taken: "#fff", flowing: "#4d8dff" };
 
 type Dot = Node<{ kind: string; state: string }, "dot">;
@@ -61,21 +61,34 @@ function DotNode({ id, data }: NodeProps<Dot>) {
 }
 const nodeTypes = { dot: DotNode };
 
+type Route = Edge<{ points: GraphEdge["points"] }, "route">;
+const curve = line<{ x: number; y: number }>((p) => p.x, (p) => p.y).curve(curveBasis);
+
+/** An edge along dagre's route, smoothed; its label at the middle of the route. */
+function RouteEdge({ data, label, markerEnd, style }: EdgeProps<Route>) {
+  const points = data!.points;
+  const mid = points[Math.floor(points.length / 2)];
+  return <BaseEdge path={curve(points) ?? ""} markerEnd={markerEnd} style={style} label={label} labelX={mid.x} labelY={mid.y} />;
+}
+const edgeTypes = { route: RouteEdge };
+
 /** The agent's graph, drawn by React Flow, with the step the run is on lit up. */
 function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }) {
   const nodes: Dot[] = graph.nodes.map((n) => ({
     id: n.id,
     type: "dot",
-    position: { x: n.x - W / 2, y: n.y - H / 2 },
+    position: { x: n.x, y: n.y },
     data: { kind: n.kind, state: run.state[n.id] ?? "" },
   }));
-  const edges: Edge[] = graph.edges.map((e) => {
+  const edges: Route[] = graph.edges.map((e) => {
     const key = `${e.from}>${e.to}`;
     const cls = key === run.flowing ? "flowing" : run.taken.has(key) ? "taken" : "idle";
     return {
       id: key + (e.dashed ? " max" : ""),
+      type: "route",
       source: e.from,
       target: e.to,
+      data: { points: e.points },
       className: `${cls} ${e.dashed ? "dashed" : ""}`,
       label: cls === "idle" ? undefined : e.label, // an edge's cases show once the run takes it
       animated: cls === "flowing",
@@ -88,8 +101,8 @@ function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.04 }}
+        edgeTypes={edgeTypes}
+        onInit={(flow) => flow.fitBounds(graph.bounds, { padding: 0.04 })}
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
