@@ -1,6 +1,6 @@
 [package]
 name = "agenz-tools"
-description = "Agenz hosts over HTTP: tools and handlers from configuration (server mode), MCP tools, and asks to people with an http channel"
+description = "Agenz tools from the agent file (command, http, mcp), the server's provide block, and the built-in channels to people"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,12 +16,12 @@ thiserror.workspace = true
 indexmap.workspace = true
 async-trait.workspace = true
 futures.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process", "io-util"] }
 tracing.workspace = true
 reqwest.workspace = true
 eventsource-stream.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["full"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
 axum.workspace = true
 rstest.workspace = true

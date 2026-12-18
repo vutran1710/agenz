@@ -1,7 +1,7 @@
 //! Static capability tables. Small and conservative: a model the tables do not know
 //! returns `None` (the loader then assumes it capable, with a warning).
 
-use agenz_model::{AdapterKind, Caps};
+use agenz_model::{Caps, GatewayKind};
 
 /// Claude families with tools, structured outputs (`output_config.format`), vision and streaming.
 const CLAUDE: &[&str] = &[
@@ -33,23 +33,23 @@ const GEMINI_EXCLUDED: &[&str] = &["image", "tts", "audio", "embedding", "live"]
 /// Static capability lookup for `(kind, model)`; `None` when unknown.
 ///
 /// - `anthropic`: Claude model ids (`claude-sonnet-5-5`).
-/// - `openai_compatible`: OpenAI model ids (`gpt-4.1-mini`); other servers' models are unknown.
+/// - `openai`: OpenAI model ids (`gpt-4.1-mini`); other servers' models are unknown.
 /// - `openrouter`: `author/model` ids for the `anthropic/`, `openai/` and `google/` authors.
-/// - `cloudflare_ai_gateway`: bare Claude or OpenAI ids, or `provider/model` ids
+/// - `cloudflare`: bare Claude or OpenAI ids, or `provider/model` ids
 ///   (the Unified API form, e.g. `anthropic/claude-sonnet-5-5`, `google-ai-studio/gemini-2.5-flash`).
-pub fn known_caps(kind: AdapterKind, model: &str) -> Option<Caps> {
+pub fn known_caps(kind: GatewayKind, model: &str) -> Option<Caps> {
     match kind {
-        AdapterKind::Anthropic => claude(model),
-        AdapterKind::OpenaiCompatible => openai(model),
-        AdapterKind::Openrouter => routed(model),
-        AdapterKind::CloudflareAiGateway => {
+        GatewayKind::Anthropic => claude(model),
+        GatewayKind::Openai => openai(model),
+        GatewayKind::Openrouter => routed(model),
+        GatewayKind::Cloudflare => {
             if model.contains('/') {
                 routed(model)
             } else {
                 claude(model).or_else(|| openai(model))
             }
         }
-        AdapterKind::Custom => None,
+        GatewayKind::Custom => None,
     }
 }
 
@@ -89,7 +89,7 @@ mod tests {
     use super::*;
     use rstest::rstest;
 
-    use AdapterKind::{Anthropic, CloudflareAiGateway, Custom, OpenaiCompatible, Openrouter};
+    use GatewayKind::{Anthropic, Cloudflare, Custom, Openai, Openrouter};
 
     #[rstest]
     #[case::anthropic_opus_5_5(Anthropic, "claude-opus-5-5")]
@@ -97,39 +97,39 @@ mod tests {
     #[case::anthropic_haiku_5_5(Anthropic, "claude-haiku-5-5")]
     #[case::anthropic_fable_5_2(Anthropic, "claude-fable-5-2")]
     #[case::anthropic_dated_sonnet_4_5(Anthropic, "claude-sonnet-4-5-20250929")]
-    #[case::openai_gpt_4o(OpenaiCompatible, "gpt-4o")]
-    #[case::openai_gpt_4o_mini(OpenaiCompatible, "gpt-4o-mini")]
-    #[case::openai_gpt_4_1_nano(OpenaiCompatible, "gpt-4.1-nano")]
-    #[case::openai_gpt_5(OpenaiCompatible, "gpt-5")]
-    #[case::openai_gpt_5_2(OpenaiCompatible, "gpt-5.2")]
-    #[case::openai_gpt_5_mini(OpenaiCompatible, "gpt-5-mini")]
+    #[case::openai_gpt_4o(Openai, "gpt-4o")]
+    #[case::openai_gpt_4o_mini(Openai, "gpt-4o-mini")]
+    #[case::openai_gpt_4_1_nano(Openai, "gpt-4.1-nano")]
+    #[case::openai_gpt_5(Openai, "gpt-5")]
+    #[case::openai_gpt_5_2(Openai, "gpt-5.2")]
+    #[case::openai_gpt_5_mini(Openai, "gpt-5-mini")]
     #[case::openrouter_dotted_claude_version(Openrouter, "anthropic/claude-sonnet-4.5")]
     #[case::openrouter_claude(Openrouter, "anthropic/claude-haiku-5-5")]
     #[case::openrouter_claude_variant(Openrouter, "anthropic/claude-fable-5.2:thinking")]
     #[case::openrouter_openai(Openrouter, "openai/gpt-4.1")]
     #[case::openrouter_gemini(Openrouter, "google/gemini-2.5-flash")]
-    #[case::cloudflare_bare_claude(CloudflareAiGateway, "claude-sonnet-5-5")]
-    #[case::cloudflare_bare_openai(CloudflareAiGateway, "gpt-5-mini")]
-    #[case::cloudflare_unified_claude(CloudflareAiGateway, "anthropic/claude-sonnet-5-5")]
-    #[case::cloudflare_unified_gemini(CloudflareAiGateway, "google-ai-studio/gemini-2.5-flash")]
-    fn known_models_have_all_caps(#[case] kind: AdapterKind, #[case] model: &str) {
+    #[case::cloudflare_bare_claude(Cloudflare, "claude-sonnet-5-5")]
+    #[case::cloudflare_bare_openai(Cloudflare, "gpt-5-mini")]
+    #[case::cloudflare_unified_claude(Cloudflare, "anthropic/claude-sonnet-5-5")]
+    #[case::cloudflare_unified_gemini(Cloudflare, "google-ai-studio/gemini-2.5-flash")]
+    fn known_models_have_all_caps(#[case] kind: GatewayKind, #[case] model: &str) {
         assert_eq!(known_caps(kind, model), Some(Caps::ALL), "{model}");
     }
 
     #[rstest]
     #[case::anthropic_sonnet_4(Anthropic, "claude-sonnet-4-20250514")]
     #[case::anthropic_openai_model(Anthropic, "gpt-4o")]
-    #[case::openai_audio(OpenaiCompatible, "gpt-4o-audio-preview")]
-    #[case::openai_pro(OpenaiCompatible, "gpt-5-pro")]
-    #[case::openai_old_snapshot(OpenaiCompatible, "gpt-4o-2024-05-13")]
-    #[case::openai_local_model(OpenaiCompatible, "llama3")]
-    #[case::openai_gpt_3_5(OpenaiCompatible, "gpt-3.5-turbo")]
+    #[case::openai_audio(Openai, "gpt-4o-audio-preview")]
+    #[case::openai_pro(Openai, "gpt-5-pro")]
+    #[case::openai_old_snapshot(Openai, "gpt-4o-2024-05-13")]
+    #[case::openai_local_model(Openai, "llama3")]
+    #[case::openai_gpt_3_5(Openai, "gpt-3.5-turbo")]
     #[case::openrouter_gemini_image(Openrouter, "google/gemini-2.5-flash-image")]
     #[case::openrouter_unknown_author(Openrouter, "meta-llama/llama-3.3-70b")]
     #[case::openrouter_bare_id(Openrouter, "claude-sonnet-5-5")]
-    #[case::cloudflare_workers_ai(CloudflareAiGateway, "workers-ai/@cf/meta/llama-3.1-8b-instruct")]
+    #[case::cloudflare_workers_ai(Cloudflare, "workers-ai/@cf/meta/llama-3.1-8b-instruct")]
     #[case::custom_anything(Custom, "anything")]
-    fn unknown_models_have_no_caps(#[case] kind: AdapterKind, #[case] model: &str) {
+    fn unknown_models_have_no_caps(#[case] kind: GatewayKind, #[case] model: &str) {
         assert_eq!(known_caps(kind, model), None, "{model}");
     }
 }

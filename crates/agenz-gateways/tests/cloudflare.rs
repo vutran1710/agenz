@@ -2,7 +2,7 @@ mod common;
 
 use agenz_gateways::build_adapter;
 use agenz_model::{
-    AdapterKind, Caps, ChatRequest, Finish, GatewayError, Message, Part, ResponseFormat, ToolSpec, Usage, Value, json,
+    Caps, ChatRequest, Finish, GatewayError, GatewayKind, Message, Part, ResponseFormat, ToolSpec, Usage, Value, json,
 };
 use agenz_ports::LlmAdapter;
 use common::*;
@@ -14,10 +14,10 @@ fn adapter(mock: &Mock, provider: &str, extra: Value) -> std::sync::Arc<dyn LlmA
         "gateway_id": "support-prod",
         "provider": provider,
         "api_key": "provider-key",
-        "base_url": format!("{}/v1", mock.url),
+        "url": format!("{}/v1", mock.url),
     });
     config.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    build_adapter(&decl(AdapterKind::CloudflareAiGateway, config)).unwrap()
+    build_adapter(&decl(GatewayKind::Cloudflare, config)).unwrap()
 }
 
 fn anthropic_message(content: Value, stop: &str) -> Value {
@@ -85,7 +85,7 @@ async fn anthropic_provider_with_gateway_headers() {
         json!({"model": "claude-sonnet-5-5", "max_tokens": 2048, "system": "sys",
                "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]})
     );
-    assert_eq!(a.kind(), "cloudflare_ai_gateway");
+    assert_eq!(a.kind(), "cloudflare");
     assert_eq!(a.caps("claude-sonnet-5-5"), Some(Caps::ALL));
     assert_eq!(a.caps("gpt-4.1"), None);
 }
@@ -227,8 +227,8 @@ async fn compat_and_other_providers() {
     let mock = Mock::start().await;
     // Unified API, no provider key (BYOK / Unified Billing), custom path for another provider.
     let a = build_adapter(&decl(
-        AdapterKind::CloudflareAiGateway,
-        json!({"account_id": "a", "gateway_id": "default", "provider": "compat", "base_url": mock.url, "gateway_token": "t"}),
+        GatewayKind::Cloudflare,
+        json!({"account_id": "a", "gateway_id": "default", "provider": "compat", "url": mock.url, "gateway_token": "t"}),
     ))
     .unwrap();
     mock.respond(Canned::json(200, completion(json!({"content": "x"}), "stop", Value::Null)));
@@ -242,8 +242,8 @@ async fn compat_and_other_providers() {
     assert_eq!(a.caps("workers-ai/@cf/meta/llama"), None);
 
     let b = build_adapter(&decl(
-        AdapterKind::CloudflareAiGateway,
-        json!({"account_id": "a", "gateway_id": "g", "provider": "mistral", "path": "/v1/chat/completions/", "api_key": "k", "base_url": mock.url}),
+        GatewayKind::Cloudflare,
+        json!({"account_id": "a", "gateway_id": "g", "provider": "mistral", "path": "/v1/chat/completions/", "api_key": "k", "url": mock.url}),
     ))
     .unwrap();
     mock.respond(Canned::json(200, completion(json!({"content": "x"}), "stop", Value::Null)));
@@ -260,7 +260,7 @@ async fn compat_and_other_providers() {
     "metadata"
 )]
 fn config_errors(#[case] config: Value, #[case] expected: &str) {
-    let e = build_adapter(&decl(AdapterKind::CloudflareAiGateway, config)).err().unwrap();
+    let e = build_adapter(&decl(GatewayKind::Cloudflare, config)).err().unwrap();
     assert!(e.to_string().contains(expected), "{e}");
 }
 

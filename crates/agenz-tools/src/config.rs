@@ -1,87 +1,91 @@
-//! The configuration a [`ConfigHost`](crate::ConfigHost) is built from: the `tools` and
-//! `handlers` sections of the server config, already `$env`-resolved. (People are
-//! declared in the agent file, under `humans:`.)
+//! The server config's `provide:` block: what an embedding app would supply, for the
+//! tools, `run:` handlers and people an agent declares as `{}`. Values are already
+//! `$env`-resolved when they reach here.
 //!
 //! ```yaml
-//! tools:
-//!   lookup_invoice:
-//!     http: { method: POST, url: "https://billing.internal/lookup", timeout: 5s }
-//!   search_docs:
-//!     mcp: { server: "https://docs-mcp.internal/mcp", tool: search }
-//! handlers:
-//!   load_customer:
-//!     http: { url: "https://crm.internal/agenz/load_customer" }
+//! provide:
+//!   tools:
+//!     send_email: { http: { url: https://mail.internal/send } }
+//!     search_docs:
+//!       mcp: { server: https://docs.internal/mcp, tool: search }
+//!       description: Search the product docs        # optional, shown to the model
+//!       input_schema: { type: object, properties: { q: { type: string } } }   # optional
+//!   handlers:
+//!     log_conversation: { http: { url: https://crm.internal/log } }
+//!   people:
+//!     customer: pause
+//!     admin: { http: { url: https://ops.internal/approvals } }
 //! ```
+//!
+//! `http` targets take `url` (or are a bare URL) plus the options of the `http` channel
+//! for people, named like Python `requests`' keyword arguments: `method`, `params`,
+//! `headers`, `cookies`, `auth`, `timeout`, `allow_redirects`, `verify`, `cert`,
+//! `proxies`; a person's `http` also takes `retry`. `mcp` takes `{server, tool,
+//! headers?, timeout?}` (an MCP server over Streamable HTTP; servers started with
+//! `command` belong in the agent file). Every target is checked by
+//! [`ConfigHost::new`](crate::ConfigHost::new).
 
-use agenz_model::Dur;
+use agenz_model::Value;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-/// Tools and handlers for server mode.
+/// The `provide:` block of the server config.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ToolsConfig {
-    /// Tool name -> where it is served.
-    #[serde(default)]
-    pub tools: IndexMap<String, ToolSource>,
-    /// `custom` step handler name -> where it is served.
-    #[serde(default)]
-    pub handlers: IndexMap<String, HandlerSource>,
-}
-
-/// Where a tool is served.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ToolSource {
-    /// An HTTP endpoint that takes the tool input as JSON and returns the output as JSON.
-    Http(HttpTarget),
-    /// A tool on a remote MCP server (Streamable HTTP).
-    Mcp(McpTarget),
-}
-
-/// Where a `custom` step handler is served.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum HandlerSource {
-    /// An HTTP endpoint that takes `{ state, input, run_id }` and returns a state patch.
-    Http(HttpTarget),
-}
-
-fn default_method() -> String {
-    "POST".to_string()
-}
-
-/// An HTTP endpoint.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct HttpTarget {
-    /// `POST` (default), `PUT`, `PATCH`, `DELETE` send the input as a JSON body; `GET`
-    /// sends the input's top-level scalars as the query string.
-    #[serde(default = "default_method")]
-    pub method: String,
-    pub url: String,
-    #[serde(default)]
-    pub headers: IndexMap<String, String>,
-    /// Per-call timeout; the step deadline still applies when it is sooner.
-    #[serde(default)]
-    pub timeout: Option<Dur>,
+pub struct ProvideConfig {
+    /// Tools declared `{}`, by name.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub tools: IndexMap<String, ToolSource>,
+    /// `run:` handlers, by name.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub handlers: IndexMap<String, HandlerSource>,
+    /// People, by the name in the agent's `ask:` block (or `user`).
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub people: IndexMap<String, PersonSource>,
 }
 
-impl HttpTarget {
-    pub fn post(url: impl Into<String>) -> Self {
-        HttpTarget { method: default_method(), url: url.into(), headers: IndexMap::new(), timeout: None }
+/// Where a provided tool is served: one of `http` and `mcp`, plus what the model is told
+/// about it when the agent file says nothing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolSource {
+    /// An HTTP endpoint taking the input as JSON; a 2xx body is the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<Value>,
+    /// A tool on an MCP server: `{server, tool, headers?, timeout?}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<Value>,
+    /// Shown to the model when the agent file has no `description`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// JSON Schema of the arguments, used when the agent file has no `input`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<Value>,
+}
+
+impl ToolSource {
+    /// An HTTP tool at `url`.
+    pub fn http(url: impl Into<String>) -> Self {
+        ToolSource { http: Some(Value::String(url.into())), ..Default::default() }
     }
 }
 
-/// A tool on an MCP server reached over Streamable HTTP.
+/// Where a provided `run:` handler is served.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct McpTarget {
-    /// The server's MCP endpoint URL, for example `https://docs.internal/mcp`.
-    pub server: String,
-    /// The tool's name on that server.
-    pub tool: String,
-    #[serde(default)]
-    pub headers: IndexMap<String, String>,
-    #[serde(default)]
-    pub timeout: Option<Dur>,
+pub struct HandlerSource {
+    /// An HTTP endpoint: it gets `{input, state, context, run_id}` as a JSON body, and
+    /// its 2xx body is the step's result.
+    pub http: Value,
+}
+
+/// How a provided person is asked: `pause`, or `{ http: {...} }` (the `http` channel).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonSource {
+    /// Nothing is sent; the run pauses until `resume`.
+    Pause,
+    /// POST the question; the response answers, or the receiver answers through
+    /// `resume`.
+    Http(Value),
 }

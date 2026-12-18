@@ -2,7 +2,7 @@ mod common;
 
 use agenz_gateways::build_adapter;
 use agenz_model::{
-    AdapterKind, Caps, ChatRequest, Finish, GatewayError, Message, Part, ResponseFormat, Role, ToolSpec, Usage, Value,
+    Caps, ChatRequest, Finish, GatewayError, GatewayKind, Message, Part, ResponseFormat, Role, ToolSpec, Usage, Value,
     json,
 };
 use agenz_ports::LlmAdapter;
@@ -11,9 +11,9 @@ use rstest::rstest;
 
 fn adapter(mock: &Mock) -> std::sync::Arc<dyn LlmAdapter> {
     build_adapter(&decl(
-        AdapterKind::OpenaiCompatible,
+        GatewayKind::Openai,
         json!({
-            "base_url": format!("{}/v1/", mock.url),
+            "url": format!("{}/v1/", mock.url),
             "api_key": "sk-test",
             "organization": "org-1",
             "headers": {"x-extra": "yes"},
@@ -97,7 +97,7 @@ async fn plain_text() {
             "max_tokens": 100,
         })
     );
-    assert_eq!(a.kind(), "openai_compatible");
+    assert_eq!(a.kind(), "openai");
     assert_eq!(a.caps("gpt-4.1"), Some(Caps::ALL));
     assert_eq!(a.caps("my-local-llama"), None);
 }
@@ -259,17 +259,17 @@ async fn invalid_json_is_a_decode_error() {
 
 #[tokio::test]
 async fn connection_refused() {
-    let a = build_adapter(&decl(AdapterKind::OpenaiCompatible, json!({"base_url": "http://127.0.0.1:1/v1"}))).unwrap();
+    let a = build_adapter(&decl(GatewayKind::Openai, json!({"url": "http://127.0.0.1:1/v1"}))).unwrap();
     let err = a.chat(req("m"), &cx(), None).await.unwrap_err();
     assert!(matches!(err, GatewayError::Connection(_)), "{err:?}");
 }
 
 #[rstest]
-#[case::missing_base_url(json!({}), "base_url")]
-#[case::base_url_without_scheme(json!({"base_url": "localhost:8000"}), "http(s) URL")]
-#[case::invalid_header_name(json!({"base_url": "http://x", "headers": {"bad header": "v"}}), "bad header")]
+#[case::url_not_a_string(json!({"url": ["http://x"]}), "`url` must be a string")]
+#[case::url_without_scheme(json!({"url": "localhost:8000"}), "http(s) URL")]
+#[case::invalid_header_name(json!({"url": "http://x", "headers": {"bad header": "v"}}), "bad header")]
 fn config_errors(#[case] config: Value, #[case] expected: &str) {
-    let e = build_adapter(&decl(AdapterKind::OpenaiCompatible, config)).err().unwrap();
+    let e = build_adapter(&decl(GatewayKind::Openai, config)).err().unwrap();
     assert!(matches!(e, GatewayError::Config(_)), "{e:?}");
     assert!(e.to_string().contains(expected), "{e}");
 }
@@ -277,8 +277,7 @@ fn config_errors(#[case] config: Value, #[case] expected: &str) {
 #[tokio::test]
 async fn no_api_key_sends_no_authorization() {
     let mock = Mock::start().await;
-    let a = build_adapter(&decl(AdapterKind::OpenaiCompatible, json!({"base_url": mock.url, "stream_usage": "false"})))
-        .unwrap();
+    let a = build_adapter(&decl(GatewayKind::Openai, json!({"url": mock.url, "stream_usage": "false"}))).unwrap();
     mock.respond(Canned::json(200, completion(json!({"content": "x"}), "stop")));
     let (sink, _) = collector();
     a.chat(req("m"), &cx(), Some(sink)).await.unwrap();

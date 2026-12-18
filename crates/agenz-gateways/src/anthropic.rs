@@ -1,11 +1,11 @@
-//! `anthropic`: the Anthropic Messages API (`POST {base_url}/v1/messages`).
+//! `anthropic`: the Anthropic Messages API (`POST {url}/v1/messages`).
 //!
 //! Config:
 //!
 //! | key | | |
 //! |---|---|---|
 //! | `api_key` | required | sent as `x-api-key` (also what Cloudflare's Anthropic endpoint reads) |
-//! | `base_url` | default `https://api.anthropic.com` | without `/v1` |
+//! | `url` | default `https://api.anthropic.com` | the API base, without `/v1` |
 //! | `anthropic_version` | default `2026-10-21` | the `anthropic-version` header |
 //! | `max_tokens` | default `4096` | used when `params` has no `max_tokens` (the API requires it) |
 //! | `beta` | optional | string or list, sent as `anthropic-beta` |
@@ -37,7 +37,7 @@ use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use agenz_model::{
-    AdapterKind, Caps, ChatRequest, ChatResponse, Finish, GatewayDecl, GatewayError, Map, Message, Part, Role, Usage,
+    Caps, ChatRequest, ChatResponse, Finish, GatewayDecl, GatewayError, GatewayKind, Map, Message, Part, Role, Usage,
     Value, json,
 };
 use agenz_ports::{Cx, LlmAdapter, TokenSink};
@@ -117,8 +117,8 @@ pub(crate) fn anthropic_headers(conf: &Conf<'_>, headers: &mut HeaderMap) -> Res
 
 /// An adapter speaking the Anthropic Messages API.
 pub struct AnthropicAdapter {
-    kind: AdapterKind,
-    caps_kind: Option<AdapterKind>,
+    kind: GatewayKind,
+    caps_kind: Option<GatewayKind>,
     http: Http,
     url: String,
     opts: AnthropicOptions,
@@ -130,19 +130,19 @@ impl AnthropicAdapter {
     pub fn from_decl(decl: &GatewayDecl) -> Result<Self, GatewayError> {
         let conf = Conf::new(decl);
         let mut known = WIRE_KEYS.to_vec();
-        known.extend(["base_url", "headers"]);
+        known.extend(["url", "headers"]);
         conf.warn_unknown(&known);
-        conf.req_str("api_key")?;
-        let base = conf.base_url("base_url", Some(DEFAULT_BASE_URL))?;
+        conf.req_str_or("api_key", Some("ANTHROPIC_API_KEY"))?;
+        let base = conf.base_url("url", Some(DEFAULT_BASE_URL))?;
         let mut headers = HeaderMap::new();
         conf.headers("headers", &mut headers)?;
         let opts = anthropic_headers(&conf, &mut headers)?;
-        Self::new(AdapterKind::Anthropic, Some(AdapterKind::Anthropic), headers, format!("{base}/v1/messages"), opts)
+        Self::new(GatewayKind::Anthropic, Some(GatewayKind::Anthropic), headers, format!("{base}/v1/messages"), opts)
     }
 
     pub(crate) fn new(
-        kind: AdapterKind,
-        caps_kind: Option<AdapterKind>,
+        kind: GatewayKind,
+        caps_kind: Option<GatewayKind>,
         headers: HeaderMap,
         url: String,
         opts: AnthropicOptions,

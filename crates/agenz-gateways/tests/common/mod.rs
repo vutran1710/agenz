@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agenz_model::{
-    AdapterKind, ChatRequest, ChatResponse, GatewayDecl, GatewayError, Map, Message, RunId, StepId, Value,
+    ChatRequest, ChatResponse, GatewayDecl, GatewayError, GatewayKind, Map, Message, RunId, StepId, Value,
 };
 use agenz_ports::{Cx, LlmAdapter, TokenSink, TraceContext};
 use axum::body::{Body, Bytes};
@@ -167,9 +167,9 @@ pub fn traced_cx() -> Cx {
 
 pub const TRACEPARENT: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
-pub fn decl(adapter: AdapterKind, config: Value) -> GatewayDecl {
+pub fn decl(kind: GatewayKind, config: Value) -> GatewayDecl {
     let Value::Object(config) = config else { panic!("config must be an object") };
-    GatewayDecl { name: "gw".into(), adapter, config_src: Map::new(), config, handler: None }
+    GatewayDecl { name: "gw".into(), kind, config_src: Map::new(), config }
 }
 
 pub fn req(model: &str) -> ChatRequest {

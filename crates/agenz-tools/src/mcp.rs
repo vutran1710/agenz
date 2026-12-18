@@ -1,4 +1,5 @@
-//! A small MCP client: call one tool on a remote server over Streamable HTTP.
+//! A small MCP client: call one tool on a remote server over Streamable HTTP. (Servers
+//! started locally over stdio are in `mcp_stdio`.)
 //!
 //! Two protocol eras are in use. The latest revision (2026-07-28) has no handshake and
 //! no sessions: every request carries its version in `params._meta` and in headers.
@@ -30,12 +31,12 @@ pub(crate) const MODERN_VERSION: &str = "2026-07-28";
 /// The legacy revision requested in `initialize`.
 pub(crate) const LEGACY_VERSION: &str = "2025-11-25";
 /// Legacy revisions this client accepts from `initialize` (all Streamable HTTP).
-const LEGACY_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
+pub(crate) const LEGACY_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 
-const ERR_METHOD_NOT_FOUND: i64 = -32601;
+pub(crate) const ERR_METHOD_NOT_FOUND: i64 = -32601;
 const ERR_HEADER_MISMATCH: i64 = -32020;
 const ERR_MISSING_CAPABILITY: i64 = -32021;
-const ERR_UNSUPPORTED_VERSION: i64 = -32022;
+pub(crate) const ERR_UNSUPPORTED_VERSION: i64 = -32022;
 
 const ACCEPT_BOTH: &str = "application/json, text/event-stream";
 const MAX_LIST_PAGES: usize = 50;
@@ -537,11 +538,11 @@ impl Drop for CancelNotice {
     }
 }
 
-fn client_info() -> Value {
+pub(crate) fn client_info() -> Value {
     json!({ "name": "agenz", "version": env!("CARGO_PKG_VERSION") })
 }
 
-fn modern_meta() -> Value {
+pub(crate) fn modern_meta() -> Value {
     json!({
         "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
         "io.modelcontextprotocol/clientCapabilities": {},
@@ -550,7 +551,7 @@ fn modern_meta() -> Value {
 }
 
 /// A JSON-RPC payload as a list of messages (batches are arrays).
-fn messages(v: Value) -> Vec<Value> {
+pub(crate) fn messages(v: Value) -> Vec<Value> {
     match v {
         Value::Array(items) => items,
         v => vec![v],
@@ -567,11 +568,11 @@ fn is_response_to(m: &Value, id: u64) -> bool {
         }
 }
 
-fn rpc_error_code(err: &Value) -> Option<i64> {
+pub(crate) fn rpc_error_code(err: &Value) -> Option<i64> {
     err.get("code").and_then(Value::as_i64)
 }
 
-fn rpc_error_text(err: &Value) -> String {
+pub(crate) fn rpc_error_text(err: &Value) -> String {
     let code = rpc_error_code(err).map(|c| c.to_string()).unwrap_or_else(|| "?".into());
     let message = err.get("message").and_then(Value::as_str).unwrap_or("(no message)");
     format!("{message} (code {code})")
@@ -666,7 +667,7 @@ pub(crate) fn tool_result(what: &str, msg: Value) -> Result<Value, HostError> {
     };
     if result.get("resultType").and_then(Value::as_str) == Some("input_required") {
         return Err(HostError::failed(format!(
-            "{what}: MCP server asked for client input (elicitation or sampling), which Agenz server mode does not provide"
+            "{what}: MCP server asked for client input (elicitation or sampling), which Agenz does not provide"
         )));
     }
     let content = match result.remove("content") {
