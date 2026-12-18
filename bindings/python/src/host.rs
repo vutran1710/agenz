@@ -17,6 +17,7 @@ use pyo3::prelude::*;
 use pyo3_async_runtimes::TaskLocals;
 
 use crate::Defer;
+use crate::channel::PyChannel;
 use crate::context::CallContext;
 use crate::invoke::{Args, CallError, Callback, RaisedKind, call};
 
@@ -42,6 +43,8 @@ pub(crate) enum Kind {
     /// Answers the asks to one person (`caller`, or a name under `humans:`).
     Ask,
     Llm,
+    /// A channel plugin: asks the people declared with `humans.<name>.<kind>`.
+    Channel,
 }
 
 impl Kind {
@@ -51,6 +54,7 @@ impl Kind {
             Kind::Handler => "handler",
             Kind::Ask => "ask handler",
             Kind::Llm => "custom adapter",
+            Kind::Channel => "channel",
         }
     }
 }
@@ -61,6 +65,12 @@ struct Entry {
     ctx: bool,
 }
 
+/// A channel plugin: how to ask, and how to check a person's config (optional).
+struct ChannelEntry {
+    ask: Entry,
+    check: Option<Arc<Py<PyAny>>>,
+}
+
 #[derive(Default)]
 struct Table {
     tools: HashMap<String, (Entry, Option<ToolSig>)>,
@@ -68,6 +78,8 @@ struct Table {
     /// By the name of the person asked.
     humans: HashMap<String, Entry>,
     llms: HashMap<String, Entry>,
+    /// Channel plugins by kind.
+    channels: HashMap<String, ChannelEntry>,
 }
 
 #[derive(Default)]
@@ -79,6 +91,8 @@ pub(crate) struct PyHost {
     /// `resume` racing a running run); the newest binding wins.
     loops: Mutex<HashMap<RunId, Vec<Bound_>>>,
     next: AtomicU64,
+    /// Bumped by every registration, so sealing can tell the table changed under it.
+    version: AtomicU64,
 }
 
 struct Bound_ {
@@ -112,6 +126,7 @@ impl PyHost {
     pub fn register(&self, kind: Kind, name: String, func: Py<PyAny>, ctx: bool, sig: Option<ToolSig>) {
         let f = Entry { func: Arc::new(func), ctx };
         let mut t = self.table.write().unwrap_or_else(|e| e.into_inner());
+        self.version.fetch_add(1, Ordering::Relaxed);
         match kind {
             Kind::Tool => {
                 t.tools.insert(name, (f, sig));
@@ -125,7 +140,38 @@ impl PyHost {
             Kind::Llm => {
                 t.llms.insert(name, f);
             }
+            Kind::Channel => {
+                t.channels.insert(name, ChannelEntry { ask: f, check: None });
+            }
         }
+    }
+
+    /// Register the channel plugin for `kind` (replacing an earlier one): `ask(person,
+    /// request)`, and `check(person)` run once per person of that kind when sealing.
+    pub fn register_channel(&self, kind: String, ask: Py<PyAny>, ctx: bool, check: Option<Py<PyAny>>) {
+        let mut t = self.table.write().unwrap_or_else(|e| e.into_inner());
+        self.version.fetch_add(1, Ordering::Relaxed);
+        t.channels.insert(kind, ChannelEntry { ask: Entry { func: Arc::new(ask), ctx }, check: check.map(Arc::new) });
+    }
+
+    /// Changes whenever something is registered.
+    pub fn version(&self) -> u64 {
+        self.version.load(Ordering::Relaxed)
+    }
+
+    /// One [`PyChannel`] per registered kind, to hand to the facade.
+    pub fn channels(self: &Arc<Self>) -> Vec<PyChannel> {
+        let t = self.table.read().unwrap_or_else(|e| e.into_inner());
+        let mut kinds: Vec<&String> = t.channels.keys().collect();
+        kinds.sort();
+        kinds
+            .into_iter()
+            .map(|k| {
+                let c = &t.channels[k];
+                let ask = Callback { func: c.ask.func.clone(), ctx: c.ask.ctx };
+                PyChannel::new(k.clone(), ask, c.check.clone(), self.clone())
+            })
+            .collect()
     }
 
     fn get(&self, kind: Kind, name: &str) -> Option<Callback> {
@@ -135,6 +181,7 @@ impl PyHost {
             Kind::Handler => t.handlers.get(name),
             Kind::Ask => t.humans.get(name),
             Kind::Llm => t.llms.get(name),
+            Kind::Channel => t.channels.get(name).map(|c| &c.ask),
         }?;
         Some(Callback { func: e.func.clone(), ctx: e.ctx })
     }
@@ -215,7 +262,7 @@ fn to_patch(v: &Bound<'_, PyAny>) -> Result<StatePatch, String> {
     StatePatch::from_value(to_json(v)?)
 }
 
-fn to_reply(v: &Bound<'_, PyAny>) -> Result<HumanReply, String> {
+pub(crate) fn to_reply(v: &Bound<'_, PyAny>) -> Result<HumanReply, String> {
     let py = v.py();
     if v.is_instance_of::<Defer>() || v.is(py.get_type::<Defer>().as_any()) {
         return Ok(HumanReply::Defer);
@@ -227,7 +274,7 @@ fn to_chat(v: &Bound<'_, PyAny>) -> Result<ChatResponse, String> {
     pythonize::depythonize::<ChatResponse>(v).map_err(|e| format!("not a chat response: {e}"))
 }
 
-fn host_error(kind: Kind, name: &str, e: CallError) -> HostError {
+pub(crate) fn host_error(kind: Kind, name: &str, e: CallError) -> HostError {
     match e {
         CallError::Cancelled => HostError::Cancelled,
         CallError::Raised(r) => HostError::Failed { message: r.message },

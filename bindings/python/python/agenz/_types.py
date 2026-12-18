@@ -1,4 +1,5 @@
-"""Plain data the runtime hands to the host: run results, ask requests, state views."""
+"""Plain data the runtime hands to the host: run results, ask requests, the people a
+channel plugin asks, state views; and the protocols a host implements."""
 
 from __future__ import annotations
 
@@ -9,8 +10,10 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 __all__ = [
     "AskRequest",
+    "Channel",
     "CheckpointStore",
     "Choice",
+    "Person",
     "RunError",
     "RunMeta",
     "RunResult",
@@ -113,6 +116,46 @@ class AskRequest:
         if self.deadline_ms is not None:
             d["deadline_ms"] = self.deadline_ms
         return d
+
+
+@dataclass(frozen=True)
+class Person:
+    """A person declared under `humans:` with a channel, as a channel plugin sees them."""
+
+    name: str
+    """Their name under `humans:` (what `ask:<name>(...)` and `AskRequest.to` say)."""
+    channel: str
+    """The channel kind: the key under `humans.<name>` (`slack`, `http`, ...)."""
+    config: Any
+    """The channel's config from the agent file, with `$env.X` filled in. It may hold
+    secrets: do not log it."""
+
+    @classmethod
+    def _from_dict(cls, d: Mapping[str, Any]) -> Person:
+        return cls(name=d["name"], channel=d.get("channel") or "", config=d.get("config"))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "channel": self.channel, "config": self.config}
+
+
+@runtime_checkable
+class Channel(Protocol):
+    """A channel plugin (`agent.add_channel(plugin)`, `agent(..., channels=[plugin])`):
+    how questions reach the people declared with `humans.<name>.<kind>`.
+
+    - `kind`: the key it serves (an identifier); `http` replaces the built-in channel.
+    - `ask(person, request[, ctx])`: put the question to `person` (a `Person`; the
+      request is an `AskRequest`) and return the answer, or `Defer()` once it is
+      delivered, when the answer comes back later through `resume`. Sync or `async`; a
+      raised exception fails the step.
+    - `check(person)` (optional, synchronous): runs once per person of this kind when the
+      agent is sealed; raise (e.g. `ValueError("missing token")`) to reject their
+      config, and sealing raises `ConfigError` naming `humans.<name>.<kind>`.
+    """
+
+    kind: str
+
+    def ask(self, person: Person, request: AskRequest, /) -> Any: ...
 
 
 @dataclass(frozen=True)

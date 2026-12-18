@@ -58,6 +58,11 @@ export function toAskRequest(w: Obj): Api.AskRequest {
   });
 }
 
+/** A person as channel plugins see them (`HumanDecl::plugin_view`). The config is data: untouched. */
+export function toPerson(w: Obj): Api.Person {
+  return { name: w.name, channel: w.channel, config: w.config ?? null };
+}
+
 export function toEvent(w: Obj): Api.RunEvent {
   const base = { v: w.v, seq: w.seq, runId: w.run_id };
   const branch = w.branch ?? undefined;

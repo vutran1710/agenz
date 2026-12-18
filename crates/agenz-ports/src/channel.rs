@@ -17,8 +17,9 @@ pub trait HumanChannel: Send + Sync {
     /// The kind this channel serves, e.g. `slack`.
     fn kind(&self) -> &str;
 
-    /// Check one person's channel config when the agent is built. The config is in
-    /// `person.channel` (`Channel::Plugin(p)`: `p.config`, with `$env` resolved).
+    /// Check one person's channel config when the agent is built: the config is
+    /// `person.channel`'s `config`, with `$env` resolved. An error fails building the
+    /// agent, reported at `humans.<name>.<kind>` (the message need not say where).
     fn check(&self, person: &HumanDecl) -> Result<(), String> {
         let _ = person;
         Ok(())

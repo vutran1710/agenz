@@ -29,13 +29,26 @@ from ._errors import (
 )
 from ._native import __version__, run_tests
 from ._stream import RunStream
-from ._types import AskRequest, CheckpointStore, Choice, RunError, RunMeta, RunResult, RunStatus, StateView, Usage
+from ._types import (
+    AskRequest,
+    Channel,
+    CheckpointStore,
+    Choice,
+    Person,
+    RunError,
+    RunMeta,
+    RunResult,
+    RunStatus,
+    StateView,
+    Usage,
+)
 
 __all__ = [
     "Agent",
     "AgentError",
     "AskRequest",
     "CallContext",
+    "Channel",
     "CheckpointStore",
     "CheckpointStoreError",
     "Choice",
@@ -46,6 +59,7 @@ __all__ = [
     "InvalidInputError",
     "LoadError",
     "NotPausedError",
+    "Person",
     "RegistrationError",
     "RunError",
     "RunMeta",

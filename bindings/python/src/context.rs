@@ -71,7 +71,7 @@ pub(crate) fn current_call(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 
 #[pymethods]
 impl CallContext {
-    /// `"tool"`, `"handler"`, `"ask"` or `"llm"`.
+    /// `"tool"`, `"handler"`, `"ask"`, `"llm"` or `"channel"`.
     #[getter]
     fn kind(&self) -> &'static str {
         match self.kind {
@@ -79,6 +79,7 @@ impl CallContext {
             Kind::Handler => "handler",
             Kind::Ask => "ask",
             Kind::Llm => "llm",
+            Kind::Channel => "channel",
         }
     }
 

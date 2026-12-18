@@ -63,7 +63,7 @@ def _nested_lookup() -> CallContext | None:
 
 
 def _multi(write, kind: str, mode: str, with_ctx: bool, seen: list) -> agenz.Agent:
-    defaults = {
+    defaults: dict[str, Any] = {
         "tools": {"t1": lambda: "x"},
         "handlers": {"h1": lambda state: None},
         "humans": {"desk": lambda req: "go"},

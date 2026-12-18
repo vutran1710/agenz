@@ -335,7 +335,7 @@ humans:
 ```
 - `humans.<name>` is an identifier; `caller` is reserved. A person has at most one channel: the single key under their name names its kind, and what follows is its config.
 - The config is the channel's own business: the file format only resolves `$env` in it (resolved values stay out of the digest, checkpoints and every API) and requires `http` to have a `url`. The channel checks the rest when the agent is created.
-- `http` is built in. Other kinds (`slack`, `telegram`, `whatsapp`, `email`, a ticket queue, ...) are channel plugins the host registers (`AgentBuilder::channel` in Rust). An agent that declares a kind nobody registered fails its registration check (`missing channels`), unless something else answers that person: a handler in code, mocked answers, or the CLI’s terminal.
+- `http` is built in. Other kinds (`slack`, `telegram`, `whatsapp`, `email`, a ticket queue, ...) are channel plugins the host registers, written in Python, TypeScript or Rust. An agent that declares a kind nobody registered fails its registration check (`missing channels`), unless something else answers that person: a handler in code, mocked answers, or the CLI’s terminal.
 #### The `http` channel
 `http: <url>`, or `url` plus optional extras named like the keyword arguments of Python’s `requests`:
 | Extra | Default | Notes |
@@ -353,10 +353,37 @@ humans:
 
 The step waits for the answer in the response: a 2xx with `{"answer": <value>}`. A timed-out attempt, 408, 429, 5xx and connection errors are retried with backoff, each attempt carrying the same `Idempotency-Key: <run_id>/<ask key>` header; any other status, or a 2xx without `answer`, fails the step. When every attempt timed out, or the ask’s own `timeout` passed while waiting, the ask has timed out (below).
 #### Channel plugins
-A plugin implements `HumanChannel` (`agenz-ports`): `kind()` (the key it serves), `check(person)` (validate the config when the agent is created) and `ask(person, request, cx)`. It returns the answer, or delivers the question and returns `Defer` when the answer comes back later (a reply in a chat thread, a webhook), through `resume`.
+A plugin has a `kind` (the key it serves), an optional `check(person)` and `ask(person, request)`:
+- `person` is `{name, channel, config}`: who is asked, the kind, and their config with `$env` resolved.
+- `check` runs once per person of that kind when the agent is created, and is synchronous. Raising (or returning an error, in Rust) fails creating the agent, reported at `humans.<name>.<kind>`.
+- `ask` returns the answer, or delivers the question and returns `Defer` when the answer comes back later (a reply in a chat thread, a webhook), through `resume`. It is called like an ask handler (sync or async, with the call context), and an error fails the step.
+- Registering a kind twice keeps the last; registering `http` replaces the built-in.
+```python
+class SlackChannel:                       # a plugin package exports a class like this
+    kind = "slack"
+    def __init__(self, client): self.client = client
+    def check(self, person):
+        if not person.config.get("channel", "").startswith("#"):
+            raise ValueError("`channel` must start with #")
+    async def ask(self, person, request):
+        # Keep run_id and key with the message: the reply handler resumes with them.
+        await self.client.post(person.config["channel"], request.question,
+                               ref=f"{request.run_id}/{request.key}")
+        return Defer()                    # resume(run_id, {key: reply}) brings the answer
+
+desk.add_channel(SlackChannel(client))    # or agent(..., channels=[...])
+
+@desk.channel("telegram")                 # inline: a function is the plugin's `ask`
+async def telegram(person, request): ...
+```
+```ts
+desk.channel({ kind: "slack", check(person) { ... }, async ask(person, request) { ...; return Defer; } });
+desk.channel("telegram", async (person, request) => ...);   // or agent(file, { channels: [...] })
+```
+In Rust a plugin implements `HumanChannel` (`agenz-ports`) and is registered with `AgentBuilder::channel`. `agenz serve` and `agenz run` load no plugins: the server refuses an agent that uses a plugin kind, and the CLI asks those people in the terminal.
 ### Who answers
 An ask goes, in order, to:
-1. Code: a handler the host registers for that person, `ask("caller", fn)` for a plain `ask(...)` or `ask("admin", fn)` for `ask:admin(...)` (`@agent.ask("admin")` in Python). It returns an answer or `Defer`.
+1. Code: a handler the host registers for that person, `ask("caller", fn)` for a plain `ask(...)` or `ask("admin", fn)` for `ask:admin(...)` (`@agent.ask("admin")` in Python). It wins over the person’s channel. It returns an answer or `Defer`.
 2. The person’s channel, if declared.
 3. Nobody: the run pauses (`Defer`), and the pending request names who it is for (`to`).
 

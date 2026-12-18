@@ -276,8 +276,28 @@ steps:
 `;
 
 /**
- * `oncall` is reached through a `slack` channel, which only a plugin registered in Rust
- * serves. `lead` (no channel, never asked) is declared after them, out of name order.
+ * `admin`'s `http` config has `signing_key`, which the built-in `http` channel does not
+ * take: only a JavaScript `http` plugin accepts it.
+ */
+export const ASK_HTTP_SIGNED = `
+agenz: 1
+name: refund-signed
+inputs: { amount: number }
+outputs: { verdict: string }
+humans:
+  admin:
+    http: { url: "https://x.example/asks", signing_key: "k" }
+steps:
+  review:
+    type: end
+    output:
+      verdict: 'ask:admin("Refund {{ $input.amount }}?", ["Approve", "Reject"])'
+`;
+
+/**
+ * `oncall` is reached through a `slack` channel, which only a channel plugin serves; its
+ * `token` comes from the `env` option (`SLACK_TOKEN`). `lead` (no channel, never asked)
+ * is declared after them, out of name order.
  */
 export const ASK_SLACK = `
 agenz: 1
@@ -286,7 +306,7 @@ inputs: { service: string }
 outputs: { action: string }
 humans:
   oncall:
-    slack: { channel: "#ops" }
+    slack: { channel: "#ops", token: $env.SLACK_TOKEN }
   lead:
 steps:
   page:

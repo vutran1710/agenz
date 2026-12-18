@@ -17,11 +17,15 @@ export const files = {
   askModerator: writeAgent("ask-moderator", A.ASK_MODERATOR),
   askHttp: writeAgent("ask-http", A.ASK_HTTP),
   askSlack: writeAgent("ask-slack", A.ASK_SLACK),
+  askHttpSigned: writeAgent("ask-http-signed", A.ASK_HTTP_SIGNED),
   llm: writeAgent("llm", A.CUSTOM_LLM),
   env: writeAgent("env", A.ENV),
   bad: writeAgent("bad", A.BAD),
   missing: path.join(tempDir(), "missing.agenz.yaml"),
 };
+
+/** The environment `askSlack` needs (`token: $env.SLACK_TOKEN`). */
+export const SLACK_ENV = { SLACK_TOKEN: "xoxb-test" };
 
 /** A valid run id no store knows. */
 export const UNKNOWN_RUN = "01890a5d-ac96-774b-bcce-b302099a8057";

@@ -408,7 +408,14 @@ pointer to the new form.
   A kind nobody registered is a registration error (`missing_channels`, `name (kind)`)
   unless something else answers that person: a handler in code, `answer_all` (tests) or
   a `fallback` (the CLI's terminal). The server has no plugins yet, so such an agent
-  refuses startup. Bindings cannot register plugins yet.
+  refuses startup.
+- Plugins can be written in each binding's language: a binding wraps the user's
+  `{kind, check?, ask}` (a Python object or decorated function, a JS object or function) in
+  a `HumanChannel` and registers it with `AgentBuilder::channel`, so precedence,
+  `missing_channels` and check errors behave the same in every language. The person is
+  passed as `HumanDecl::plugin_view()` (`{name, channel, config}`, config resolved);
+  `check` is synchronous, since it runs while the agent is built. The facade prefixes a
+  check error with `humans.<name>.<kind>` so plugins return a bare message.
 - Answering in code is `ask(name, fn)`: `@agent.ask("admin")` in Python,
   `agent.ask("admin", fn)` in Node, `.ask("admin", f)` in Rust (renamed from `human`,
   to read like `ask:admin(...)`). The `humans={name: fn}` option keeps its name, like the

@@ -301,6 +301,8 @@ pub trait HumanChannel: Send + Sync {
     fn check(&self, person: &HumanDecl) -> Result<(), String> { Ok(()) }  // at build
     async fn ask(&self, person: &HumanDecl, req: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
 }
+// Binding plugins (Python, Node) are wrapped in a HumanChannel by their binding; they get
+// HumanDecl::plugin_view() = {"name", "channel", "config"} (config resolved).
 pub struct StateView { pub state: Map<String, Value>, pub input: Map<String, Value>, pub run_id: RunId }
 
 #[async_trait]

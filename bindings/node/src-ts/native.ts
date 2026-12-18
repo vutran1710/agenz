@@ -21,8 +21,13 @@ export interface NativeRunStream {
 export interface NativeAgent {
   /** `{ name, version, description, requirements, warnings }` (JSON). */
   info(): string;
+  /** The people declared with a channel: `[{ name, channel, config }]` (JSON), config resolved. */
+  people(): string;
   readonly sealed: boolean;
-  /** Build with the registered names (`{ tools, handlers, humans, adapters }` JSON) and check them. */
+  /**
+   * Build with the registered names and check them: `{ tools, handlers, humans, adapters }`
+   * (JSON), plus `channels: [{ kind, rejected: { person: message } }]` from plugins' checks.
+   */
   seal(registryJson: string): void;
   run(inputJson: string, token: NativeCancelToken): Promise<string>;
   stream(inputJson: string, token: NativeCancelToken): NativeRunStream;

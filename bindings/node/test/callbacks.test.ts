@@ -80,7 +80,7 @@ describe("tools", () => {
     },
     { name: "a result breaking the output contract", lookup: () => ({ amount: "lots" }), kind: "invalid_output", message: "lookup_invoice" },
     { name: "a result that is not JSON", lookup: () => ({ amount: 10n }), kind: "host", message: "not JSON-serializable" },
-    { name: "Defer from a tool", lookup: () => Defer, kind: "host", message: "only ask handlers may return Defer" },
+    { name: "Defer from a tool", lookup: () => Defer, kind: "host", message: "only ask handlers and channels may return Defer" },
   ])("$name fails the step ($kind)", async ({ lookup, kind, message }) => {
     const support = await agent(files.tools, { tools: { lookup_invoice: lookup, make_receipt: () => "x" } });
     const r = await support.run({ invoice_id: "inv-1" });

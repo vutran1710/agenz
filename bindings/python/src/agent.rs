@@ -1,8 +1,9 @@
 //! `NativeAgent`: one agent file, its callback table and its runs.
 //!
 //! The agent is loaded when it is created (so load errors surface at `agent(...)`), and
-//! *sealed* — built by the facade with the registration check — on the first
-//! `run`/`stream`/`resume` or on `check()` (D-20). Registration is closed once sealed.
+//! *sealed* — built by the facade with the registration check and the channel plugins'
+//! checks — on the first `run`/`stream`/`resume` or on `check()` (D-20). Registration is
+//! closed once sealed.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use agenz::model::{Map, RunId, Value};
 use agenz::{
     Agent, AgentBuilder, AgentError as CoreError, CancellationToken, CheckpointStore, Checkpoints, EventEnvelope, Host,
-    RegistrationError as CoreRegistration, RunOptions, RunResult, RunStream,
+    HumanChannel, RegistrationError as CoreRegistration, RunOptions, RunResult, RunStream,
 };
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -92,6 +93,9 @@ impl Config {
         if let Some(p) = self.poll {
             b = b.poll_interval(p);
         }
+        for c in self.host.channels() {
+            b = b.channel(Arc::new(c) as Arc<dyn HumanChannel>);
+        }
         b
     }
 }
@@ -139,29 +143,43 @@ impl NativeAgent {
     }
 
     /// The sealed agent, sealing it now if needed.
+    ///
+    /// The agent is built without holding the state lock: building runs the channel
+    /// plugins' `check`, which is Python code that may release the GIL to a thread that
+    /// then waits for this lock (or call back into this agent). A registration made
+    /// meanwhile is caught by the table's version, and the agent is built again.
     fn seal(&self, py: Python<'_>) -> PyResult<Agent> {
-        let mut st = self.lock();
-        let probe = match &*st {
-            State::Sealed(a) => return Ok(a.clone()),
-            State::Open(p) => p.clone(),
-        };
-        let conflicts = self.host.signature_conflicts(probe.program());
-        let built = {
-            let _rt = runtime().enter();
-            self.cfg.builder().build()
-        };
-        let reg = |core: CoreRegistration| Registration { core, signature_conflicts: conflicts.clone() };
-        match built {
-            Ok(agent) => {
-                if !conflicts.is_empty() {
-                    let core = CoreRegistration { agent: agent.program().name.clone(), ..Default::default() };
-                    return Err(Failure::Registration(reg(core)).into_pyerr(py));
-                }
-                *st = State::Sealed(agent.clone());
-                Ok(agent)
+        loop {
+            let probe = match &*self.lock() {
+                State::Sealed(a) => return Ok(a.clone()),
+                State::Open(p) => p.clone(),
+            };
+            let version = self.host.version();
+            let conflicts = self.host.signature_conflicts(probe.program());
+            let built = {
+                let _rt = runtime().enter();
+                self.cfg.builder().build()
+            };
+            let mut st = self.lock();
+            if let State::Sealed(a) = &*st {
+                return Ok(a.clone());
             }
-            Err(CoreError::Registration(r)) => Err(Failure::Registration(reg(*r)).into_pyerr(py)),
-            Err(e) => Err(core_error(py, e)),
+            if self.host.version() != version {
+                continue;
+            }
+            let reg = |core: CoreRegistration| Registration { core, signature_conflicts: conflicts.clone() };
+            return match built {
+                Ok(agent) => {
+                    if !conflicts.is_empty() {
+                        let core = CoreRegistration { agent: agent.program().name.clone(), ..Default::default() };
+                        return Err(Failure::Registration(reg(core)).into_pyerr(py));
+                    }
+                    *st = State::Sealed(agent.clone());
+                    Ok(agent)
+                }
+                Err(CoreError::Registration(r)) => Err(Failure::Registration(reg(*r)).into_pyerr(py)),
+                Err(e) => Err(core_error(py, e)),
+            };
         }
     }
 
@@ -183,6 +201,13 @@ impl NativeAgent {
         if !func.is_callable() {
             return Err(PyTypeError::new_err(format!("{} `{name}` must be callable", kind.noun())));
         }
+        let _open = self.open(kind, &name)?;
+        self.host.register(kind, name, func.unbind(), ctx, sig);
+        Ok(())
+    }
+
+    /// The state lock, if registration is still open; hold it while registering.
+    fn open(&self, kind: Kind, name: &str) -> PyResult<std::sync::MutexGuard<'_, State>> {
         let st = self.lock();
         if matches!(&*st, State::Sealed(_)) {
             return Err(AgentError::new_err(format!(
@@ -191,8 +216,7 @@ impl NativeAgent {
                 kind.noun()
             )));
         }
-        self.host.register(kind, name, func.unbind(), ctx, sig);
-        Ok(())
+        Ok(st)
     }
 
     fn bind(&self, py: Python<'_>, run_id: RunId, run: bool) -> PyResult<(TaskLocals, LoopBinding)> {
@@ -251,6 +275,8 @@ impl NativeAgent {
             None => None,
         };
         let cfg = Config { path, checkpoints, env: env.map(Arc::new), poll, host: host.clone() };
+        // Without the registration check the facade checks no channel config either: that
+        // waits for the seal, when the plugins (which may replace `http`) are registered.
         let probe = {
             let _rt = runtime().enter();
             cfg.builder().skip_registration_check().build()
@@ -334,6 +360,44 @@ impl NativeAgent {
     #[pyo3(signature = (name, func, *, ctx = false))]
     fn register_llm(&self, name: String, func: Bound<'_, PyAny>, ctx: bool) -> PyResult<()> {
         self.register(Kind::Llm, name, func, ctx, None)
+    }
+
+    /// Register the channel plugin for `kind` (replacing an earlier one, or the built-in
+    /// `http`): `ask(person, request)` puts a question to a person declared with
+    /// `humans.<name>.<kind>`; `check(person)`, synchronous, runs once per such person
+    /// when the agent is sealed and raises to reject their config.
+    #[pyo3(signature = (kind, ask, check = None, *, ctx = false))]
+    fn register_channel(
+        &self,
+        py: Python<'_>,
+        kind: String,
+        ask: Bound<'_, PyAny>,
+        check: Option<Bound<'_, PyAny>>,
+        ctx: bool,
+    ) -> PyResult<()> {
+        if !agenz::model::ids::is_ident(&kind) {
+            return Err(PyValueError::new_err(format!(
+                "`{kind}` is not a valid channel kind: use letters, digits and `_`, not starting with a digit"
+            )));
+        }
+        if !ask.is_callable() {
+            return Err(PyTypeError::new_err(format!("channel `{kind}`: `ask` must be callable")));
+        }
+        let check = check.filter(|c| !c.is_none());
+        if let Some(c) = &check {
+            if !c.is_callable() {
+                return Err(PyTypeError::new_err(format!("channel `{kind}`: `check` must be callable")));
+            }
+            let is_async = py.import("inspect")?.getattr("iscoroutinefunction")?.call1((c,))?.is_truthy()?;
+            if is_async {
+                return Err(PyTypeError::new_err(format!(
+                    "channel `{kind}`: `check` must be synchronous (it runs when the agent is sealed)"
+                )));
+            }
+        }
+        let _open = self.open(Kind::Channel, &kind)?;
+        self.host.register_channel(kind, ask.unbind(), ctx, check.map(Bound::unbind));
+        Ok(())
     }
 
     /// Seal the agent: run the registration check now. Idempotent once it passes.

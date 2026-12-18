@@ -370,3 +370,36 @@ steps:
     output:
       verdict: 'ask:oncall("Page the team?", Verdict)'
 """
+
+ONCALL_SLACK = """
+agenz: 1
+name: oncall-slack
+types:
+  Verdict: Approve | Reject
+outputs:
+  verdict: Verdict
+humans:
+  oncall: { slack: { channel: "#ops", token: $env.SLACK_TOKEN } }
+steps:
+  decide:
+    type: end
+    output:
+      verdict: 'ask:oncall("Page the team?", Verdict)'
+"""
+
+# `signing_key` is not an option of the built-in `http` channel.
+HTTP_SIGNED = """
+agenz: 1
+name: http-signed
+types:
+  Verdict: Approve | Reject
+outputs:
+  verdict: Verdict
+humans:
+  admin: { http: { url: "https://x.example/asks", signing_key: "k" } }
+steps:
+  decide:
+    type: end
+    output:
+      verdict: 'ask:admin("Refund?", Verdict)'
+"""

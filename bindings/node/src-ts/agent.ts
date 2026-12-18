@@ -4,9 +4,9 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type * as Api from "../index.js";
-import { toDiagnostics, toEvent, toRunResult } from "./convert.js";
+import { toDiagnostics, toEvent, toPerson, toRunResult } from "./convert.js";
 import { AgentError, sync, toJson, wait } from "./errors.js";
-import { CallbackTable } from "./host.js";
+import { CallbackTable, deepFreeze } from "./host.js";
 import { native, type NativeAgent, type NativeCancelToken, type NativeRunStream } from "./native.js";
 
 /**
@@ -112,6 +112,31 @@ function checkName(what: string, name: unknown, fn: unknown): asserts name is st
   if (typeof fn !== "function") throw new TypeError(`${what} \`${name}\` must be a function`);
 }
 
+/** A channel kind: the key under a person's name in `humans:`. */
+const KIND = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** What `channel(plugin)` or `channel(kind, ask)` registers, checked. */
+function toChannel(plugin: unknown, ask: unknown): Api.Channel {
+  if (typeof plugin === "string") {
+    if (typeof ask !== "function") throw new TypeError(`channel \`${plugin}\`: channel(kind, ask) needs an ask function`);
+    plugin = { kind: plugin, ask };
+  } else if (ask !== undefined) {
+    throw new TypeError("channel(plugin) takes the plugin alone; channel(kind, ask) takes the kind first");
+  }
+  if (typeof plugin !== "object" || plugin === null) {
+    throw new TypeError("a channel is a plugin object { kind, ask, check? }, or channel(kind, ask)");
+  }
+  const p = plugin as Partial<Api.Channel>;
+  if (typeof p.kind !== "string" || !KIND.test(p.kind)) {
+    throw new TypeError(`a channel kind must be an identifier (letters, digits and _), not ${String(p.kind)}`);
+  }
+  if (typeof p.ask !== "function") throw new TypeError(`channel \`${p.kind}\`: ask must be a function`);
+  if (p.check !== undefined && typeof p.check !== "function") {
+    throw new TypeError(`channel \`${p.kind}\`: check must be a function`);
+  }
+  return p as Api.Channel;
+}
+
 class AgentImpl implements Api.Agent {
   readonly name: string;
   readonly path: string;
@@ -139,14 +164,19 @@ class AgentImpl implements Api.Agent {
     return this.native.sealed;
   }
 
-  private register<F>(table: Map<string, F>, what: string, name: string, fn: F): this {
-    checkName(what, name, fn);
+  /** Throws `Sealed` once registration is closed. */
+  private open(what: string): void {
     if (this.native.sealed) {
       throw new AgentError(
         "Sealed",
         `agent \`${this.name}\` is sealed: register ${what}s before check() and the first run, stream or resume`,
       );
     }
+  }
+
+  private register<F>(table: Map<string, F>, what: string, name: string, fn: F): this {
+    checkName(what, name, fn);
+    this.open(what);
     table.set(name, fn);
     return this;
   }
@@ -167,8 +197,23 @@ class AgentImpl implements Api.Agent {
     return this.register(this.table.llms, "custom adapter", name, fn);
   }
 
+  channel(plugin: Api.Channel | string, ask?: Api.ChannelAskFn): this {
+    const p = toChannel(plugin, ask);
+    this.open("channel");
+    this.table.channels.set(p.kind, p);
+    return this;
+  }
+
   check(): void {
-    if (!this.native.sealed) sync(() => this.native.seal(this.table.registry()));
+    if (this.native.sealed) return;
+    // Plugins' checks run here, in JavaScript; the core reports what they reject.
+    const registry = this.table.registry(() => this.people());
+    sync(() => this.native.seal(registry));
+  }
+
+  /** The people declared with a channel, as plugins see them. */
+  private people(): Api.Person[] {
+    return (JSON.parse(this.native.people()) as Record<string, unknown>[]).map((w) => deepFreeze(toPerson(w)));
   }
 
   async run<Output extends object = Record<string, unknown>>(
@@ -241,13 +286,15 @@ class AgentImpl implements Api.Agent {
 export async function agent(file: string | URL, options: Api.AgentOptions = {}): Promise<Api.Agent> {
   const p = typeof file === "string" ? path.resolve(file) : fileURLToPath(file);
   const a = new AgentImpl(p, options);
-  const { tools, handlers, humans, llms } = options;
+  const { tools, handlers, humans, llms, channels } = options;
+  if (channels !== undefined && !Array.isArray(channels)) throw new TypeError("`channels` must be a list of channel plugins");
   for (const [name, fn] of Object.entries(tools ?? {})) a.tool(name, fn);
   for (const [name, fn] of Object.entries(handlers ?? {})) a.step(name, fn);
   for (const [name, fn] of Object.entries(humans ?? {})) a.ask(name, fn);
   for (const [name, fn] of Object.entries(llms ?? {})) a.llm(name, fn);
+  for (const plugin of channels ?? []) a.channel(plugin);
   // D-20: registering up front checks immediately.
-  if (tools || handlers || humans || llms) a.check();
+  if (tools || handlers || humans || llms || channels) a.check();
   return a;
 }
 

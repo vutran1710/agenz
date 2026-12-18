@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use tokio::runtime::Runtime;
 
 mod agent;
+mod channel;
 mod context;
 mod errors;
 mod host;

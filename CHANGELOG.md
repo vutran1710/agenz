@@ -16,7 +16,7 @@ The first release of Agenz v1, as specified in
   `ask(...)` for the run's caller and `ask:<name>(...)` for people declared under
   `humans:` (answered in code with `ask(name, fn)`, through a channel, or by pausing the
   run); channels: `http` built in (`url` plus `requests`-style extras, retried) and
-  plugins for any other kind; prompts inline or in a `prompts:` directory of
+  plugins for any other kind, written in Python, TypeScript or Rust; prompts inline or in a `prompts:` directory of
   `<step>.md` files; checkpoints in memory (the default) or sqlite (`agenz.db` unless a
   path is given); and every validation rule, reported together when a file is loaded.
 - **Rust.** The engine on Tokio, the facade crate `agenz`, and model gateways for

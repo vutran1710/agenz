@@ -15,7 +15,7 @@ import inspect
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, TypeVar
 
-from ._types import AskRequest, StateView
+from ._types import AskRequest, Person, StateView
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -46,17 +46,24 @@ def adapt(
 ) -> Callable[..., Any]:
     """`fn(before(arg), **kw)`, then `after(result)`; async iff `fn` is. `kw` is `ctx=`
     when the callback is registered to receive it."""
+    return adapt_args(fn, lambda arg: (before(arg),), after)
+
+
+def adapt_args(
+    fn: Callable[..., Any], before: Callable[..., tuple[Any, ...]], after: Callable[[Any], Any] | None = None
+) -> Callable[..., Any]:
+    """`fn(*before(*args), **kw)`, then `after(result)`; async iff `fn` is."""
     post = after or (lambda r: r)
     if is_async(fn):
 
-        async def call_async(arg: Any, **kw: Any) -> Any:
-            return post(await fn(before(arg), **kw))
+        async def call_async(*args: Any, **kw: Any) -> Any:
+            return post(await fn(*before(*args), **kw))
 
         wrapper: Callable[..., Any] = call_async
     else:
 
-        def call_sync(arg: Any, **kw: Any) -> Any:
-            r = fn(before(arg), **kw)
+        def call_sync(*args: Any, **kw: Any) -> Any:
+            r = fn(*before(*args), **kw)
             if inspect.isawaitable(r):
                 return _then(r, post)
             return post(r)
@@ -72,6 +79,27 @@ def handler(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 def ask(fn: Callable[..., Any]) -> Callable[..., Any]:
     return adapt(fn, AskRequest._from_dict)
+
+
+def channel(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """A channel plugin's `ask(person, request[, ctx])`."""
+    return adapt_args(fn, lambda person, request: (Person._from_dict(person), AskRequest._from_dict(request)))
+
+
+def channel_check(kind: str, fn: Callable[..., Any]) -> Callable[[Any], None]:
+    """A channel plugin's `check(person)`: synchronous, raises to reject."""
+    if is_async(fn):
+        raise TypeError(f"channel `{kind}`: `check` must be synchronous (it runs when the agent is sealed)")
+
+    def check(person: Any) -> None:
+        r = fn(Person._from_dict(person))
+        if inspect.isawaitable(r):
+            if inspect.iscoroutine(r):
+                r.close()
+            raise TypeError("`check` must be synchronous, but it returned an awaitable")
+
+    functools.update_wrapper(check, fn)
+    return check
 
 
 def llm(fn: Callable[..., Any]) -> Callable[..., Any]:

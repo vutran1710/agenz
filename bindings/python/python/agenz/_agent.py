@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, NoReturn, TypeVar, overload
 
 from . import _callbacks, _native
 from ._stream import RunStream
-from ._types import AskRequest, CheckpointStore, RunResult, StateView
+from ._types import AskRequest, Channel, CheckpointStore, Person, RunResult, StateView
 
 __all__ = ["Agent", "agent", "agent_swarm"]
 
@@ -41,7 +41,7 @@ def _result(d: Mapping[str, Any] | None) -> RunResult | None:
 class Agent:
     """A loaded agent. Create it with `agent(...)`.
 
-    Register callbacks with the decorators (`tool`, `step`, `ask`, `llm`) before the
+    Register callbacks with the decorators (`tool`, `step`, `ask`, `llm`, `channel`) before the
     first run: the registration check runs when the agent is sealed, on the first
     `run`/`stream`/`resume` or on `check()` (D-20). Registering after that raises.
     """
@@ -106,6 +106,44 @@ class Agent:
         """Register a custom adapter (`adapter: custom`, `handler: <name>`): `fn(request[, ctx])`."""
         self._native.register_llm(name, _callbacks.llm(fn), ctx=_callbacks.takes_ctx(fn))
 
+    @overload
+    def add_channel(self, plugin: Channel, /) -> None: ...
+    @overload
+    def add_channel(
+        self, kind: str, ask: Callable[..., Any], /, *, check: Callable[[Person], Any] | None = None
+    ) -> None: ...
+    def add_channel(
+        self, plugin: Any, ask: Callable[..., Any] | None = None, /, *, check: Callable[[Person], Any] | None = None
+    ) -> None:
+        """Register a channel plugin: an object with `kind`, `ask(person, request)` and
+        optionally `check(person)` (see `Channel`), or `add_channel(kind, ask, check=None)`.
+        It replaces an earlier plugin of the same kind (or the built-in `http`).
+
+        Raises `TypeError` for an `async` `check` (it runs when the agent is sealed),
+        `ValueError` for a kind that is not an identifier."""
+        kind: Any
+        if isinstance(plugin, str):
+            kind, fn = plugin, ask
+            if fn is None:
+                raise TypeError("add_channel(kind, ask): `ask` is required")
+        else:
+            if ask is not None or check is not None:
+                raise TypeError("add_channel(plugin) takes the plugin alone: its `kind`, `ask` and `check`")
+            kind, fn = getattr(plugin, "kind", None), getattr(plugin, "ask", None)
+            if not isinstance(kind, str):
+                raise TypeError(f"a channel plugin needs a `kind` string: {plugin!r}")
+            check = getattr(plugin, "check", None)
+        if not callable(fn):
+            raise TypeError(f"channel `{kind}`: `ask` must be callable")
+        if check is not None and not callable(check):
+            raise TypeError(f"channel `{kind}`: `check` must be callable")
+        self._native.register_channel(
+            kind,
+            _callbacks.channel(fn),
+            None if check is None else _callbacks.channel_check(kind, check),
+            ctx=_callbacks.takes_ctx(fn),
+        )
+
     def _decorator(self, add: Callable[[str, Any], None], name: str | Callable[..., Any] | None) -> Any:
         if callable(name):
             add(name.__name__, name)
@@ -165,8 +203,32 @@ class Agent:
         the reply text, `{"text", "tool_calls", "usage"}`, or a full response dict."""
         return self._decorator(self.add_llm, name)
 
+    @overload
+    def channel(self, kind: F, /) -> F: ...
+    @overload
+    def channel(
+        self, kind: str | None = None, /, *, check: Callable[[Person], Any] | None = None
+    ) -> Callable[[F], F]: ...
+    def channel(self, kind: Any = None, /, *, check: Callable[[Person], Any] | None = None) -> Any:
+        """Decorator: register a channel plugin inline (`@agent.channel("slack",
+        check=check_slack)`; the kind defaults to the function's name). The function is its
+        `ask(person, request[, ctx])`: it puts the question to a `Person` declared with
+        `humans.<name>.<kind>` and returns the answer, or `Defer()` once it is delivered.
+        `check(person)`, synchronous, runs once per such person when the agent is sealed
+        and raises to reject their config. See `Channel`."""
+        if callable(kind):
+            self.add_channel(kind.__name__, kind)
+            return kind
+
+        def register(fn: F) -> F:
+            self.add_channel(kind or fn.__name__, fn, check=check)
+            return fn
+
+        return register
+
     def check(self) -> None:
-        """Seal the agent now: raise `RegistrationError` listing everything missing."""
+        """Seal the agent now: raise `RegistrationError` listing everything missing, or
+        `ConfigError` when a channel plugin's `check` rejects a person's config."""
         self._native.check()
 
     # -- running -------------------------------------------------------------------
@@ -232,6 +294,7 @@ def agent(
     handlers: Mapping[str, Callable[[StateView], Any]] | None = None,
     humans: Mapping[str, Callable[[AskRequest], Any]] | None = None,
     llms: Mapping[str, Callable[[dict[str, Any]], Any]] | None = None,
+    channels: Iterable[Channel] | None = None,
     poll_interval: float | None = None,
 ) -> Agent:
     """Load an agent file.
@@ -243,6 +306,7 @@ def agent(
     - `tools`, `handlers`, `humans`, `llms`: register callbacks up front (`humans`: ask
       handlers by the name of the person asked, `"caller"` or a name under `humans:`);
       when any is given the registration check runs immediately.
+    - `channels`: channel plugins (see `Channel`), registered up front like the above.
     - `poll_interval`: how often `wait` polls the store, in seconds (default 0.5).
 
     Raises `LoadError` (with `diagnostics`) when the file does not load.
@@ -262,7 +326,9 @@ def agent(
         a.add_ask(name, k)
     for name, m in (llms or {}).items():
         a.add_llm(name, m)
-    if any(x is not None for x in (tools, handlers, humans, llms)):
+    for plugin in channels or ():
+        a.add_channel(plugin)
+    if any(x is not None for x in (tools, handlers, humans, llms, channels)):
         a.check()
     return a
 

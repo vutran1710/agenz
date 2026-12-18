@@ -129,7 +129,7 @@ export interface Defer {
 }
 
 /**
- * Return `Defer` from an ask handler to pause the run; answer later with `resume`. A
+ * Return `Defer` from an ask handler or a channel's `ask` to pause the run; answer later with `resume`. A
  * unique frozen object (compared by identity), shared by every copy of the package.
  */
 export declare const Defer: Defer;
@@ -314,6 +314,52 @@ export type AskFn = (request: AskRequest, ctx: CallContext) => Answer | Defer | 
  */
 export type LlmFn = (request: ChatRequest, ctx: CallContext) => ChatResponse | string | Promise<ChatResponse | string>;
 
+// ---------------------------------------------------------------- Channel plugins
+
+/**
+ * A person as a channel plugin sees them: from `humans.<name>.<kind>: <config>` in the
+ * agent file.
+ */
+export interface Person {
+  /** Their name under `humans:` (what `ask:<name>(...)` uses). */
+  name: string;
+  /** The channel kind: the key under their name, e.g. `slack`. */
+  channel: string;
+  /**
+   * The channel's config as written, with `$env` resolved: it may hold secrets. The
+   * plugin defines its shape; `http: <url>` arrives as `{ url }`.
+   */
+  config: any;
+}
+
+/**
+ * A channel's `ask`: put the question to `person`. Return the answer, or `Defer` once the
+ * question is delivered and the answer will come back later (a webhook, a chat reply)
+ * through `resume`. Throw to fail the step. Sync or async.
+ */
+export type ChannelAskFn = (person: Person, request: AskRequest, ctx: CallContext) => Answer | Defer | Promise<Answer | Defer>;
+
+/**
+ * A channel plugin: how questions reach the people declared with its `kind`. A plugin
+ * package exports one of these (or a factory that returns one).
+ */
+export interface Channel {
+  /**
+   * The kind it serves: the key under a person's name in `humans:` (`slack`), an
+   * identifier. `http` replaces the built-in channel.
+   */
+  readonly kind: string;
+  /**
+   * Check one person's config when the agent is sealed (`check()` or the first run),
+   * once per person of this kind. Throw to reject it: the seal fails with `AgentError`
+   * code `Config`, `humans.<name>.<kind>: <message>`. Must be synchronous: a returned
+   * Promise is an error.
+   */
+  check?(person: Person): void;
+  /** Put a question to one of its people. */
+  ask: ChannelAskFn;
+}
+
 // ---------------------------------------------------------------- Agents
 
 export interface AgentOptions {
@@ -329,6 +375,8 @@ export interface AgentOptions {
   /** Ask handlers by person: `caller` and the names under `humans:` (see `Agent.ask`). */
   humans?: Record<string, AskFn>;
   llms?: Record<string, LlmFn>;
+  /** Channel plugins (see `Agent.channel`). */
+  channels?: Channel[];
 }
 
 export interface RunOptions {
@@ -407,6 +455,14 @@ export interface Agent {
   ask(name: string, fn: AskFn): this;
   /** Register a custom model adapter (`adapter: custom`, `handler: <name>`). */
   llm(name: string, fn: LlmFn): this;
+  /**
+   * Register a channel plugin: asks to the people declared with `humans.<name>.<kind>`
+   * go through it, unless an `ask(name, fn)` handler answers for them. Registering a
+   * kind again replaces the earlier plugin; `http` replaces the built-in channel.
+   */
+  channel(plugin: Channel): this;
+  /** Register a channel plugin from its kind and `ask` alone (no `check`). */
+  channel(kind: string, ask: ChannelAskFn): this;
 
   /** Seal the agent: throws `RegistrationError` listing every missing callback and unknown person. Idempotent. */
   check(): void;
@@ -493,8 +549,8 @@ export declare class RegistrationError extends AgentError {
   readonly missingAdapters: string[];
   /**
    * People whose channel kind (`slack`, ...) nothing serves, as `"name (kind)"`, unless
-   * an ask handler answers for them. Only `http` is built in; other kinds need a plugin
-   * registered in Rust.
+   * an ask handler answers for them. Only `http` is built in; other kinds need a channel
+   * plugin (`Agent.channel`).
    */
   readonly missingChannels: string[];
   /** Ask handlers for names that are neither `caller` nor declared under `humans:` (most likely a typo). */

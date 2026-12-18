@@ -17,6 +17,7 @@ use napi_derive::napi;
 use serde_json::{Map, Value, json};
 
 use crate::bridge::{Bridge, DispatchFn, JsHost};
+use crate::channel::{NodeChannel, parse_specs};
 use crate::errors::{self, agent_error, to_json};
 use crate::stream::NativeRunStream;
 
@@ -219,13 +220,25 @@ impl NativeAgent {
         }))
     }
 
+    /// The people declared with a channel, as a channel plugin sees them (JSON list of
+    /// `{name, channel, config}`, config with `$env` resolved), in file order. The
+    /// wrapper runs the plugins' `check` on them before sealing.
+    #[napi]
+    pub fn people(&self) -> napi::Result<String> {
+        let p = self.inner.probe.program();
+        let people: Vec<Value> = p.humans.values().filter(|h| h.channel.is_some()).map(|h| h.plugin_view()).collect();
+        to_json(&people)
+    }
+
     #[napi(getter)]
     pub fn sealed(&self) -> bool {
         self.inner.sealed().is_some()
     }
 
     /// Build the agent with the names registered in JavaScript and check them.
-    /// `registryJson` is `{tools, handlers, humans, adapters}` (lists of names).
+    /// `registryJson` is `{tools, handlers, humans, adapters}` (lists of names), plus
+    /// `channels`: `[{kind, rejected: {person: message}}]`, the channel kinds plugins
+    /// serve and what their `check` rejected (see `channel`).
     #[napi(async_runtime)]
     pub fn seal(&self, registry_json: String) -> napi::Result<()> {
         if self.sealed() {
@@ -241,8 +254,15 @@ impl NativeAgent {
         // The facade's registration check also reports handlers for people the agent
         // does not declare under `humans:` (`unknown_humans`), and people whose channel
         // kind has no plugin and no handler here (`missing_channels`).
+        let specs = parse_specs(&v)?;
         let host = Arc::new(JsHost { bridge: self.inner.bridge.clone(), registry });
-        let agent = self.inner.source.builder().host(host).build().map_err(agent_error)?;
+        let mut builder = self.inner.source.builder().host(host);
+        // The facade asks these people through the plugins (after any ask handler for
+        // them), reports their check failures, and no longer counts them as missing.
+        for spec in specs {
+            builder = builder.channel(Arc::new(NodeChannel::new(spec, self.inner.bridge.clone())));
+        }
+        let agent = builder.build().map_err(agent_error)?;
         let mut g = self.inner.sealed.lock().map_err(|_| errors::internal("agent lock poisoned"))?;
         if g.is_none() {
             *g = Some(agent);

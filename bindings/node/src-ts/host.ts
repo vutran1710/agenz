@@ -7,7 +7,7 @@
 // the dispatcher never throws and never leaves a call unanswered.
 
 import type * as Api from "../index.js";
-import { fromChatResponse, toAskRequest, toChatRequest } from "./convert.js";
+import { fromChatResponse, toAskRequest, toChatRequest, toPerson } from "./convert.js";
 import { errorMessage } from "./errors.js";
 import { native } from "./native.js";
 
@@ -26,8 +26,12 @@ const registry = globalThis as { [key: symbol]: unknown };
 const DEFER_KEY = Symbol.for("agenz.Defer");
 export const Defer = (registry[DEFER_KEY] ??= Object.freeze(new DeferSentinel())) as Api.Defer;
 
-/** `ask`: an ask to the person named by the call's `name` (`caller` for a plain `ask`). */
-type Kind = "tool" | "handler" | "ask" | "llm";
+/**
+ * `ask`: an ask to the person named by the call's `name` (`caller` for a plain `ask`).
+ * `channel`: an ask through the plugin serving the channel kind `name`; the payload is
+ * `{ person, request }`.
+ */
+type Kind = "tool" | "handler" | "ask" | "llm" | "channel";
 
 interface WireContext {
   runId: string;
@@ -60,7 +64,7 @@ function makeContext(w: WireContext, signal: AbortSignal): Api.CallContext {
   return Object.freeze(ctx);
 }
 
-function deepFreeze<T>(v: T): T {
+export function deepFreeze<T>(v: T): T {
   if (v && typeof v === "object" && !Object.isFrozen(v)) {
     Object.freeze(v);
     for (const x of Object.values(v)) deepFreeze(x);
@@ -74,7 +78,7 @@ function stateView(payload: { state?: Record<string, Api.Json>; input?: Record<s
 }
 
 function ok(value: unknown): string {
-  if (value === Defer) throw new TypeError("only ask handlers may return Defer");
+  if (value === Defer) throw new TypeError("only ask handlers and channels may return Defer");
   try {
     return JSON.stringify({ ok: true, value: value === undefined ? null : value });
   } catch (e) {
@@ -99,6 +103,31 @@ function cancelledReason(): Error {
   return new DOMException("cancelled by Agenz (step timeout, run cancellation or a failing branch)", "AbortError");
 }
 
+/** Whether `v` looks like a Promise (or any thenable). */
+function isThenable(v: unknown): v is PromiseLike<unknown> {
+  return (typeof v === "object" || typeof v === "function") && v !== null && typeof (v as { then?: unknown }).then === "function";
+}
+
+/**
+ * Run `plugin.check` on `person`: undefined when it accepts the person, else the message
+ * to fail the seal with (the core prefixes it with `humans.<name>.<kind>: `).
+ */
+function runCheck(kind: string, plugin: Api.Channel, person: Api.Person): string | undefined {
+  if (plugin.check === undefined) return undefined;
+  let result: unknown;
+  try {
+    result = plugin.check(person);
+  } catch (e) {
+    return errorMessage(e);
+  }
+  if (isThenable(result)) {
+    // Nobody awaits it: keep a rejection from going unhandled.
+    Promise.resolve(result).catch(() => undefined);
+    return `the check of channel \`${kind}\` returned a Promise: check must be synchronous`;
+  }
+  return undefined;
+}
+
 /** The callbacks registered on one agent. */
 export class CallbackTable {
   readonly tools = new Map<string, Api.ToolFn>();
@@ -106,15 +135,31 @@ export class CallbackTable {
   /** Ask handlers, by the name of the person they answer for (`caller` or a `humans:` name). */
   readonly humans = new Map<string, Api.AskFn>();
   readonly llms = new Map<string, Api.LlmFn>();
+  /** Channel plugins, by the kind they serve. */
+  readonly channels = new Map<string, Api.Channel>();
   private readonly inflight = new Map<number, AbortController>();
 
-  /** The registered names, for `NativeAgent.seal`. */
-  registry(): string {
+  /**
+   * The registered names, for `NativeAgent.seal`, with each channel plugin's `check`
+   * verdicts on the people of its kind (`people` lists everyone with a channel).
+   */
+  registry(people: () => Api.Person[]): string {
+    const everyone = this.channels.size > 0 ? people() : [];
+    const channels = [...this.channels].map(([kind, plugin]) => {
+      const rejected: Record<string, string> = {};
+      for (const person of everyone) {
+        if (person.channel !== kind) continue;
+        const message = runCheck(kind, plugin, person);
+        if (message !== undefined) rejected[person.name] = message;
+      }
+      return { kind, rejected };
+    });
     return JSON.stringify({
       tools: [...this.tools.keys()],
       handlers: [...this.handlers.keys()],
       humans: [...this.humans.keys()],
       adapters: [...this.llms.keys()],
+      channels,
     });
   }
 
@@ -167,6 +212,17 @@ export class CallbackTable {
         case "llm": {
           const fn = this.lookup(this.llms, "custom adapter", m.name);
           return ok(fromChatResponse(await fn(toChatRequest(m.payload), ctx)));
+        }
+        case "channel": {
+          const plugin = this.lookup(this.channels, "channel", m.name);
+          // A method call: a plugin may be a class instance.
+          const person = deepFreeze(toPerson(m.payload.person));
+          const answer = await plugin.ask(person, toAskRequest(m.payload.request), ctx);
+          if (answer === Defer) return DEFERRED;
+          if (answer === undefined) {
+            throw new TypeError(`channel \`${m.name}\` returned undefined: return an answer or Defer`);
+          }
+          return ok(answer);
         }
         default:
           throw new TypeError(`unknown callback kind \`${String((m as { kind: unknown }).kind)}\``);

@@ -10,6 +10,8 @@
 //! - [`bridge::JsHost`] implements [`agenz::Host`] as a callback table: each call goes
 //!   to one JavaScript dispatcher through a napi `ThreadsafeFunction`, and the answer
 //!   comes back through [`complete_call`].
+//! - [`channel::NodeChannel`] implements [`agenz::HumanChannel`] for each channel kind
+//!   a JavaScript plugin serves, through the same dispatcher.
 //! - [`stream::NativeRunStream`] exposes [`agenz::RunStream`] as a pull iterator.
 //! - [`testing::run_tests`] runs the conformance format through [`agenz::testing`].
 //!
@@ -18,6 +20,7 @@
 
 mod agent;
 mod bridge;
+mod channel;
 mod errors;
 mod stream;
 mod testing;

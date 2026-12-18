@@ -50,9 +50,10 @@ support.run_sync(message="...")                         # scripts only
 
 | Call | Notes |
 |---|---|
-| `agent(path, *, checkpoints=None, env=None, tools=None, handlers=None, humans=None, llms=None, poll_interval=None) -> Agent` | Loads the file (raises `LoadError`). `checkpoints`: URI (`memory`, the default; `sqlite`, meaning `agenz.db`, created if missing; `sqlite:///abs.db`; `sqlite://rel.db`) or a `CheckpointStore` object. `env`: the only variables `$env.X` sees (default: `os.environ`). Passing any of `tools/handlers/humans/llms` registers them and runs the registration check immediately. |
+| `agent(path, *, checkpoints=None, env=None, tools=None, handlers=None, humans=None, llms=None, channels=None, poll_interval=None) -> Agent` | Loads the file (raises `LoadError`). `checkpoints`: URI (`memory`, the default; `sqlite`, meaning `agenz.db`, created if missing; `sqlite:///abs.db`; `sqlite://rel.db`) or a `CheckpointStore` object. `env`: the only variables `$env.X` sees (default: `os.environ`). `channels`: channel plugin objects. Passing any of `tools/handlers/humans/llms/channels` registers them and runs the registration check immediately. |
 | `@a.tool(name=None)`, `@a.step(name=None)` (alias `handler`), `@a.ask(name=None)`, `@a.llm(name=None)` | Decorators (bare or with a name); `add_tool/add_handler/add_ask/add_llm(name, fn)` without decorating. Sync or `async def`. `ask` registers an ask handler for a person (`"caller"` or a name under `humans:`). |
-| `a.check()` | Seals the agent: raises `RegistrationError` listing every missing tool, handler and adapter, people whose channel kind has no plugin (and no ask handler), people the host answers for that the agent does not declare, and tool signatures that cannot take the contract's input. Registering after sealing raises `AgentError`. |
+| `@a.channel(kind=None, *, check=None)`, `a.add_channel(plugin)`, `a.add_channel(kind, ask, *, check=None)` | Register a channel plugin (see "Channel plugins" below). |
+| `a.check()` | Seals the agent: raises `RegistrationError` listing every missing tool, handler and adapter, people whose channel kind has no plugin (and no ask handler), people the host answers for that the agent does not declare, and tool signatures that cannot take the contract's input; raises `ConfigError` when a channel's `check` rejects a person's config. Registering after sealing raises `AgentError`. |
 | `a.requirements` | `{"tools", "handlers", "adapters"}` the host must provide, and `"humans"`: the people declared under `humans:`. |
 | `await a.run(input=None, /, **inputs) -> RunResult` | Seals on first use. Cancelling the awaiting task cancels the run. |
 | `a.stream(input=None, /, **inputs) -> RunStream` | `async for ev in ...`; `.run_id`, `.result`, `.cancel()`, `aclose()`, `async with`, `collect()`. |
@@ -66,8 +67,8 @@ Data types (`agenz._types`): `RunResult` (`run_id, agent, status, output, partia
 pending, error, meta`, `to_dict()`), `AskRequest` (`run_id, key, ask_id, step, branch,
 to, question, choices, select, min, max, custom, answer_schema, deadline_ms`,
 `to_dict()`), `Choice`, `RunMeta`, `Usage`, `RunError` (data, not an exception),
-`StateView` (read-only `Mapping`; `.state`, `.input`, `.run_id`), `CheckpointStore`
-(protocol).
+`StateView` (read-only `Mapping`; `.state`, `.input`, `.run_id`), `Person` (`name,
+channel, config`), `CheckpointStore` and `Channel` (protocols).
 
 Exceptions, all subclasses of `AgentError`: `LoadError` (`.diagnostics`),
 `RegistrationError` (`.missing_tools`, `.missing_handlers`, `.missing_adapters`,
@@ -91,9 +92,8 @@ A person's channel is the one key under `humans.<name>`. `http` is built in:
 arguments (`method`, `params`, `headers`, `cookies`, `auth`, `timeout`,
 `allow_redirects`, `verify`, `cert`, `proxies`) plus `retry`; the `AskRequest` is posted
 there and the answer read from `{"answer": ...}` in the response. Other kinds (`slack`,
-`telegram`, ...) need a plugin registered from Rust (`AgentBuilder::channel`); the
-binding cannot register one yet, so such a person needs an ask handler, or the check
-fails with `missing_channels`.
+`telegram`, ...) are channel plugins the host registers (below). A person whose kind has
+no plugin needs an ask handler, or the check fails with `missing_channels`.
 
 ```python
 mod = agent("review.agenz.yaml")          # humans: { moderator: }   ask:moderator("Publish?", Verdict)
@@ -102,6 +102,53 @@ mod = agent("review.agenz.yaml")          # humans: { moderator: }   ask:moderat
 def moderator(req):
     return "Approve" if req.question.startswith("Publish") else Defer()
 ```
+
+### Channel plugins
+
+A channel plugin puts questions to the people declared with `humans.<name>.<kind>` for
+its kind, e.g. `oncall: { slack: { channel: "#ops", token: $env.SLACK_TOKEN } }`, asked
+with `ask:oncall(...)`. Register one inline with a decorator, or as an object:
+
+```python
+desk = agent("desk.agenz.yaml", env={"SLACK_TOKEN": token})
+
+# 1. Inline, with a decorator (the kind defaults to the function's name).
+@desk.channel("slack", check=check_slack)
+async def slack(person, request):            # or (person, request, ctx)
+    await post(person.config["channel"], request.question)
+    return Defer()                           # or an answer
+
+# 2. A plugin object: what a plugin package exports, a plain class.
+class SlackChannel:
+    kind = "slack"
+    def __init__(self, client): self.client = client
+    def check(self, person): ...             # optional; raise to reject
+    async def ask(self, person, request): ...
+
+desk.add_channel(SlackChannel(client))       # or desk.add_channel("slack", ask_fn, check=None)
+
+# 3. Up front, like tools= and humans=.
+desk = agent("desk.agenz.yaml", channels=[SlackChannel(client)])
+```
+
+- `person` is a `Person`: `name` (under `humans:`), `channel` (the kind) and `config`
+  (the config from the file, with `$env.X` filled in; it may hold secrets). `request`
+  is the `AskRequest` an ask handler gets.
+- `ask` follows the callback rules above: sync or `async def`, an optional `ctx`
+  parameter (`CallContext.kind == "channel"`, `.name` is the kind). It returns the answer,
+  or `Defer()` once the question is delivered: the run pauses, and the answer comes back
+  through `resume` (from a webhook, a chat reply...). A raised exception fails the step.
+- `check(person)` is optional and must be synchronous (an `async` one is a `TypeError`
+  at registration). It runs once per person of that kind when the agent is sealed
+  (`check()` or the first run); raise to reject their config, and sealing raises
+  `ConfigError` with your message after `humans.<name>.<kind>: `.
+- The kind is an identifier; registering a kind again replaces the earlier plugin, and
+  an `http` plugin replaces the built-in channel (its config is then the plugin's to
+  check: loading an agent checks no channel config, sealing checks it against the
+  plugins registered by then). An ask handler registered for a person (`@desk.ask("oncall")`) still wins over
+  their channel.
+- A plugin package (`pip install agenz-slack`) is just a class like `SlackChannel`;
+  `agenz.Channel` is its `Protocol`.
 
 Call context: every callback can see the call it serves (spec, "Host interface"). Declare
 a parameter named `ctx` to receive a `CallContext`, or call `agenz.current_call()`
@@ -186,6 +233,8 @@ Tests:
 - `tests/test_humans.py`: who answers an ask (an ask handler, a person's `http` channel
   served by a local HTTP server, or nobody: the run pauses), names the agent does not
   declare, and channel kinds with no plugin.
+- `tests/test_channels.py`: channel plugins in Python over every way to register one:
+  answering, deferring, raising, `ctx`, `check`, precedence, replacing `http`.
 - `tests/test_registration.py`, `test_errors.py`: loading, the registration check, and
   one case per error kind.
 - `tests/test_lifecycle.py`: cancellation, streaming, sync twins, sqlite and host

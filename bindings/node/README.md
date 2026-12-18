@@ -81,6 +81,12 @@ first. The test files are:
   An `http` person is asked through a local `node:http` server: answered at once, retried
   after a 503, skipped when a handler answers, failed on a 400. A `slack` person fails the
   check (`missingChannels`) unless an `oncall` ask handler answers for them.
+- `test/channels.test.ts`: channel plugins, through each registration form (plugin
+  object, `channel(kind, ask)`, the `channels` option): answering, deferring and
+  failing, what `ask` receives (person with resolved config, request, ctx), `resume`
+  after a deferral, an ask handler winning over the plugin, `check` (once per person,
+  rejections as Config errors, a returned Promise refused), `missingChannels`,
+  replacing a plugin and the built-in `http`, and invalid registrations.
 - `test/runs.test.ts`: every way of cancelling a run or a resume, step timeouts aborting
   `ctx.signal`, `cancel`/`wait` on runs in flight on each store, stream event order,
   `streamResume`, and checkpoints read through `get`/`wait`.
@@ -97,6 +103,7 @@ Cargo.toml, build.rs      the agenz-node cdylib (depends only on the `agenz` fac
 src/lib.rs                napi exports: completeCall, agentSwarm
 src/agent.rs              NativeAgent, CancelToken, options parsing, sealing (D-20)
 src/bridge.rs             JsHost: implements agenz::ports::Host by calling into JS
+src/channel.rs            NodeChannel: implements agenz::HumanChannel for JS plugins
 src/stream.rs             NativeRunStream (events + final result)
 src/errors.rs             AgentError/EngineError -> coded JSON error messages
 src/testing.rs            runTests (agenz::testing::{discover, run_all})
@@ -113,7 +120,8 @@ index.js, index.d.ts      package entry point and public types
 
 **Threading.** The core runs on the multi-threaded Tokio runtime that napi-rs owns
 (`tokio_rt` feature). JavaScript callbacks always run on the Node main thread. When the
-engine calls a tool, handler, ask handler or adapter, `JsHost` posts one JSON message
+engine calls a tool, handler, ask handler, channel plugin or adapter, `JsHost` (or
+`NodeChannel`, for a plugin) posts one JSON message
 (`{op:"call", id, kind, name, payload, ctx}`) through a single `ThreadsafeFunction`. That
 function is *weak*, so an idle agent does not keep the process alive. The TypeScript
 dispatcher runs the callback, awaits it if it is async, and answers with
@@ -147,9 +155,52 @@ A person's channel is one key under their name. `http: <url or options>` is buil
 `AskRequest` is POSTed to the URL and the response answers it (`{"answer": ...}`); the
 options are named like Python `requests` arguments (`url`, `headers`, `params`, `auth`,
 `timeout`, ..., plus `retry`). Other kinds (`slack: {...}`, `telegram: {...}`, ...) need a
-channel plugin registered in Rust; there is no way to register one from Node yet. Without
-it, such a person needs an `ask` handler, or the check fails with
-`RegistrationError.missingChannels` (`["oncall (slack)"]`).
+channel plugin (below). Without one, such a person needs an `ask` handler, or the check
+fails with `RegistrationError.missingChannels` (`["oncall (slack)"]`).
+
+**Channel plugins.** A channel plugin serves one kind: it puts questions to the people
+declared with that kind. Register a plugin object, or just a kind and an `ask`:
+
+```ts
+import { agent, Defer, type Channel } from "agenz";
+
+// humans:
+//   oncall:
+//     slack: { channel: "#ops", token: $env.SLACK_TOKEN }
+const slack: Channel = {
+  kind: "slack",
+  check(person) {
+    if (!person.config.channel?.startsWith("#")) throw new Error("channel must start with #");
+  },
+  async ask(person, request, ctx) {
+    await postToSlack(person.config, request.question, { signal: ctx.signal });
+    return Defer; // the answer comes back later, through resume
+  },
+};
+
+// Any one of:
+const desk = await agent("desk.agenz.yaml");
+desk.channel(slack);                                              // a plugin object
+desk.channel("slack", async (person, request) => "Approve");      // kind + ask, no check
+const desk2 = await agent("desk.agenz.yaml", { channels: [slack] }); // up front: checks now
+```
+
+- `ask(person, request, ctx)` follows the other callbacks' rules: sync or async, the same
+  `AskRequest` an ask handler gets, and `ctx` last. Return the answer, or `Defer` once
+  the question is delivered and the answer will come through `resume`. A throw fails the
+  step.
+- `person` is `{ name, channel, config }`: the name under `humans:`, the kind, and the
+  config as written with `$env` resolved (it may hold secrets). `http: <url>` arrives as
+  `{ url }`.
+- `check(person)` is optional and synchronous (a returned Promise is an error). It runs
+  once per person of the kind when the agent is sealed. A throw rejects the person: the
+  seal fails with `AgentError` code `Config`, `humans.oncall.slack: <message>`.
+- `kind` is an identifier. Registering a kind again replaces the earlier plugin, and an
+  `http` plugin replaces the built-in channel. An `ask(name, fn)` handler for a person
+  still wins over their channel.
+
+A plugin package (`npm i agenz-slack`) just exports such an object, or a factory that
+returns one (`slack({ token })`).
 
 **Errors.** A tool, handler or ask handler that throws or rejects fails the step with kind
 `host`. A custom adapter that throws becomes a gateway error, read like an HTTP failure:
@@ -159,9 +210,9 @@ API misuse rejects with `AgentError` (or the `LoadError`/`RegistrationError` sub
 carrying a `code`.
 
 **Registration (D-20).** `agent(file)` loads and validates the file. Callbacks registered
-later with `tool`/`step`/`ask`/`llm` are checked when the agent is sealed: on the first
+later with `tool`/`step`/`ask`/`llm`/`channel` are checked when the agent is sealed: on the first
 `run`/`stream`/`resume`, or when you call `check()`. If you pass `tools`, `handlers`,
-`humans` or `llms` to `agent(file, {...})`, it seals and checks right away. After sealing,
+`humans`, `llms` or `channels` to `agent(file, {...})`, it seals and checks right away. After sealing,
 registering more callbacks throws `AgentError` with code `Sealed`. A person is never
 missing (an ask nobody answers pauses the run), except one whose channel kind nothing
 serves (`missingChannels`, above). A handler for a name that is neither `caller` nor

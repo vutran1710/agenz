@@ -446,6 +446,17 @@ impl HumanDecl {
     pub fn channel_kind(&self) -> Option<&str> {
         self.channel.as_ref().map(|c| c.kind.as_str())
     }
+
+    /// The person as a channel plugin written in another language sees them:
+    /// `{"name", "channel", "config"}`, with the config resolved (`$env` filled in).
+    /// Only for the host's own plugins: the resolved config may hold secrets.
+    pub fn plugin_view(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.name,
+            "channel": self.channel_kind(),
+            "config": self.channel.as_ref().map(|c| c.config.clone()).unwrap_or(serde_json::Value::Null),
+        })
+    }
 }
 
 /// How questions reach a person: `humans.<name>.<kind>: <config>`.
@@ -453,8 +464,8 @@ impl HumanDecl {
 /// The config is opaque to the file format: the channel serving `kind` reads it and
 /// checks it when the agent is built. `http` is built in (its config holds the request
 /// options, named like Python requests' keyword arguments: `url`, `method`, `params`,
-/// `headers`, `timeout`, ...); any other kind
-/// (`slack`, `telegram`, `whatsapp`, `email`, ...) is a plugin the host registers.
+/// `headers`, `timeout`, ...); any other kind (`slack`, `telegram`, `whatsapp`,
+/// `email`, ...) is a plugin the host registers, in Rust or through a binding.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Channel {
     pub kind: String,
@@ -620,4 +631,34 @@ pub struct ToolContract {
     pub input: Ty,
     pub output: Ty,
     pub side_effects: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn person(channel: Option<(&str, Value)>) -> HumanDecl {
+        HumanDecl {
+            name: "oncall".into(),
+            channel: channel.map(|(kind, config)| Channel {
+                kind: kind.into(),
+                config_src: json!({"token": "$env.SLACK_TOKEN"}),
+                config,
+            }),
+        }
+    }
+
+    /// A binding plugin sees the resolved config, never the source.
+    #[rstest]
+    #[case::with_channel(
+        Some(("slack", json!({"token": "xoxb-1"}))),
+        json!({"name": "oncall", "channel": "slack", "config": {"token": "xoxb-1"}})
+    )]
+    #[case::without_channel(None, json!({"name": "oncall", "channel": null, "config": null}))]
+    fn plugin_view(#[case] channel: Option<(&str, Value)>, #[case] want: Value) {
+        assert_eq!(person(channel).plugin_view(), want);
+    }
 }

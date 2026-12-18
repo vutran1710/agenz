@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vitest";
 
 import type { Agent, AgentOptions, AskFn, AskRequest, RunResult } from "../index.js";
-import { files } from "./files.js";
+import { files, SLACK_ENV } from "./files.js";
 import { sdk } from "./helpers.js";
 
 const { agent, RegistrationError } = sdk;
@@ -18,12 +18,13 @@ const input = { title: "Launch notes" };
 
 /** Lets `askHttp` load; nothing is posted. */
 const httpEnv = { env: { ASK_URL: "http://127.0.0.1:9/asks", OPS_TOKEN: "t0k" } };
+const slackEnv = { env: SLACK_ENV };
 
 test.each<{ name: string; file: string; options?: AgentOptions; humans: string[] }>([
   { name: "no one (a plain ask only)", file: files.refund, humans: [] },
   { name: "a person without a channel", file: files.askModerator, humans: ["moderator"] },
   { name: "a person with an http channel", file: files.askHttp, options: httpEnv, humans: ["admin"] },
-  { name: "people in file order, not name order", file: files.askSlack, humans: ["oncall", "lead"] },
+  { name: "people in file order, not name order", file: files.askSlack, options: slackEnv, humans: ["oncall", "lead"] },
 ])("requirements.humans lists $name", async ({ file, options, humans }) => {
   expect((await agent(file, options)).requirements.humans).toEqual(humans);
 });
@@ -161,19 +162,20 @@ describe("an ask to a person with an http channel", () => {
 });
 
 // `askSlack` asks `oncall`, whose `slack` channel no plugin serves here (other kinds than
-// `http` need one registered in Rust): only an ask handler for `oncall` lets it run.
+// `http` need a channel plugin, see channels.test.ts): only an ask handler for `oncall`
+// lets it run.
 describe("an ask to a person whose channel kind nothing serves (slack)", () => {
   test.each<{ name: string; act: () => Promise<unknown> }>([
     {
       name: "nothing registered, at check()",
       act: async () => {
-        const a = await agent(files.askSlack);
+        const a = await agent(files.askSlack, slackEnv);
         expect(a.requirements.humans).toContain("oncall");
         a.check();
       },
     },
-    { name: "nothing registered, at the first run", act: async () => (await agent(files.askSlack)).run({ service: "billing" }) },
-    { name: "a handler for someone else", act: () => agent(files.askSlack, { humans: { lead: () => "rollback" } }) },
+    { name: "nothing registered, at the first run", act: async () => (await agent(files.askSlack, slackEnv)).run({ service: "billing" }) },
+    { name: "a handler for someone else", act: () => agent(files.askSlack, { ...slackEnv, humans: { lead: () => "rollback" } }) },
   ])("fails the registration check with $name", async ({ act }) => {
     const e = await act().then(
       () => expect.fail("the check passed"),
@@ -193,8 +195,8 @@ describe("an ask to a person whose channel kind nothing serves (slack)", () => {
   });
 
   test.each<{ name: string; register: (fn: AskFn) => Promise<Agent> }>([
-    { name: "ask()", register: async (fn) => (await agent(files.askSlack)).ask("oncall", fn) },
-    { name: "the options", register: (fn) => agent(files.askSlack, { humans: { oncall: fn } }) },
+    { name: "ask()", register: async (fn) => (await agent(files.askSlack, slackEnv)).ask("oncall", fn) },
+    { name: "the options", register: (fn) => agent(files.askSlack, { ...slackEnv, humans: { oncall: fn } }) },
   ])("passes the check and is answered by an oncall handler registered through $name", async ({ register }) => {
     const seen: AskRequest[] = [];
     const support = await register((req) => {

@@ -45,13 +45,13 @@ pub struct Bridge {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-enum Reply {
+pub(crate) enum Reply {
     Value(Value),
     Defer,
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-enum CallError {
+pub(crate) enum CallError {
     Cancelled,
     Failed { message: String, status: Option<u16>, retry_after: Option<Duration> },
 }
@@ -61,7 +61,7 @@ impl CallError {
         CallError::Failed { message: message.into(), status: None, retry_after: None }
     }
 
-    fn into_host(self) -> HostError {
+    pub(crate) fn into_host(self) -> HostError {
         match self {
             CallError::Cancelled => HostError::Cancelled,
             CallError::Failed { message, .. } => HostError::Failed { message },
@@ -117,7 +117,9 @@ impl Bridge {
         Arc::new(Bridge { dispatch })
     }
 
-    async fn call(&self, kind: &str, name: &str, payload: Value, cx: &Cx) -> Result<Reply, CallError> {
+    /// Call the JavaScript callback `kind`/`name` (`tool`, `handler`, `ask`, `llm`,
+    /// `channel`) with `payload` and wait for its answer.
+    pub(crate) async fn call(&self, kind: &str, name: &str, payload: Value, cx: &Cx) -> Result<Reply, CallError> {
         if cx.cancel.is_cancelled() {
             return Err(CallError::Cancelled);
         }
@@ -166,7 +168,7 @@ pub struct JsHost {
 }
 
 fn no_defer(what: &str, name: &str) -> HostError {
-    HostError::failed(format!("{what} `{name}` returned Defer; only ask handlers may defer"))
+    HostError::failed(format!("{what} `{name}` returned Defer; only ask handlers and channels may defer"))
 }
 
 #[async_trait]

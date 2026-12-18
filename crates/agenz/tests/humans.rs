@@ -221,7 +221,8 @@ impl HumanChannel for Plugin {
     fn check(&self, person: &HumanDecl) -> Result<(), String> {
         let config = &person.channel.as_ref().unwrap().config;
         match config.get("channel").and_then(Value::as_str) {
-            Some(c) if !c.starts_with('#') => Err(format!("humans.{}.slack: `{c}` must start with #", person.name)),
+            // A bare message: the facade adds where the config is written.
+            Some(c) if !c.starts_with('#') => Err(format!("`{c}` must start with #")),
             _ => Ok(()),
         }
     }
@@ -295,6 +296,17 @@ async fn a_channel_plugin_rejects_a_bad_config() {
         panic!("expected a config error")
     };
     assert!(e.contains("humans.oncall.slack: `ops` must start with #"), "{e}");
+}
+
+/// Without the registration check, a config the channel would reject does not fail
+/// the build (a binding probes the file before its plugins are registered).
+#[tokio::test]
+async fn skipping_the_registration_check_skips_config_checks() {
+    let (slack, asked) = Plugin::new("slack", Some("Approve"));
+    let agent = with_oncall("ops").channel(slack).skip_registration_check().build().unwrap();
+    let r = agent.run(json!({ "order": "A-1" })).await.unwrap();
+    assert_eq!(r.output.unwrap()["decision"], "Approve");
+    assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
 /// Registering an `http` channel replaces the built-in one.

@@ -6,7 +6,7 @@ Agenz runs agents written as YAML inside your application. Each agent file decla
 - bounded loops, limits and timeouts;
 - questions for people: `ask(...)` asks whoever started the run, `ask:admin(...)` asks
   someone declared under `humans:`, reached through a channel (`http: <url>` built in;
-  Slack and the like as plugins), by your code (`ask("admin", fn)`), or by pausing the run;
+  Slack and the like as plugins in Python, TypeScript or Rust), by your code (`ask("admin", fn)`), or by pausing the run;
 - prompts inline, or as `<step>.md` files in a `prompts:` directory.
 
 A Rust core loads and validates the file, then executes it on Tokio. Python and

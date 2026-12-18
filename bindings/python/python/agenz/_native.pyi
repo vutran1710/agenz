@@ -13,6 +13,9 @@ functions to it):
   `{field: value}`, `[{"field", "value"}]` or None.
 - ask: `fn(ask_request_dict)`, for the person `ask_request_dict["to"]`; returns the
   answer, or `Defer()` / `Defer`.
+- channel: `ask(person_dict, ask_request_dict)` with `person_dict` = `{"name", "channel",
+  "config"}`; returns the answer, or `Defer()` / `Defer`. `check(person_dict)` is called
+  synchronously while sealing; raising rejects the person (its message is the error).
 - llm: `fn(chat_request_dict)`; returns a `ChatResponse` dict
   (`{"message": {"role", "parts"}, "usage", "finish", "model"}`).
 - Every callback runs with its `CallContext` in the `agenz.current_call` contextvar
@@ -38,10 +41,11 @@ class CallContext:
     declare a `ctx` parameter; `current_call()` returns the same object."""
 
     @property
-    def kind(self) -> Literal["tool", "handler", "ask", "llm"]: ...
+    def kind(self) -> Literal["tool", "handler", "ask", "llm", "channel"]: ...
     @property
     def name(self) -> str:
-        """The registered name of the callback (for an ask handler: who is asked)."""
+        """The registered name of the callback (for an ask handler: who is asked; for a
+        channel plugin: its kind)."""
     @property
     def run_id(self) -> str: ...
     @property
@@ -118,8 +122,21 @@ class NativeAgent:
         under `humans:`). Another name fails the registration check (`unknown_humans`)."""
 
     def register_llm(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None: ...
+    def register_channel(
+        self,
+        kind: str,
+        ask: Callable[..., Any],
+        check: Callable[[dict[str, Any]], Any] | None = None,
+        *,
+        ctx: bool = False,
+    ) -> None:
+        """Register the channel plugin for `kind` (replacing an earlier one, or the
+        built-in `http`). Raises `ValueError` for a kind that is not an identifier and
+        `TypeError` for a coroutine-function `check`."""
+
     def check(self) -> None:
-        """Seal the agent (registration check). Raises `RegistrationError`."""
+        """Seal the agent (registration check, channel checks). Raises
+        `RegistrationError`, or `ConfigError` when a channel's `check` rejects a person."""
 
     def run(self, input: dict[str, Any] | None = None) -> Awaitable[dict[str, Any]]:
         """Needs a running event loop. Resolves to the RunResult dict."""

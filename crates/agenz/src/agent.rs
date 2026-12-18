@@ -280,8 +280,10 @@ impl AgentBuilder {
         self
     }
 
-    /// Do not fail when tools, handlers or adapters are missing (they fail at
-    /// call time instead). For tests and `agenz run --mocks`.
+    /// Do not fail when tools, handlers, adapters or channels are missing, or when a
+    /// channel would reject a person's config (they fail at call time instead). For
+    /// tests, `agenz run --mocks`, and bindings probing a file before their
+    /// callbacks and plugins are registered.
     pub fn skip_registration_check(mut self) -> Self {
         self.check_registration = false;
         self
@@ -436,9 +438,16 @@ impl AgentBuilder {
                 None => None,
             };
             match channel {
+                // Without the registration check (a binding's probe, built before its
+                // plugins are registered), configs are not checked either.
+                Some(c) if !self.check_registration => host = host.person(person.clone(), c),
                 Some(c) => match c.check(person) {
                     Ok(()) => host = host.person(person.clone(), c),
-                    Err(e) => errors.push(e),
+                    // Reported where the config is written.
+                    Err(e) => {
+                        let at = format!("humans.{}.{kind}", person.name);
+                        errors.push(if e.starts_with(&at) { e } else { format!("{at}: {e}") });
+                    }
                 },
                 None => {
                     let answered_otherwise =
