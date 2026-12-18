@@ -37,7 +37,7 @@ def write(tmp_path: Path) -> Callable[[str, str], str]:
     """Write an agent file; return its path."""
 
     def _write(name: str, src: str) -> str:
-        p = tmp_path / f"{name}.agenz.yaml"
+        p = tmp_path / f"{name}.agent.yaml"
         p.write_text(textwrap.dedent(src).lstrip())
         return str(p)
 

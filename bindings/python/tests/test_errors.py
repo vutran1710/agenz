@@ -21,16 +21,16 @@ def _refund(write, checkpoints: Any = None, src: str = REFUND) -> agenz.Agent:
     return agenz.agent(
         write("refund", src),
         checkpoints=checkpoints,
-        tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r"}},
+        tools={"issue_refund": lambda order, amount: {"amount": amount, "refund_id": "r"}},
     )
 
 
 async def _load(write, tmp_path: Path) -> None:
-    agenz.agent(write("bad", "agenz: 1\nname: bad\nsteps:\n  a:\n    type: nope\n"))
+    agenz.agent(write("bad", "name: bad\nsteps:\n  a:\n    tool: nope\n"))
 
 
 async def _io(write, tmp_path: Path) -> None:
-    agenz.agent(tmp_path / "missing.agenz.yaml")
+    agenz.agent(tmp_path / "missing.agent.yaml")
 
 
 async def _registration(write, tmp_path: Path) -> None:
@@ -41,32 +41,31 @@ async def _config(write, tmp_path: Path) -> None:
     agenz.agent(write("refund", REFUND), checkpoints="redis://nope")
 
 
-async def _invalid_input(write, tmp_path: Path) -> None:
-    await _refund(write).run(order_id=1, amount="x")
+CONTEXT = {"order": "o", "amount": 1}
 
 
 async def _invalid_answer(write, tmp_path: Path) -> None:
     a = _refund(write)
-    r = await a.run(order_id="o", amount=1)
-    await a.resume(r.run_id, {"review.on.ask": "Maybe"})
+    r = await a.run("refund", context=CONTEXT)
+    await a.resume(r.run_id, {"review": "maybe"})
 
 
 async def _unknown_run(write, tmp_path: Path) -> None:
-    await _refund(write).resume(UNKNOWN, {"review.on.ask": "Approve"})
+    await _refund(write).resume(UNKNOWN, {"review": "approve"})
 
 
 async def _not_paused(write, tmp_path: Path) -> None:
     a = _refund(write)
-    r = await a.run(order_id="o", amount=1)
-    await a.resume(r.run_id, {"review.on.ask": "Approve"})
-    await a.resume(r.run_id, {"review.on.ask": "Approve"})
+    r = await a.run("refund", context=CONTEXT)
+    await a.resume(r.run_id, {"review": "approve"})
+    await a.resume(r.run_id, {"review": "approve"})
 
 
 async def _incompatible(write, tmp_path: Path) -> None:
     uri = f"sqlite://{tmp_path / 'runs.db'}"
-    r = await _refund(write, uri).run(order_id="o", amount=1)
+    r = await _refund(write, uri).run("refund", context=CONTEXT)
     changed = _refund(write, uri, REFUND.replace("Refund {{", "Refund now {{"))
-    await changed.resume(r.run_id, {"review.on.ask": "Approve"})
+    await changed.resume(r.run_id, {"review": "approve"})
 
 
 class _BrokenStore:
@@ -86,8 +85,7 @@ CASES: list[tuple[str, Callable[..., Awaitable[None]], type[Exception], dict[str
     ("io", _io, agenz.LoadError, {"diagnostics": lambda v: v == []}),
     ("registration", _registration, agenz.RegistrationError, {"missing_tools": lambda v: v == ["t1"]}),
     ("config", _config, agenz.ConfigError, {}),
-    ("invalid-input", _invalid_input, agenz.InvalidInputError, {}),
-    ("invalid-answer", _invalid_answer, agenz.InvalidAnswerError, {"key": lambda v: v == "review.on.ask"}),
+    ("invalid-answer", _invalid_answer, agenz.InvalidAnswerError, {"key": lambda v: v == "review"}),
     ("unknown-run", _unknown_run, agenz.RunNotFoundError, {"run_id": lambda v: v == UNKNOWN}),
     ("not-paused", _not_paused, agenz.NotPausedError, {"status": lambda v: v == "completed"}),
     ("incompatible-checkpoint", _incompatible, agenz.IncompatibleCheckpointError, {}),
@@ -123,3 +121,21 @@ async def test_malformed_run_ids_are_value_errors(write, bad: str) -> None:
     a = _refund(write)
     with pytest.raises(ValueError):
         await a.get(bad)
+
+
+def test_invalid_input_error_is_gone() -> None:
+    """A run takes text and a context map: there are no declared inputs to violate."""
+    assert not hasattr(agenz, "InvalidInputError")
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs"),
+    [((42,), {}), ((["a"],), {}), (("ok",), {"context": ["not", "a", "map"]}), (("ok",), {"context": "text"})],
+    ids=["number-input", "list-input", "list-context", "text-context"],
+)
+async def test_run_arguments_are_type_checked(write, args: tuple, kwargs: dict) -> None:
+    a = _refund(write)
+    with pytest.raises(TypeError):
+        await a.run(*args, **kwargs)
+    with pytest.raises(TypeError):
+        a.stream(*args, **kwargs)

@@ -17,7 +17,7 @@ class RunStream:
     """The events of one run, as dicts (`type`, `seq`, `run_id`, `v`, ...).
 
     The run starts on the first iteration (inside the running event loop); errors that
-    prevent it from starting (registration, invalid input, invalid answers) are raised
+    prevent it from starting (registration, a bad answer to `stream_resume`) are raised
     there. The last event is `run_ended`, whose result is also kept in `result`.
 
     Cancelling the task that iterates cancels the run, as does `aclose()`/`cancel()` or

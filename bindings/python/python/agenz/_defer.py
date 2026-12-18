@@ -1,4 +1,4 @@
-"""`Defer`: what an ask handler returns to pause the run.
+"""`Defer`: what a person handler or channel plugin returns to pause the run.
 
 The run is checkpointed and returns `status="paused"` with the request in `pending`;
 the answer arrives later through `agent.resume(run_id, {key: answer})`. Returning the

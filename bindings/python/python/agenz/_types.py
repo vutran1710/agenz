@@ -1,5 +1,6 @@
-"""Plain data the runtime hands to the host: run results, ask requests, the people a
-channel plugin asks, state views; and the protocols a host implements."""
+"""Plain data the runtime hands to the app: run results, the questions put to people,
+the people a channel plugin asks, the state view a handler gets; and the protocols the
+app implements."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ __all__ = [
     "Channel",
     "CheckpointStore",
     "Choice",
+    "Confirm",
     "Person",
     "RunError",
     "RunMeta",
@@ -28,15 +30,15 @@ RunStatus = Literal["running", "paused", "completed", "failed", "stopped"]
 
 @dataclass(frozen=True)
 class Choice:
-    """One offered choice of an ask."""
+    """One offered choice of a question."""
 
     value: Any
-    """What to answer with. For a sum variant with payload fields this is the variant
-    name, and the answer is `{"<Variant>": {...payload}}`."""
+    """What to answer with. For a choice that carries fields this is its name, and the
+    answer is `{"<name>": {...fields}}`."""
     label: str
     description: str | None = None
     form: dict[str, Any] | None = None
-    """JSON Schema of the payload form, for variants with payload fields."""
+    """JSON Schema of the fields to fill in, for a choice that carries fields."""
 
     @classmethod
     def _from_dict(cls, d: Mapping[str, Any]) -> Choice:
@@ -52,65 +54,88 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Confirm:
+    """The tool call a confirmation is about (`tools.<name>.confirm`): answer `yes` to make
+    the call, `no` to skip it."""
+
+    tool: str
+    input: Any
+    """The arguments the tool would be called with."""
+
+
+@dataclass(frozen=True)
 class AskRequest:
-    """What an ask handler (and a person's `http` channel) receives, and what a paused run
-    lists in `pending`."""
+    """A question put to a person: what a person handler and a channel plugin receive (and
+    the body the `http` channel posts), and what a paused run lists in `pending`."""
 
     ask_id: str
-    """Stable id from the ask's position: `<step>.<field path>.ask`."""
+    """The ask's declaration in the agent."""
     key: str
-    """Key to answer by in `resume`: the ask id, plus `#<branch>` inside a fork."""
+    """What `resume` answers it by: the step name for an `ask:` step (`refund`);
+    `<step>.<path>` for an inline `ask.<person>(...)` (`send.with.body`);
+    `<step>.confirm` for a tool confirmation; `<key>@<person>` when several people are
+    asked."""
     run_id: str
     step: str
     to: str
-    """Who is asked: `"caller"` (a plain `ask(...)`) or a name under `humans:`."""
+    """Who is asked: a name from the agent's `ask:` block, or `user`."""
+    kind: Literal["ask", "confirm"]
     question: str
     choices: list[Choice]
-    select: Literal["one", "many"]
+    pick: Literal["one", "many"]
     min: int
     max: int | None
-    custom: bool
+    allow_other: bool
+    """Whether a free-text answer is allowed: `{"other": "..."}` (`pick: one`), or
+    `{"picked": [...], "other": "..."}` (`pick: many`)."""
     answer_schema: dict[str, Any]
     """JSON Schema of a valid answer."""
-    branch: int | None = None
+    confirm: Confirm | None = None
+    """`kind == "confirm"` only: the tool call to confirm."""
     deadline_ms: int | None = None
     """When the ask times out (unix ms), if it has a timeout."""
 
     @classmethod
     def _from_dict(cls, d: Mapping[str, Any]) -> AskRequest:
+        k = d.get("kind") or {"type": "ask"}
+        confirm = Confirm(tool=k.get("tool", ""), input=k.get("input")) if k.get("type") == "confirm" else None
         return cls(
             ask_id=d["ask_id"],
             key=d["key"],
             run_id=d["run_id"],
             step=d["step"],
             to=d.get("to", ""),
+            kind="confirm" if confirm is not None else "ask",
             question=d.get("question", ""),
             choices=[Choice._from_dict(c) for c in d.get("choices", [])],
-            select=d.get("select", "one"),
+            pick=d.get("pick", "one"),
             min=d.get("min", 0),
             max=d.get("max"),
-            custom=d.get("custom", False),
+            allow_other=d.get("allow_other", False),
             answer_schema=d.get("answer_schema", {}),
-            branch=d.get("branch"),
+            confirm=confirm,
             deadline_ms=d.get("deadline_ms"),
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """The request as the engine writes it (`kind` is `{"type": ...}`)."""
+        kind: dict[str, Any] = {"type": self.kind}
+        if self.confirm is not None:
+            kind.update(tool=self.confirm.tool, input=self.confirm.input)
         d: dict[str, Any] = {
             "ask_id": self.ask_id,
             "key": self.key,
             "run_id": self.run_id,
             "step": self.step,
             "to": self.to,
+            "kind": kind,
             "question": self.question,
             "choices": [c.to_dict() for c in self.choices],
-            "select": self.select,
+            "pick": self.pick,
             "min": self.min,
-            "custom": self.custom,
+            "allow_other": self.allow_other,
             "answer_schema": self.answer_schema,
         }
-        if self.branch is not None:
-            d["branch"] = self.branch
         if self.max is not None:
             d["max"] = self.max
         if self.deadline_ms is not None:
@@ -120,12 +145,12 @@ class AskRequest:
 
 @dataclass(frozen=True)
 class Person:
-    """A person declared under `humans:` with a channel, as a channel plugin sees them."""
+    """A person in the agent's `ask:` block with a channel, as a channel plugin sees them."""
 
     name: str
-    """Their name under `humans:` (what `ask:<name>(...)` and `AskRequest.to` say)."""
+    """Their name in the `ask:` block (what `ask: <name>` and `AskRequest.to` say)."""
     channel: str
-    """The channel kind: the key under `humans.<name>` (`slack`, `http`, ...)."""
+    """The channel kind: the key under `ask.<name>` (`slack`, `http`, ...)."""
     config: Any
     """The channel's config from the agent file, with `$env.X` filled in. It may hold
     secrets: do not log it."""
@@ -141,7 +166,7 @@ class Person:
 @runtime_checkable
 class Channel(Protocol):
     """A channel plugin (`agent.add_channel(plugin)`, `agent(..., channels=[plugin])`):
-    how questions reach the people declared with `humans.<name>.<kind>`.
+    how questions reach the people declared with `ask.<name>.<kind>`.
 
     - `kind`: the key it serves (an identifier); `http` replaces the built-in channel.
     - `ask(person, request[, ctx])`: put the question to `person` (a `Person`; the
@@ -150,7 +175,7 @@ class Channel(Protocol):
       raised exception fails the step.
     - `check(person)` (optional, synchronous): runs once per person of this kind when the
       agent is sealed; raise (e.g. `ValueError("missing token")`) to reject their
-      config, and sealing raises `ConfigError` naming `humans.<name>.<kind>`.
+      config, and sealing raises `ConfigError` naming `ask.<name>.<kind>`.
     """
 
     kind: str
@@ -176,11 +201,14 @@ class Usage:
 @dataclass(frozen=True)
 class RunMeta:
     steps: int
-    visits: dict[str, int]
+    """Step runs, all loops included."""
+    runs: dict[str, int]
+    """Runs per step (`$run.runs.<step>`)."""
     active_time_ms: int
+    """Working time; waiting for people excluded."""
     usage: Usage
     stopped_by: str | None
-    """`max_steps`, `loop:<step>`, `timeout:<step>`, `timeout:run`, `timeout:wall`,
+    """`max_steps`, `max_runs:<step>`, `timeout:<step>`, `timeout`, `wait_timeout`,
     `cancelled`, or None."""
 
     @classmethod
@@ -188,7 +216,7 @@ class RunMeta:
         u = d.get("usage") or {}
         return cls(
             steps=d.get("steps", 0),
-            visits=dict(d.get("visits") or {}),
+            runs=dict(d.get("runs") or {}),
             active_time_ms=d.get("active_time_ms", 0),
             usage=Usage(u.get("input_tokens", 0), u.get("output_tokens", 0), u.get("cost_usd")),
             stopped_by=d.get("stopped_by"),
@@ -197,7 +225,7 @@ class RunMeta:
     def to_dict(self) -> dict[str, Any]:
         return {
             "steps": self.steps,
-            "visits": dict(self.visits),
+            "runs": dict(self.runs),
             "active_time_ms": self.active_time_ms,
             "usage": self.usage.to_dict(),
             "stopped_by": self.stopped_by,
@@ -209,8 +237,8 @@ class RunError:
     """Why a run failed (`RunResult.error`). Data, not an exception."""
 
     kind: str
-    """`eval`, `host`, `gateway`, `timeout`, `limit`, `cancelled`, `invalid_output`,
-    `invalid_answer`, `state`, `store` or `internal`."""
+    """`eval`, `host`, `gateway`, `timeout`, `limit`, `check`, `cancelled`,
+    `invalid_output`, `invalid_answer`, `state`, `store` or `internal`."""
     message: str
     step: str | None = None
 
@@ -228,12 +256,12 @@ class RunResult:
     run_id: str
     agent: str
     status: RunStatus
-    output: dict[str, Any] | None = None
-    """`completed` only: exactly the declared outputs."""
-    partial: dict[str, Any] | None = None
-    """`stopped` only: the declared outputs computable from the current state."""
+    output: Any = None
+    """`completed` only: the result of the last step that ran (a `return` step's value)."""
+    partial: Any = None
+    """`stopped` only: the current result when a limit stopped the run."""
     pending: list[AskRequest] = field(default_factory=list)
-    """`paused` only: the outstanding asks."""
+    """`paused` only: the open questions."""
     error: RunError | None = None
     """`failed` only."""
     meta: RunMeta = field(default_factory=lambda: RunMeta(0, {}, 0, Usage(), None))
@@ -267,22 +295,30 @@ class RunResult:
 
 
 class StateView(Mapping[str, Any]):
-    """The read-only view a `custom` step handler receives (D-21).
+    """The read-only view of the run a `run:` handler gets beside its input.
 
-    Looks up a state field first, then a run input of the same name, so
-    `state["customer_id"]` works for an input. `.state` and `.input` hold each part.
+    As a mapping it reads the state fields set so far (`state["invoice"]`: a step's
+    result, under its name or `save:`). `.input` is the run's text (`$input`),
+    `.context` its context (`$context`), `.run_id` its id.
     """
 
-    __slots__ = ("_input", "_run_id", "_state")
+    __slots__ = ("_context", "_input", "_run_id", "_state")
 
-    def __init__(self, state: Mapping[str, Any], input: Mapping[str, Any], run_id: str | None = None) -> None:
+    def __init__(
+        self,
+        state: Mapping[str, Any],
+        input: str = "",
+        context: Mapping[str, Any] | None = None,
+        run_id: str | None = None,
+    ) -> None:
         self._state = dict(state)
-        self._input = dict(input)
+        self._input = input
+        self._context = dict(context or {})
         self._run_id = run_id
 
     @classmethod
     def _from_dict(cls, d: Mapping[str, Any]) -> StateView:
-        return cls(d.get("state") or {}, d.get("input") or {}, d.get("run_id"))
+        return cls(d.get("state") or {}, d.get("input") or "", d.get("context") or {}, d.get("run_id"))
 
     @property
     def state(self) -> Mapping[str, Any]:
@@ -290,36 +326,35 @@ class StateView(Mapping[str, Any]):
         return MappingProxyType(self._state)
 
     @property
-    def input(self) -> Mapping[str, Any]:
-        """Run inputs."""
-        return MappingProxyType(self._input)
+    def input(self) -> str:
+        """The run's input text (`$input`)."""
+        return self._input
+
+    @property
+    def context(self) -> Mapping[str, Any]:
+        """The run's context (`$context`)."""
+        return MappingProxyType(self._context)
 
     @property
     def run_id(self) -> str | None:
         return self._run_id
 
     def __getitem__(self, key: str) -> Any:
-        if key in self._state:
-            return self._state[key]
-        return self._input[key]
+        return self._state[key]
 
     def __iter__(self) -> Iterator[str]:
-        yield from self._state
-        yield from (k for k in self._input if k not in self._state)
+        return iter(self._state)
 
     def __len__(self) -> int:
-        return len(self._state.keys() | self._input.keys())
-
-    def __contains__(self, key: object) -> bool:
-        return key in self._state or key in self._input
+        return len(self._state)
 
     def __repr__(self) -> str:
-        return f"StateView(state={self._state!r}, input={self._input!r})"
+        return f"StateView(state={self._state!r}, input={self._input!r}, context={self._context!r})"
 
 
 @runtime_checkable
 class CheckpointStore(Protocol):
-    """A checkpoint store implemented by the host (`agent(..., checkpoints=MyStore())`).
+    """A checkpoint store implemented by the app (`agent(..., checkpoints=MyStore())`).
 
     Methods may be sync or `async`. Checkpoints are JSON-shaped dicts; treat them as
     opaque except for `run_id`, `version`, `status` and `updated_at_ms`. `purge` and

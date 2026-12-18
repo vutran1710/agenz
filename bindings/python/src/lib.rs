@@ -23,7 +23,8 @@ pub(crate) fn runtime() -> &'static Runtime {
     pyo3_async_runtimes::tokio::get_runtime()
 }
 
-/// Returned by an ask handler to pause the run; the answer arrives through `resume`.
+/// Returned by a person handler or channel plugin to pause the run; the answer arrives
+/// through `resume`.
 #[pyclass(frozen, module = "agenz", name = "Defer")]
 pub(crate) struct Defer;
 
@@ -47,8 +48,8 @@ impl Defer {
     }
 }
 
-/// Run Agenz test files (`*.agenz-test.yaml`) and invalid-agent fixtures found under
-/// `paths`, at most `jobs` at a time. Returns one report dict per case:
+/// Run Agenz test files (`*.test.yaml`) and invalid-agent fixtures (agent files that
+/// start with `# expect:` lines) found under `paths`, at most `jobs` at a time. Returns one report dict per case:
 /// `{name, file, outcome: "passed"|"failed"|"skipped", failures: [str], duration_ms}`.
 #[pyfunction]
 #[pyo3(signature = (paths, jobs = 8))]
@@ -95,5 +96,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(discover_tests, m)?)?;
     errors::add_to_module(m)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add("TEST_SUFFIX", agenz::testing::TEST_SUFFIX)?;
     Ok(())
 }

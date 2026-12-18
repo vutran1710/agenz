@@ -1,4 +1,4 @@
-"""Adapting user callbacks to the native callback protocol.
+"""Adapting app callbacks to the native callback protocol.
 
 The native layer calls every callback on a worker thread and, when the call returns an
 awaitable, runs it as a task on the event loop that started the run. Adapters here keep
@@ -10,8 +10,13 @@ with `ctx=True`; the native layer then passes the call's `CallContext` as `ctx=`
 
 from __future__ import annotations
 
+import collections.abc
+import dataclasses
+import enum
 import functools
 import inspect
+import types
+import typing
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, TypeVar
 
@@ -30,6 +35,17 @@ def is_async(fn: Callable[..., Any]) -> bool:
 
 async def _then(aw: Awaitable[Any], after: Callable[[Any], Any]) -> Any:
     return after(await aw)
+
+
+def _signature(fn: Callable[..., Any]) -> inspect.Signature | None:
+    """`fn`'s signature with string annotations evaluated where possible, or None."""
+    try:
+        return inspect.signature(fn, eval_str=True)
+    except Exception:  # not introspectable, or an annotation that does not evaluate
+        try:
+            return inspect.signature(fn)
+        except (TypeError, ValueError):
+            return None
 
 
 def takes_ctx(fn: Callable[..., Any]) -> bool:
@@ -73,11 +89,36 @@ def adapt_args(
     return wrapper
 
 
+def _positional_count(fn: Callable[..., Any]) -> int | None:
+    """How many positional arguments `fn` takes (not counting `ctx`); None for `*args`
+    or when it cannot be told."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return None
+    n = 0
+    for p in params:
+        if p.kind is p.VAR_POSITIONAL:
+            return None
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.name != "ctx":
+            n += 1
+    return n
+
+
 def handler(fn: Callable[..., Any]) -> Callable[..., Any]:
-    return adapt(fn, StateView._from_dict)
+    """A `run:` handler: `fn(input, state[, ctx])`; `fn(input[, ctx])` when it takes one
+    positional argument, `fn([ctx])` when it takes none. Its return value is the step's
+    result."""
+    n = _positional_count(fn)
+    if n == 0:
+        return adapt_args(fn, lambda input, view: ())
+    if n == 1:
+        return adapt_args(fn, lambda input, view: (input,))
+    return adapt_args(fn, lambda input, view: (input, StateView._from_dict(view)))
 
 
-def ask(fn: Callable[..., Any]) -> Callable[..., Any]:
+def person(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """A person handler: `fn(request[, ctx])` returns the answer or `Defer()`."""
     return adapt(fn, AskRequest._from_dict)
 
 
@@ -106,18 +147,25 @@ def llm(fn: Callable[..., Any]) -> Callable[..., Any]:
     return adapt(fn, lambda r: r, chat_response)
 
 
-def tool_signature(fn: Callable[..., Any]) -> dict[str, Any] | None:
-    """What the registration check needs from `inspect.signature(fn)`, or None. A `ctx`
-    parameter receives the call context, not tool input, so it is not among `params`."""
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return None
+# -- tools -------------------------------------------------------------------------------
+
+
+def tool_signature(fn: Callable[..., Any]) -> dict[str, Any]:
+    """What the native layer is told about a tool function: its parameters (for the
+    registration check), its docstring (`description`) and a JSON Schema of its keyword
+    arguments from the type hints (`input_schema`). A `ctx` parameter receives the call
+    context, not tool input, so it is in none of them."""
+    doc = inspect.getdoc(fn)
+    info: dict[str, Any] = {"description": doc.strip() if doc and doc.strip() else None}
+    sig = _signature(fn)
+    if sig is None:
+        return info
     params: list[str] = []
     required: list[str] = []
     positional_only: list[str] = []
     var_kw = False
     ctx = takes_ctx(fn)
+    properties: dict[str, Any] = {}
     for p in sig.parameters.values():
         if ctx and p.name == "ctx":
             continue
@@ -130,10 +178,92 @@ def tool_signature(fn: Callable[..., Any]) -> dict[str, Any] | None:
                 positional_only.append(p.name)
         else:
             params.append(p.name)
+            properties[p.name] = json_schema(p.annotation)
             if p.default is p.empty:
                 required.append(p.name)
-    return {"params": params, "required": required, "positional_only": positional_only, "var_kw": var_kw, "ctx": ctx}
+    schema: dict[str, Any] = {"type": "object", "properties": properties}
+    if required:
+        schema["required"] = list(required)
+    if not var_kw:
+        schema["additionalProperties"] = False
+    info.update(
+        params=params,
+        required=required,
+        positional_only=positional_only,
+        var_kw=var_kw,
+        ctx=ctx,
+        input_schema=schema,
+    )
+    return info
 
+
+_SCALARS: dict[Any, dict[str, Any]] = {
+    str: {"type": "string"},
+    bool: {"type": "boolean"},
+    int: {"type": "integer"},
+    float: {"type": "number"},
+    type(None): {"type": "null"},
+    None: {"type": "null"},
+}
+_ARRAYS = (list, tuple, set, frozenset, collections.abc.Sequence, collections.abc.Set, collections.abc.Iterable)
+_OBJECTS = (dict, collections.abc.Mapping, collections.abc.MutableMapping)
+
+
+def json_schema(tp: Any) -> dict[str, Any]:
+    """A JSON Schema for a type hint; `{}` (anything) for what it cannot describe."""
+    if tp is inspect.Parameter.empty or tp is Any or isinstance(tp, (str, typing.ForwardRef)):
+        return {}
+    try:
+        scalar = _SCALARS.get(tp)
+    except TypeError:  # unhashable
+        return {}
+    if scalar is not None:
+        return dict(scalar)
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin is typing.Annotated:
+        return json_schema(args[0])
+    if origin is typing.Union or origin is types.UnionType:
+        return {"anyOf": [json_schema(a) for a in args]}
+    if origin is typing.Literal:
+        return {"enum": list(args)}
+    if tp in _ARRAYS or origin in _ARRAYS:
+        s: dict[str, Any] = {"type": "array"}
+        if args and not (origin is tuple and not (len(args) == 2 and args[1] is Ellipsis)):
+            s["items"] = json_schema(args[0])
+        return s
+    if tp in _OBJECTS or origin in _OBJECTS:
+        s = {"type": "object"}
+        if len(args) == 2:
+            s["additionalProperties"] = json_schema(args[1])
+        return s
+    if isinstance(tp, type) and issubclass(tp, enum.Enum):
+        return {"enum": [m.value for m in tp]}
+    if typing.is_typeddict(tp):
+        hints = typing.get_type_hints(tp)
+        required_keys = getattr(tp, "__required_keys__", set(hints))
+        return _record({k: json_schema(v) for k, v in hints.items()}, [k for k in hints if k in required_keys])
+    if isinstance(tp, type) and dataclasses.is_dataclass(tp):
+        hints = typing.get_type_hints(tp)
+        fields = dataclasses.fields(tp)
+        return _record(
+            {f.name: json_schema(hints.get(f.name, Any)) for f in fields},
+            [
+                f.name
+                for f in fields
+                if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+            ],
+        )
+    return {}
+
+
+def _record(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    s: dict[str, Any] = {"type": "object", "properties": properties}
+    if required:
+        s["required"] = required
+    return s
+
+
+# -- custom gateways ---------------------------------------------------------------------
 
 _FINISH = {"stop", "tool_calls", "length", "content_filter"}
 
@@ -152,7 +282,7 @@ def _tool_call(tc: Mapping[str, Any], i: int) -> dict[str, Any]:
 
 
 def chat_response(r: Any) -> dict[str, Any]:
-    """Normalize what a custom adapter returns into the core's `ChatResponse` shape.
+    """Normalize what a custom gateway returns into the core's `ChatResponse` shape.
 
     Accepted: a string (the reply text); `{"text": ..., "tool_calls": [{id, name,
     arguments}], "usage": {...}, "finish": ..., "model": ...}`; or the full shape
@@ -162,7 +292,7 @@ def chat_response(r: Any) -> dict[str, Any]:
     if isinstance(r, str):
         return {"message": _text(r), "usage": None, "finish": "stop", "model": None}
     if not isinstance(r, Mapping):
-        raise TypeError(f"a custom adapter must return a str or a dict, not {type(r).__name__}")
+        raise TypeError(f"a custom gateway must return a str or a dict, not {type(r).__name__}")
     msg = r.get("message")
     if msg is None:
         parts: list[dict[str, Any]] = []

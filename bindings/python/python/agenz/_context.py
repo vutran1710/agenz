@@ -1,7 +1,7 @@
 """The context of a host callback's call (spec, "Host interface").
 
-Declare a parameter named `ctx` on a tool, step handler, ask handler or custom adapter to
-receive it, or call `current_call()` anywhere inside the callback (including code it
+Declare a parameter named `ctx` on a tool, `run:` handler, person handler, custom gateway
+or channel plugin to receive it, or call `current_call()` anywhere inside the callback (including code it
 calls); both give the same `CallContext`:
 
 ```python

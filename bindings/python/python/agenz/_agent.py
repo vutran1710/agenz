@@ -1,4 +1,4 @@
-"""`agent(...)` and `Agent`: load an agent file, register host callbacks, run it."""
+"""`agent(...)` and `Agent`: load an agent file, register the app's callbacks, run it."""
 
 from __future__ import annotations
 
@@ -9,21 +9,27 @@ from typing import Any, NoReturn, TypeVar, overload
 
 from . import _callbacks, _native
 from ._stream import RunStream
-from ._types import AskRequest, Channel, CheckpointStore, Person, RunResult, StateView
+from ._types import AskRequest, Channel, CheckpointStore, Person, RunResult
 
 __all__ = ["Agent", "agent", "agent_swarm"]
 
 F = TypeVar("F", bound=Callable[..., Any])
 
-Inputs = Mapping[str, Any]
+Context = Mapping[str, Any]
 
 
-def _inputs(input: Inputs | None, kwargs: dict[str, Any]) -> dict[str, Any]:
-    if input is not None and not isinstance(input, Mapping):
-        raise TypeError(f"run input must be a mapping of input name -> value, not {type(input).__name__}")
-    data = dict(input or {})
-    data.update(kwargs)
-    return data
+def _text(input: Any) -> str:
+    if not isinstance(input, str):
+        raise TypeError(f"the run input is text (`$input`), not {type(input).__name__}; pass facts as context=")
+    return input
+
+
+def _context(context: Context | None) -> dict[str, Any] | None:
+    if context is None:
+        return None
+    if not isinstance(context, Mapping):
+        raise TypeError(f"context must be a mapping (`$context`), not {type(context).__name__}")
+    return dict(context)
 
 
 def _no_running_loop(what: str) -> None:
@@ -41,9 +47,10 @@ def _result(d: Mapping[str, Any] | None) -> RunResult | None:
 class Agent:
     """A loaded agent. Create it with `agent(...)`.
 
-    Register callbacks with the decorators (`tool`, `step`, `ask`, `llm`, `channel`) before the
-    first run: the registration check runs when the agent is sealed, on the first
-    `run`/`stream`/`resume` or on `check()` (D-20). Registering after that raises.
+    Register callbacks with the decorators (`tool`, `handler`, `person`, `llm`,
+    `channel`) before the first run: the registration check runs when the agent is
+    sealed, on the first `run`/`stream`/`resume` or on `check()` (D-20). Registering after
+    that raises.
     """
 
     def __init__(self, native: _native.NativeAgent) -> None:
@@ -70,9 +77,15 @@ class Agent:
 
     @property
     def requirements(self) -> dict[str, list[str]]:
-        """What the agent needs from the host (`tools`, `handlers`, `adapters`), and the
-        people it declares under `humans:` (`humans`), whom the host may answer for."""
+        """What the app must provide, in file order: `tools` and `people` declared `{}`,
+        `run:` `handlers`, and `type: custom` `gateways`."""
         return self._native.requirements
+
+    @property
+    def people(self) -> dict[str, str]:
+        """Everyone the agent may ask (the `ask:` block, or the implicit `user`), by
+        channel kind: `app` (`{}`), `pause`, `cli`, `http` or a plugin kind."""
+        return dict(self._native.people)
 
     @property
     def sealed(self) -> bool:
@@ -86,24 +99,41 @@ class Agent:
     # Every callback may also declare a parameter named `ctx` to receive the call's
     # `CallContext`; `agenz.current_call()` returns the same object.
 
-    def add_tool(self, name: str, fn: Callable[..., Any]) -> None:
-        """Register a tool. Its input object is passed as keyword arguments."""
-        sig = _callbacks.tool_signature(fn)
-        if sig is None:
-            self._native.register_tool(name, fn, ctx=_callbacks.takes_ctx(fn))
-        else:
-            self._native.register_tool(name, fn, **sig)
+    def add_tool(
+        self,
+        name: str,
+        fn: Callable[..., Any],
+        *,
+        description: str | None = None,
+        input_schema: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Register a tool the agent file declares `{}`. Its input object is passed as
+        keyword arguments. The tool's `ToolSignature` gets the parameter names,
+        `description` (default: the docstring) and `input_schema` (default: a JSON Schema
+        built from the type hints): what the model is told where the file gives no
+        `description` or `input:`."""
+        info = _callbacks.tool_signature(fn)
+        if description is not None:
+            info["description"] = description
+        if input_schema is not None:
+            if not isinstance(input_schema, Mapping):
+                raise TypeError(f"tool `{name}`: input_schema must be a JSON Schema object (a mapping)")
+            info["input_schema"] = dict(input_schema)
+        if "params" not in info:
+            info["ctx"] = _callbacks.takes_ctx(fn)
+        self._native.register_tool(name, fn, **info)
 
     def add_handler(self, name: str, fn: Callable[..., Any]) -> None:
-        """Register a `custom` step handler: `fn(state[, ctx]) -> {field: value}`."""
+        """Register a `run:` handler: `fn(input, state[, ctx])` returns the step's result."""
         self._native.register_handler(name, _callbacks.handler(fn), ctx=_callbacks.takes_ctx(fn))
 
-    def add_ask(self, name: str, fn: Callable[..., Any]) -> None:
-        """Register an ask handler for `name`: `fn(request[, ctx]) -> answer | Defer()`. See `ask`."""
-        self._native.register_ask(name, _callbacks.ask(fn), ctx=_callbacks.takes_ctx(fn))
+    def add_person(self, name: str, fn: Callable[..., Any]) -> None:
+        """Answer the questions put to `name`: `fn(request[, ctx]) -> answer | Defer()`.
+        See `person`."""
+        self._native.register_person(name, _callbacks.person(fn), ctx=_callbacks.takes_ctx(fn))
 
     def add_llm(self, name: str, fn: Callable[..., Any]) -> None:
-        """Register a custom adapter (`adapter: custom`, `handler: <name>`): `fn(request[, ctx])`."""
+        """Register the model behind the `type: custom` gateway `name`: `fn(request[, ctx])`."""
         self._native.register_llm(name, _callbacks.llm(fn), ctx=_callbacks.takes_ctx(fn))
 
     @overload
@@ -158,49 +188,67 @@ class Agent:
     @overload
     def tool(self, name: F, /) -> F: ...
     @overload
-    def tool(self, name: str | None = None, /) -> Callable[[F], F]: ...
-    def tool(self, name: Any = None, /) -> Any:
-        """Decorator: register a tool (`@agent.tool("lookup_invoice")`; the name defaults
-        to the function's). Sync functions run on a worker thread, async ones on the
-        event loop that started the run."""
-        return self._decorator(self.add_tool, name)
+    def tool(
+        self,
+        name: str | None = None,
+        /,
+        *,
+        description: str | None = None,
+        input_schema: Mapping[str, Any] | None = None,
+    ) -> Callable[[F], F]: ...
+    def tool(
+        self,
+        name: Any = None,
+        /,
+        *,
+        description: str | None = None,
+        input_schema: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Decorator: register a tool the agent file declares `{}`
+        (`@agent.tool("send_email")`; the name defaults to the function's). Its docstring
+        becomes the tool's description and its type hints its input schema, unless
+        `description=` / `input_schema=` are given (see `add_tool`). Sync functions run on
+        a worker thread, async ones on the event loop that started the run."""
+
+        def add(n: str, fn: Callable[..., Any]) -> None:
+            self.add_tool(n, fn, description=description, input_schema=input_schema)
+
+        return self._decorator(add, name)
 
     @overload
-    def step(self, name: F, /) -> F: ...
+    def handler(self, name: F, /) -> F: ...
     @overload
-    def step(self, name: str | None = None, /) -> Callable[[F], F]: ...
-    def step(self, name: Any = None, /) -> Any:
-        """Decorator: register a `custom` step handler. It receives a read-only
-        `StateView` and returns `{field: value}` writes (or a list of `{field, value}`,
-        or None for no writes)."""
+    def handler(self, name: str | None = None, /) -> Callable[[F], F]: ...
+    def handler(self, name: Any = None, /) -> Any:
+        """Decorator: register a `run:` handler. It gets the step's `with:` value and a
+        read-only `StateView` of the run (`fn(input, state)`; or `fn(input)`), and returns
+        the step's result, saved like any step's."""
         return self._decorator(self.add_handler, name)
 
-    handler = step
-
     @overload
-    def ask(self, name: F, /) -> F: ...
+    def person(self, name: F, /) -> F: ...
     @overload
-    def ask(self, name: str | None = None, /) -> Callable[[F], F]: ...
-    def ask(self, name: Any = None, /) -> Any:
-        """Decorator: register an ask handler. It answers the asks to `name`, a person
-        declared under `humans:` (asked with `ask:<name>(...)`), or `"caller"` for a plain
-        `ask(...)`. It receives an `AskRequest` and returns the answer now, or `Defer()` to
-        pause the run until `resume`.
+    def person(self, name: str | None = None, /) -> Callable[[F], F]: ...
+    def person(self, name: Any = None, /) -> Any:
+        """Decorator: answer the questions put to `name`, a person in the agent's `ask:`
+        block, or `"user"` when it has none. It gets an `AskRequest` and returns the
+        answer now, or `Defer()` to pause the run until `resume`.
 
-        An ask handler takes precedence over the person's channel in the agent file
-        (`humans.<name>.http`, ...). Without either, the run pauses. Registering a name the
-        agent does not declare (other than `caller`) fails the registration check
-        (`RegistrationError.unknown_humans`)."""
-        return self._decorator(self.add_ask, name)
+        It wins over the person's channel (`ask.<name>.http`, a plugin kind, ...). A
+        person declared `{}` needs one; without a handler or a channel the run pauses.
+        Registering a name the agent does not declare (other than `user`) fails the
+        registration check (`RegistrationError.unknown_people`)."""
+        return self._decorator(self.add_person, name)
 
     @overload
     def llm(self, name: F, /) -> F: ...
     @overload
     def llm(self, name: str | None = None, /) -> Callable[[F], F]: ...
     def llm(self, name: Any = None, /) -> Any:
-        """Decorator: register a custom model adapter. It receives the request dict
-        (`model`, `messages`, `tools`, `response_format`, `params`, `stream`) and returns
-        the reply text, `{"text", "tool_calls", "usage"}`, or a full response dict."""
+        """Decorator: the model behind a `type: custom` gateway, by the gateway's name. It
+        gets the request dict (`model`, `messages`, `tools`, `response_format`, `params`,
+        `stream`) and returns the reply text, `{"text", "tool_calls", "usage"}`, or a full
+        response dict."""
         return self._decorator(self.add_llm, name)
 
     @overload
@@ -213,7 +261,7 @@ class Agent:
         """Decorator: register a channel plugin inline (`@agent.channel("slack",
         check=check_slack)`; the kind defaults to the function's name). The function is its
         `ask(person, request[, ctx])`: it puts the question to a `Person` declared with
-        `humans.<name>.<kind>` and returns the answer, or `Defer()` once it is delivered.
+        `ask.<name>.<kind>` and returns the answer, or `Defer()` once it is delivered.
         `check(person)`, synchronous, runs once per such person when the agent is sealed
         and raises to reject their config. See `Channel`."""
         if callable(kind):
@@ -233,26 +281,27 @@ class Agent:
 
     # -- running -------------------------------------------------------------------
 
-    async def run(self, input: Inputs | None = None, /, **inputs: Any) -> RunResult:
-        """Run the agent until it completes, pauses, fails or stops.
+    async def run(self, input: str = "", /, *, context: Context | None = None) -> RunResult:
+        """Run the agent on `input` (`$input`) with `context` (`$context`: facts the app
+        knows, such as a customer id) until it completes, pauses, fails or stops.
 
-        Inputs are keyword arguments, a mapping, or both (keywords win). Cancelling the
-        awaiting task cancels the run (it ends `stopped`, `stopped_by="cancelled"`).
+        Cancelling the awaiting task cancels the run (it ends `stopped`,
+        `stopped_by="cancelled"`).
         """
-        return RunResult._from_dict(await self._native.run(_inputs(input, inputs)))
+        return RunResult._from_dict(await self._native.run(_text(input), _context(context)))
 
-    def run_sync(self, input: Inputs | None = None, /, **inputs: Any) -> RunResult:
+    def run_sync(self, input: str = "", /, *, context: Context | None = None) -> RunResult:
         """`run` for scripts: runs on a fresh event loop (not from inside one)."""
         _no_running_loop("run_sync")
-        return asyncio.run(self.run(input, **inputs))
+        return asyncio.run(self.run(input, context=context))
 
-    def stream(self, input: Inputs | None = None, /, **inputs: Any) -> RunStream:
+    def stream(self, input: str = "", /, *, context: Context | None = None) -> RunStream:
         """Run and iterate over the events (`async for ev in agent.stream(...)`)."""
-        data = _inputs(input, inputs)
-        return RunStream(lambda: self._native.stream(data))
+        text, ctx = _text(input), _context(context)
+        return RunStream(lambda: self._native.stream(text, ctx))
 
     async def resume(self, run_id: str, answers: Mapping[str, Any], *, allow_upgrade: bool = False) -> RunResult:
-        """Answer pending asks (by ask key) and continue a paused run.
+        """Answer open questions (by ask key) and continue a paused run.
 
         Raises `InvalidAnswerError` (the run stays paused), `NotPausedError` or
         `RunNotFoundError`.
@@ -291,21 +340,21 @@ def agent(
     checkpoints: str | CheckpointStore | None = None,
     env: Mapping[str, str] | None = None,
     tools: Mapping[str, Callable[..., Any]] | None = None,
-    handlers: Mapping[str, Callable[[StateView], Any]] | None = None,
-    humans: Mapping[str, Callable[[AskRequest], Any]] | None = None,
+    handlers: Mapping[str, Callable[..., Any]] | None = None,
+    people: Mapping[str, Callable[[AskRequest], Any]] | None = None,
     llms: Mapping[str, Callable[[dict[str, Any]], Any]] | None = None,
     channels: Iterable[Channel] | None = None,
     poll_interval: float | None = None,
 ) -> Agent:
-    """Load an agent file.
+    """Load an agent file (`*.agent.yaml`, or a folder's `agent.yaml`).
 
-    - `checkpoints`: a store URI (`"memory"`, `"sqlite:///abs/runs.db"`,
+    - `checkpoints`: a store URI (`"memory"`, `"sqlite"`, `"sqlite:///abs/runs.db"`,
       `"sqlite://rel/runs.db"`) or an object implementing `CheckpointStore`; default:
       the file's `checkpoints` block (memory if none).
     - `env`: the variables `$env.X` reads (only these; default: the process environment).
-    - `tools`, `handlers`, `humans`, `llms`: register callbacks up front (`humans`: ask
-      handlers by the name of the person asked, `"caller"` or a name under `humans:`);
-      when any is given the registration check runs immediately.
+    - `tools`, `handlers`, `people`, `llms`: register callbacks up front (`people`:
+      person handlers by name, `"user"` or a name in the `ask:` block; `llms`: custom
+      gateways by name); when any is given the registration check runs immediately.
     - `channels`: channel plugins (see `Channel`), registered up front like the above.
     - `poll_interval`: how often `wait` polls the store, in seconds (default 0.5).
 
@@ -322,13 +371,13 @@ def agent(
         a.add_tool(name, fn)
     for name, h in (handlers or {}).items():
         a.add_handler(name, h)
-    for name, k in (humans or {}).items():
-        a.add_ask(name, k)
+    for name, p in (people or {}).items():
+        a.add_person(name, p)
     for name, m in (llms or {}).items():
         a.add_llm(name, m)
     for plugin in channels or ():
         a.add_channel(plugin)
-    if any(x is not None for x in (tools, handlers, humans, llms, channels)):
+    if any(x is not None for x in (tools, handlers, people, llms, channels)):
         a.check()
     return a
 
