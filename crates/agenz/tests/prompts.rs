@@ -117,6 +117,7 @@ async fn the_agent_does_not_load(#[case] greet: &str, #[case] files: &[(&str, &s
     let Err(AgentError::Load(e)) = build(&dir.path().join("greeter.agent.yaml"), &Seen::default()) else {
         panic!("expected a load error");
     };
-    let all = e.diagnostics.iter().map(|d| format!("{} {} {}", d.code, d.path, d.message)).collect::<Vec<_>>().join("\n");
+    let all =
+        e.diagnostics.iter().map(|d| format!("{} {} {}", d.code, d.path, d.message)).collect::<Vec<_>>().join("\n");
     assert!(all.contains(needle), "{all}");
 }

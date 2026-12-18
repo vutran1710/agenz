@@ -235,7 +235,7 @@ pub fn write_config(dir: &TempDir, agents: &[&str], tools: &Tools, extra: &str) 
         format!("provide:\n  tools:\n    ship_order:\n      http: {{ url: \"{}\" }}\n", tools.url("/ship"))
     };
     let cfg = format!("listen: 127.0.0.1:0\nagents: [\"agents/*.agent.yaml\"]\n{auth}{provide}{extra}");
-    let path = dir.path().join("server.agenz.yaml");
+    let path = dir.path().join("server.yaml");
     std::fs::write(&path, cfg).unwrap();
     path
 }

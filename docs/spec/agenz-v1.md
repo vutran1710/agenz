@@ -620,7 +620,7 @@ Sources: AG-UI repository, Bedrock AgentCore AG-UI support, A2A specification ov
 MCP server mode (exposing each agent as an MCP tool) is deferred to v2.
 ### Running it
 ```bash
-agenz serve --config server.agenz.yaml
+agenz serve --config server.yaml
 ```
 ```yaml
 # server.yaml

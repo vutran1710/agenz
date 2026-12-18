@@ -239,7 +239,16 @@ impl Engine {
     ) -> Self {
         let registry = host.registry();
         Engine {
-            inner: Arc::new(Inner { program, compiled, adapters, host, registry, store, opts, reach: Mutex::default() }),
+            inner: Arc::new(Inner {
+                program,
+                compiled,
+                adapters,
+                host,
+                registry,
+                store,
+                opts,
+                reach: Mutex::default(),
+            }),
         }
     }
 

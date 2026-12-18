@@ -1,4 +1,4 @@
-# server.agenz.yaml: configuration for `agenz serve`.
+# server.yaml: configuration for `agenz serve`.
 # Values of the exact form `$env.NAME` or `$env.NAME ?? "default"` are read from the
 # environment when the file loads; a missing variable without a default is an error.
 # Unknown keys are errors.

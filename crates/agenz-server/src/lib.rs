@@ -22,7 +22,7 @@
 //!
 //! ```no_run
 //! # async fn demo() -> Result<(), agenz_server::ServerError> {
-//! let config = agenz_server::ServerConfig::from_file(std::path::Path::new("server.agenz.yaml"))?;
+//! let config = agenz_server::ServerConfig::from_file(std::path::Path::new("server.yaml"))?;
 //! let server = agenz_server::build(config).await?;
 //! server.serve(agenz_server::shutdown_signal()).await
 //! # }

@@ -42,7 +42,10 @@ pub struct AskRequest {
 pub enum AskKind {
     Ask,
     /// Answer `yes` to make the call, `no` to skip it.
-    Confirm { tool: String, input: Value },
+    Confirm {
+        tool: String,
+        input: Value,
+    },
 }
 
 /// One offered choice.

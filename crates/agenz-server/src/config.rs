@@ -1,4 +1,4 @@
-//! The server config (`server.agenz.yaml`).
+//! The server config (`server.yaml`).
 //!
 //! ```yaml
 //! listen: 0.0.0.0:8080

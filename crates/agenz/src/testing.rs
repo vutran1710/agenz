@@ -119,7 +119,11 @@ impl StepMocks for StepMockTable {
             value: Ok(value),
             confidence: m.confidence.get(step).copied(),
             delay: m.delay(step),
-            calls: m.calls.get(step).map(|c| c.iter().map(|c| (c.tool.clone(), c.input.clone())).collect()).unwrap_or_default(),
+            calls: m
+                .calls
+                .get(step)
+                .map(|c| c.iter().map(|c| (c.tool.clone(), c.input.clone())).collect())
+                .unwrap_or_default(),
         })
     }
     fn strict(&self) -> bool {

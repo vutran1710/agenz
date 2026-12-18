@@ -178,7 +178,9 @@ pub enum Action {
     Ask(AskAction),
     Run(RunAction),
     /// `return:`: ends the run with this value as its output.
-    Return { value: ValueExpr },
+    Return {
+        value: ValueExpr,
+    },
     /// No action and a `match:`: only decides where to go.
     Route,
 }
@@ -335,13 +337,19 @@ pub enum Next {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "to", rename_all = "snake_case")]
 pub enum Target {
-    Step { step: StepId },
+    Step {
+        step: StepId,
+    },
     /// End the run; the output is the result of the last step that ran.
     End,
     /// Run each branch in parallel, from its first step until it reaches `join`, the
     /// first step every branch reaches. `join` runs once, when its `wait:` is met.
     /// `may_write[i]`: the state fields branch `i` may write before the join.
-    Parallel { branches: Vec<StepId>, join: StepId, may_write: Vec<Vec<String>> },
+    Parallel {
+        branches: Vec<StepId>,
+        join: StepId,
+        may_write: Vec<Vec<String>>,
+    },
 }
 
 impl Target {

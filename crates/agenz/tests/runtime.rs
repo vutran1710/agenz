@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agenz::model::{GatewayError, HostError, RunInput};
-use agenz::{
-    Agent, AgentBuilder, AgentError, Checkpoints, EngineError, Event, RunOptions, RunStatus, ToolSignature,
-};
+use agenz::{Agent, AgentBuilder, AgentError, Checkpoints, EngineError, Event, RunOptions, RunStatus, ToolSignature};
 use agenz_testkit::{FakeClock, Reply, ScriptedLlm};
 use futures::StreamExt;
 use rstest::rstest;

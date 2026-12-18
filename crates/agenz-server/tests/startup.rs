@@ -163,7 +163,7 @@ async fn sqlite_store_survives_a_restart(#[case] checkpoints: &str, #[case] file
 
 #[test]
 fn example_config_parses() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/server.agenz.yaml");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/server.yaml");
     let src = std::fs::read_to_string(&path).unwrap();
     let env = |k: &str| matches!(k, "AGENZ_API_KEYS" | "ORDERS_AUTH").then(|| format!("{k}-value"));
     let cfg = ServerConfig::from_yaml(&src, path.parent().unwrap(), &env).unwrap();
