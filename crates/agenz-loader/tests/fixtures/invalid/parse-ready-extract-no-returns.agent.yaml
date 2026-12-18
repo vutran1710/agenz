@@ -1,0 +1,6 @@
+# expect: Parse @ steps.s.type
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    type: extract

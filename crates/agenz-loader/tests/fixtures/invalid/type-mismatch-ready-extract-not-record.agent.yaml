@@ -1,0 +1,7 @@
+# expect: TypeMismatch @ steps.s.returns
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    type: extract
+    returns: text

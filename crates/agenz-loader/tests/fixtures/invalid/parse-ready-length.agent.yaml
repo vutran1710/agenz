@@ -1,0 +1,7 @@
+# expect: Parse @ steps.s.length
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    type: summarize
+    length: tiny

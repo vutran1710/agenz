@@ -1,0 +1,8 @@
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  order:
+    prompt: "Find the order in {{ $input }}"
+  s:
+    type: reply
+    using: [$order, $input]

@@ -216,3 +216,54 @@ fn ready_guard_step() {
     let kind = p.types.sum("guard.kind").expect("guard.kind");
     assert_eq!(kind.variants.keys().collect::<Vec<_>>(), ["injection", "abuse", "private_data"]);
 }
+
+/// `type: extract`: its result is the `returns:` record, and with `ask:` each required
+/// top-level field has a free-text question.
+#[test]
+fn ready_extract_step() {
+    let l = common::load_file(&common::fixtures().join("valid").join("ready-extract.agent.yaml"))
+        .unwrap_or_else(|e| panic!("{}", common::show(&e.diagnostics)));
+    let p = &l.program;
+    let s = &p.steps[&StepId::new("s")];
+    assert_eq!(s.result_ty, Ty::Named("OrderRef".into()));
+    let agenz_model::Action::Ready(r) = &s.action else { panic!("s is ready-made") };
+    let agenz_model::Ready::Extract { returns, asks, language } = &r.kind else { panic!("s is an extract step") };
+    assert_eq!(returns, "OrderRef");
+    assert_eq!(*language, None);
+    let asks: Vec<(&str, &str)> = asks.iter().map(|(f, a)| (f.as_str(), a.as_str())).collect();
+    assert_eq!(asks, [("order_id", "s.order_id")]);
+    let a = &p.asks["s.order_id"];
+    assert_eq!(a.site, AskSite::Ready);
+    assert_eq!(a.question.src, "What is the order id?\n\n{{ $input }}");
+    assert_eq!(a.choices, agenz_model::ChoiceSource::Text);
+    assert!(!a.allow_other);
+}
+
+/// `type: reply` reads `$input` and its `using:` facts; `type: summarize` keeps `length:`.
+#[rstest]
+#[case::reply("ready-reply.agent.yaml", "reply", Some(&["$order", "$input"][..]), None)]
+#[case::summarize("ready-summarize.agent.yaml", "summarize", None, Some(agenz_model::Length::Medium))]
+fn ready_text_steps(
+    #[case] file: &str,
+    #[case] kind: &str,
+    #[case] using: Option<&[&str]>,
+    #[case] length: Option<agenz_model::Length>,
+) {
+    let l = common::load_file(&common::fixtures().join("valid").join(file))
+        .unwrap_or_else(|e| panic!("{}", common::show(&e.diagnostics)));
+    let s = &l.program.steps[&StepId::new("s")];
+    assert_eq!(s.kind_name(), kind);
+    assert_eq!(s.result_ty, Ty::String);
+    let agenz_model::Action::Ready(r) = &s.action else { panic!("s is ready-made") };
+    let ValueExpr::Expr(from) = &r.from else { panic!("from is an expression") };
+    assert_eq!(from.src, "$input");
+    match &r.kind {
+        agenz_model::Ready::Reply { using: got } => {
+            let got: Vec<&str> =
+                got.iter().map(|v| if let ValueExpr::Expr(e) = v { e.src.as_str() } else { "?" }).collect();
+            assert_eq!(Some(got.as_slice()), using);
+        }
+        agenz_model::Ready::Summarize { length: got } => assert_eq!(Some(*got), length),
+        other => panic!("unexpected {other:?}"),
+    }
+}

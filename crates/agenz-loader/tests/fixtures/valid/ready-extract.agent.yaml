@@ -1,0 +1,13 @@
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  OrderRef: { order_id: text, email: text? }
+ask:
+  customer: pause
+steps:
+  s:
+    type: extract
+    returns: OrderRef
+    ask: customer
+  a:
+    return: $s.order_id

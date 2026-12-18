@@ -1,0 +1,7 @@
+# expect: UnknownName @ steps.s.using
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    type: reply
+    using: [$order]
