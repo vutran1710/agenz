@@ -629,15 +629,20 @@ pub(crate) struct Pass2<'a, 's> {
     in_match: bool,
     /// Names bound locally while compiling (not state reads).
     locals: Vec<String>,
+    /// The current step reads `$input`.
+    reads_input: bool,
     /// Inline asks found so far in the current step: their placeholders
     /// (`$__ask0`, `$__ask1`, ...) are numbered across all of the step's values.
     asks_in_step: usize,
 }
 
-/// Per-step reads, for `UnresolvableRead`.
+/// Per-step reads, for `UnresolvableRead` and `JoinInput`.
 pub(crate) struct Reads {
     pub before: IndexSet<String>,
     pub in_match: IndexSet<String>,
+    /// The step reads `$input`, written or implicit (a ready-made step's `from:` default,
+    /// a tool's `with:` default).
+    pub input: bool,
 }
 
 impl<'a, 's> Pass2<'a, 's> {
@@ -673,12 +678,16 @@ impl<'a, 's> Pass2<'a, 's> {
             match_reads: IndexSet::new(),
             in_match: false,
             locals: vec![],
+            reads_input: false,
             asks_in_step: 0,
         }
     }
 
     fn note_roots(&mut self, roots: impl IntoIterator<Item = String>) {
         for r in roots {
+            if r == "input" && !self.locals.contains(&r) {
+                self.reads_input = true;
+            }
             if self.locals.contains(&r) || !self.state.contains_key(&r) {
                 continue;
             }
@@ -1037,6 +1046,7 @@ impl<'a, 's> Pass2<'a, 's> {
     pub fn step(&mut self, i: usize, s: &StepSrc, shape: &Shape) -> Option<(Step, Reads)> {
         self.reads.clear();
         self.match_reads.clear();
+        self.reads_input = false;
         self.in_match = false;
         self.asks_in_step = 0;
         let n = s.node;
@@ -1138,6 +1148,7 @@ impl<'a, 's> Pass2<'a, 's> {
                     return None;
                 };
                 let known = self.tool_ref(&name, t, &join(path, "tool"));
+                let declared = known && self.tools.get(&name).is_some_and(|t| t.input.is_some());
                 let with = match n.get("with") {
                     Some(w) => match self.value(w, &join(path, "with"), id, "with") {
                         Some((v, ty)) => Some((v, ty, w)),
@@ -1146,8 +1157,13 @@ impl<'a, 's> Pass2<'a, 's> {
                             None
                         }
                     },
+                    // No `with:`: a tool that takes input is sent what the step received.
+                    None if declared => self
+                        .expr("$input", n, &join(path, "with"))
+                        .map(|e| (ValueExpr::Expr(e), self.env.input.clone(), n)),
                     None => None,
                 };
+                let implicit = n.get("with").is_none();
                 if known {
                     let input = self.tools.get(&name).and_then(|t| t.input.clone());
                     if let Some(input) = input {
@@ -1156,8 +1172,17 @@ impl<'a, 's> Pass2<'a, 's> {
                             None => (Ty::record(Vec::<(String, Ty)>::new()), n),
                         };
                         let wpath = join(path, "with");
-                        let why =
-                            |m: &str| format!("`with` does not fit the input of `{name}` ({}): {m}", word(&input));
+                        let why = |m: &str| {
+                            if implicit {
+                                format!(
+                                    "`{name}` has no `with:`, so it is sent what the step receives (`$input`), which \
+                                     does not fit its input ({}): {m}; add `with:`",
+                                    word(&input)
+                                )
+                            } else {
+                                format!("`with` does not fit the input of `{name}` ({}): {m}", word(&input))
+                            }
+                        };
                         // A field's problem points at the field's key; the rest at `with`.
                         let mut whole = vec![];
                         for (field, m) in misfits(self.types, &ty, &input) {
@@ -1322,7 +1347,14 @@ impl<'a, 's> Pass2<'a, 's> {
             result_ty,
             span: s.span,
         };
-        Some((step, Reads { before: std::mem::take(&mut self.reads), in_match: std::mem::take(&mut self.match_reads) }))
+        Some((
+            step,
+            Reads {
+                before: std::mem::take(&mut self.reads),
+                in_match: std::mem::take(&mut self.match_reads),
+                input: self.reads_input,
+            },
+        ))
     }
 
     fn step_ref(&mut self, name: &str, at: &Node, path: &str) -> Option<StepId> {

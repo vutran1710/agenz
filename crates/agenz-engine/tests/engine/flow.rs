@@ -175,7 +175,8 @@ async fn saves_through_reducers(#[case] ft: FieldType, #[case] writes: &[Value],
     assert_eq!(h.state(&r)["f"], expected);
 }
 
-/// `$name` sees the run's input, context and counters; unset fields read as null.
+/// `$name` sees the step's input (what the step before it passed on), what the user
+/// typed, context and counters; unset fields read as null.
 #[tokio::test]
 async fn scope_reads() {
     let agent = Agent::new(vec![
@@ -184,6 +185,7 @@ async fn scope_reads() {
             "out",
             obj([
                 ("input", ex("$input")),
+                ("typed", ex("$run.input")),
                 ("ctx", ex("$context.tenant")),
                 ("runs", ex("$run.runs.a")),
                 ("steps", ex("$run.steps")),
@@ -196,5 +198,5 @@ async fn scope_reads() {
     let mut ctx = serde_json::Map::new();
     ctx.insert("tenant".into(), json!("acme"));
     let r = h.engine.start(agenz_model::RunInput { input: "hi".into(), context: ctx }, h.opts()).await.unwrap();
-    assert_eq!(r.output, Some(json!({"input": "hi", "ctx": "acme", "runs": 1, "steps": 2, "unset": null})));
+    assert_eq!(r.output, Some(json!({"input": 1, "typed": "hi", "ctx": "acme", "runs": 1, "steps": 2, "unset": null})));
 }

@@ -167,7 +167,7 @@ async fn custom_gateway() {
 async fn templates_and_no_save() {
     let agent = Agent::new(vec![
         S::tool("b", "echo").with(obj([("last", tpl("{{ $input }}!"))])).save("out"),
-        S::tool("a", "echo").with(tpl("Hi {{ $input }} {{ $out.last }}")).no_save(),
+        S::tool("a", "echo").with(tpl("Hi {{ $run.input }} {{ $out.last }}")).no_save(),
         S::route("r"),
     ]);
     let h = H::new(agent, host(), Mocks::new());

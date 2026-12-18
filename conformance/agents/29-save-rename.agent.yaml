@@ -8,7 +8,7 @@ state:
 
 steps:
   write:
-    prompt: "Write tagline variant {{ $run.runs.write }} for {{ $input }}"
+    prompt: "Write tagline variant {{ $run.runs.write }} for {{ $run.input }}"
     save: drafts
     max_runs: 3
     on_max: pick

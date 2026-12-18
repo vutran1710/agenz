@@ -1,0 +1,18 @@
+# Unclear: the customer answers in their own words, which flow back to `topic` as text;
+# it sorts them, and the step after receives the words.
+agent: ../agents/54-pipeline.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: something is wrong
+mock:
+  steps: { screen: safe }
+  sequences:
+    topic: [unclear, late]
+expect:
+  status: paused
+  pending: [clarify]
+then:
+  - people: { clarify: { other: it never came } }
+    expect:
+      status: completed
+      runs: { topic: 2, clarify: 1 }
+      output: { got: it never came, topic: late, typed: something is wrong }

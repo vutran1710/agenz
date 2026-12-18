@@ -9,7 +9,7 @@ tools:
 steps:
   poll:
     tool: poll_job
-    with: { job: $input }
+    with: { job: $run.input }
     max_runs: 5
     on_max: gave_up
   check:

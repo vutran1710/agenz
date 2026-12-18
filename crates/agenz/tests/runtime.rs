@@ -226,8 +226,8 @@ async fn a_finished_run_is_not_paused() {
     assert!(matches!(e, AgentError::Engine(EngineError::NotPaused { .. })), "{e}");
 }
 
-/// A `run:` handler gets the step's `with:` and a view of the run, and its return
-/// value is the step's result.
+/// A `run:` handler gets the step's `with:` (here what the step before it passed on) and
+/// a view of the run, and its return value is the step's result.
 #[tokio::test]
 async fn a_handler_gets_input_and_state_and_returns_the_result() {
     let body = r#"
@@ -250,7 +250,7 @@ steps:
         .build()
         .unwrap();
     let r = agent.run_with(RunInput::new("hello"), RunOptions::default()).await.unwrap();
-    assert_eq!(r.output, Some(json!({"got": {"text": "hello"}, "saw": "noted", "text": "hello"})), "{r:?}");
+    assert_eq!(r.output, Some(json!({"got": {"text": "noted"}, "saw": "noted", "text": "hello"})), "{r:?}");
 }
 
 #[tokio::test]

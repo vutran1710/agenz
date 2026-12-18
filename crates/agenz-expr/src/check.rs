@@ -30,6 +30,9 @@ pub struct TypeEnv<'a> {
     pub state: &'a IndexMap<String, Ty>,
     /// Step ids, for `$run.runs.<step>`.
     pub steps: &'a IndexSet<String>,
+    /// What `$input` reads as: the type of what the step receives. Text by default
+    /// (the first step receives what the user typed).
+    pub input: Ty,
     /// Local bindings by name without `$`: `_` in a `check:` rule, inline-ask
     /// placeholders, a confirmation's tool input fields.
     pub locals: IndexMap<String, Ty>,
@@ -41,7 +44,7 @@ pub struct TypeEnv<'a> {
 
 impl<'a> TypeEnv<'a> {
     pub fn new(types: &'a TypeTable, state: &'a IndexMap<String, Ty>, steps: &'a IndexSet<String>) -> Self {
-        TypeEnv { types, state, steps, locals: IndexMap::new(), narrowed: IndexMap::new() }
+        TypeEnv { types, state, steps, input: Ty::String, locals: IndexMap::new(), narrowed: IndexMap::new() }
     }
 
     /// The type of a root reference `$name`, if it resolves.
@@ -50,11 +53,12 @@ impl<'a> TypeEnv<'a> {
             return Some(t.clone());
         }
         match name {
-            "input" => Some(Ty::String),
+            "input" => Some(self.input.clone()),
             // App facts: untyped; a missing key reads as null.
             "context" => Some(Ty::Json),
             "run" => Some(Ty::record([
                 ("id".to_string(), Ty::String),
+                ("input".to_string(), Ty::String),
                 ("steps".to_string(), Ty::Int),
                 ("runs".to_string(), Ty::Named(RUNS.into())),
             ])),

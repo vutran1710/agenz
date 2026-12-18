@@ -15,4 +15,4 @@ steps:
     prompt: "List the facts needed to answer: {{ $input }}"
     next: report
   report:
-    prompt: "Answer {{ $input }} using these facts: {{ $research }}"
+    prompt: "Answer {{ $run.input }} using these facts: {{ $research }}"

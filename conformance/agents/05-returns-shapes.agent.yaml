@@ -15,19 +15,19 @@ steps:
   summary:
     prompt: "Summarize this ticket in one line: {{ $input }}"
   words:
-    prompt: "How many words are in this ticket? {{ $input }}"
+    prompt: "How many words are in this ticket? {{ $run.input }}"
     returns: number
   urgent:
-    prompt: "Is this ticket urgent? {{ $input }}"
+    prompt: "Is this ticket urgent? {{ $run.input }}"
     returns: yes/no
   labels:
-    prompt: "Label this ticket: {{ $input }}"
+    prompt: "Label this ticket: {{ $run.input }}"
     returns: list of text
   priority:
-    prompt: "Rate the priority of this ticket: {{ $input }}"
+    prompt: "Rate the priority of this ticket: {{ $run.input }}"
     returns: Priority
   customer:
-    prompt: "Who wrote this ticket, and which orders do they mention? {{ $input }}"
+    prompt: "Who wrote this ticket, and which orders do they mention? {{ $run.input }}"
     returns: Customer
   done:
     return:

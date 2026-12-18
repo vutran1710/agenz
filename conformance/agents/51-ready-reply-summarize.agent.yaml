@@ -9,5 +9,6 @@ steps:
     from: $context.notes
     length: short
   answer:
+    from: $run.input
     type: reply
     using: [$notes, $context.order]

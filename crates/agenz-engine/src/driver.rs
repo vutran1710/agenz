@@ -11,8 +11,8 @@ use std::time::Duration;
 use agenz_model::checkpoint::CHECKPOINT_SCHEMA_VERSION;
 use agenz_model::{
     Action, AgentRef, AskRequest, Branch, Checkpoint, ErrorKind, Event, MAIN_THREAD, OnError, OnLimit, OnMax, Program,
-    RunError, RunId, RunInput, RunMeta, RunResult, RunStatus, Step, StepId, StoreError, Thread, ThreadStatus, Wait,
-    Write,
+    ReadyKind, RunError, RunId, RunInput, RunMeta, RunResult, RunStatus, Step, StepId, StoreError, Thread,
+    ThreadStatus, Wait, Write,
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -123,6 +123,16 @@ impl Driver {
 
     fn thread(&self, id: u32) -> Option<&Thread> {
         self.cp.threads.iter().find(|t| t.id == id)
+    }
+
+    /// What the thread's next step receives: what the step before it passed on, or the
+    /// run's text before the main thread's first step.
+    fn input_of(&self, id: u32) -> Value {
+        match self.thread(id).and_then(|t| t.input.clone()) {
+            Some(v) => v,
+            None if id == MAIN_THREAD && self.thread(id).is_some_and(|t| t.last.is_none()) => self.sh.input.clone(),
+            None => Value::Null,
+        }
     }
 
     fn thread_mut(&mut self, id: u32) -> &mut Thread {
@@ -480,6 +490,7 @@ impl Driver {
     /// Start a step's task (`step_started`).
     fn start(&mut self, id: u32, step: &Step, prog: Progress, wait_error: Option<(RunError, Option<String>)>) {
         let view = self.view(id).clone();
+        let input = self.input_of(id);
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
         {
             let t = self.thread_mut(id);
@@ -495,6 +506,7 @@ impl Driver {
             thread: id,
             branch,
             step: step.id.clone(),
+            input,
             view,
             runs: self.cp.runs.clone(),
             steps: self.cp.steps_executed,
@@ -605,12 +617,14 @@ impl Driver {
             _ => vec![],
         };
         let mut view = self.view(id).clone();
+        let input = self.input_of(id);
         let mv = (|| {
             for w in &writes {
                 state::apply(&p, &mut view, w)?;
             }
             let scope = ThreadScope {
                 sh: &self.sh,
+                input: &input,
                 state: &view,
                 masked: &prog.masked,
                 runs: &self.cp.runs,
@@ -622,10 +636,12 @@ impl Driver {
         match mv {
             Ok(mv) => {
                 self.apply_writes(id, &writes).map_err(|e| End::Failed(e.in_step(&step.id), None))?;
+                let passed = passes_on(&p, step, &input, result.as_ref());
                 let t = self.thread_mut(id);
                 if result.is_some() {
                     t.last = result;
                 }
+                t.input = Some(passed);
                 t.progress = None;
                 self.sh.emitter.emit(ended);
                 self.go(id, &step.id, mv, prog.seq)
@@ -649,9 +665,11 @@ impl Driver {
                     self.thread_mut(id).last = Some(Value::Null);
                 }
                 let locals = IndexMap::new();
+                let input = self.input_of(id);
                 let mv = {
                     let scope = ThreadScope {
                         sh: &self.sh,
+                        input: &input,
                         state: self.view(id),
                         masked: &prog.masked,
                         runs: &self.cp.runs,
@@ -711,6 +729,9 @@ impl Driver {
         seq: u32,
     ) {
         let snapshot = self.view(id).clone();
+        // Each branch receives what the forking step passed on; the join has no single
+        // previous step, so it receives nothing.
+        let passed = self.thread_mut(id).input.take();
         let first = self.cp.threads.iter().map(|t| t.id).max().unwrap_or(0) + 1;
         for (index, start) in branches.into_iter().enumerate() {
             let next_id = first + index as u32;
@@ -719,6 +740,7 @@ impl Driver {
                 status: ThreadStatus::Running,
                 at: Some(start.clone()),
                 last: None,
+                input: passed.clone(),
                 branch: Some(Branch {
                     parent: id,
                     fork: from.clone(),
@@ -957,6 +979,7 @@ pub(crate) async fn start(inner: Arc<Inner>, input: RunInput, opts: RunOptions) 
             status: ThreadStatus::Running,
             at: p.steps.keys().next().cloned(),
             last: None,
+            input: None,
             branch: None,
             progress: None,
             error: None,
@@ -1156,4 +1179,22 @@ fn _assert_send() {
     fn is_send<T: Send>(_: T) {}
     let _ = |inner: Arc<Inner>, input: RunInput| is_send(start(inner, input, RunOptions::default()));
     let _ = Instant::now;
+}
+
+/// What a completed step passes on to the next one: a step that only decides (a
+/// routing step, `classify`, `guard`) passes on what it received; an ask with
+/// `allow_other` answered in the person's own words passes on the words as text; every
+/// other step passes on its result.
+fn passes_on(p: &Program, step: &Step, input: &Value, result: Option<&Value>) -> Value {
+    match &step.action {
+        Action::Route => input.clone(),
+        Action::Ready(r) if matches!(r.kind.kind(), ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
+        Action::Ask(a) if p.asks.get(&a.ask).is_some_and(|d| d.allow_other) => match result {
+            Some(Value::Object(m)) if m.len() == 1 && m.get("other").is_some_and(Value::is_string) => {
+                m["other"].clone()
+            }
+            r => r.cloned().unwrap_or(Value::Null),
+        },
+        _ => result.cloned().unwrap_or(Value::Null),
+    }
 }

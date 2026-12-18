@@ -7,11 +7,11 @@ steps:
     prompt: "Plan {{ $input }}"
     next: [fast_answer, smart_answer]
   fast_answer:
-    prompt: "Answer briefly: {{ $input }}"
+    prompt: "Answer briefly: {{ $run.input }}"
     model: fast
     next: reply
   smart_answer:
-    prompt: "Answer carefully: {{ $input }}"
+    prompt: "Answer carefully: {{ $run.input }}"
     model: smart
     next: reply
   reply:

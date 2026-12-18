@@ -1,0 +1,16 @@
+# expect: TypeMismatch @ steps.find.with.id
+# `find` receives the record `order` filled, which has no `id`.
+name: input-field
+model: anthropic/claude-haiku-5-5
+types:
+  Order: { order_id: text }
+  ById: { id: text }
+tools:
+  lookup: { input: ById }
+steps:
+  order:
+    type: extract
+    returns: Order
+  find:
+    tool: lookup
+    with: { id: $input.id }

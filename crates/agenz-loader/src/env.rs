@@ -27,6 +27,9 @@ impl Scope for EnvScope<'_> {
     fn input(&self) -> &Value {
         &self.null
     }
+    fn run_input(&self) -> &Value {
+        &self.null
+    }
     fn context(&self) -> &Value {
         &self.null
     }

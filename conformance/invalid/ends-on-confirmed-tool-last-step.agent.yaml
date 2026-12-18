@@ -17,4 +17,4 @@ steps:
     returns: number
   refund:
     tool: issue_refund
-    with: { order: $input, amount: $amount }
+    with: { order: $run.input, amount: $amount }

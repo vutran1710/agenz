@@ -95,7 +95,7 @@ steps:
   editor:
     ask: editor
     question: |
-      Report on "{{ $input }}" is ready ({{ size($findings) }} findings).
+      Report on "{{ $run.input }}" is ready ({{ size($findings) }} findings).
       {{ $draft | truncate(1500) }}
     choices: EditorDecision
     timeout: 48h
@@ -107,7 +107,7 @@ steps:
 
   publish:
     tool: publish
-    with: { title: $input, body: $draft, sources: $findings }
+    with: { title: $run.input, body: $draft, sources: $findings }
     check:
       $draft: text
 

@@ -22,4 +22,4 @@ steps:
     save: sources
     next: answer
   answer:
-    prompt: "Answer {{ $input }} using: {{ $sources }}"
+    prompt: "Answer {{ $run.input }} using: {{ $sources }}"

@@ -7,6 +7,7 @@
 mod decls;
 mod diags;
 mod env;
+mod flow_in;
 mod graph;
 pub mod mermaid;
 mod names;
@@ -18,8 +19,8 @@ pub mod yaml;
 
 use agenz_expr::{Compiled, Compiler, TypeEnv};
 use agenz_model::{
-    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, ModelDecl, Program,
-    ReadyKind, Requirements, Step, StepId, ToolRunner, Ty, channel_kind,
+    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, ModelDecl, Next,
+    Program, ReadyKind, Requirements, Step, StepId, Target, ToolRunner, Ty, channel_kind,
 };
 use indexmap::{IndexMap, IndexSet};
 
@@ -294,6 +295,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
         );
     }
     let state = infer_state(root.get("state"), &srcs, &shapes, &types, d);
+    let input_tys = flow_in::input_types(&srcs, &shapes);
 
     // Pass 2.
     let state_tys: IndexMap<String, Ty> = state.iter().map(|(k, f)| (k.clone(), f.value_ty())).collect();
@@ -325,6 +327,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
             p2.confirm(spec, tools.get(&spec.tool).and_then(|t| t.input.as_ref()));
         }
         for (i, (s, sh)) in srcs.iter().zip(&shapes).enumerate() {
+            p2.env.input = input_tys[i].clone();
             match p2.step(i, s, sh) {
                 Some((step, r)) => {
                     steps.insert(step.id.clone(), step);
@@ -340,6 +343,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
     }
     let nodes: Vec<&yaml::Node> = srcs.iter().map(|s| s.node).collect();
     graph::analyze(&mut steps, &reads, &state, &tools, &types, &nodes, d);
+    join_input(&steps, &reads, &srcs, d);
 
     // Capabilities.
     if let Some(caps_fn) = opts.caps {
@@ -407,6 +411,41 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
     };
     program.digest = program.compute_digest();
     Some((program, compiler.finish()))
+}
+
+/// A step where parallel branches join has no single previous step, so it cannot read
+/// `$input` (`JoinInput`).
+fn join_input(steps: &IndexMap<StepId, Step>, reads: &[Reads], srcs: &[StepSrc], d: &mut Diags) {
+    let mut joins: Vec<&StepId> = vec![];
+    for s in steps.values() {
+        let targets: Vec<&Target> = match &s.next {
+            Next::To { target } => vec![target],
+            Next::Cases { cases } => cases.iter().map(|c| &c.target).collect(),
+            Next::Default { .. } => vec![],
+        };
+        for t in targets {
+            if let Target::Parallel { join, .. } = t
+                && !joins.contains(&join)
+            {
+                joins.push(join);
+            }
+        }
+    }
+    for j in joins {
+        let Some(i) = steps.get_index_of(j) else { continue };
+        if reads.get(i).is_some_and(|r| r.input) {
+            let src = &srcs[i];
+            d.push(
+                DiagCode::JoinInput,
+                &src.path,
+                Some(src.span),
+                format!(
+                    "parallel branches meet at `{j}`, so it has no single previous step to receive `$input` from; \
+                     read the branches' results by name instead (`$a`, `$b`), or give a ready-made step `from:`"
+                ),
+            );
+        }
+    }
 }
 
 /// Every state field: `state:` declarations, then step results under their `save`

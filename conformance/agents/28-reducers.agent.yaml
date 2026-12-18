@@ -15,7 +15,7 @@ state:
 
 steps:
   note:
-    prompt: "Write a one-line note on attempt {{ $run.runs.note }} at: {{ $input }}"
+    prompt: "Write a one-line note on attempt {{ $run.runs.note }} at: {{ $run.input }}"
     save: notes
     max_runs: 3
     on_max: done

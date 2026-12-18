@@ -1,0 +1,38 @@
+# Each step receives what the step before it passed on, as `$input`; the first step
+# receives what the user typed, readable anywhere as `$run.input`. A step that only
+# decides (guard, classify, a routing step) passes its input through; an ask passes on
+# the answer, in the person's own words as text; every other step passes on its result.
+name: pipeline
+model: anthropic/claude-haiku-5-5
+types:
+  Problem:
+    one of: [late, broken]
+ask:
+  customer: pause
+steps:
+  screen:
+    type: guard
+    next: { safe: topic, unsafe: refused }
+  topic:
+    type: classify
+    next:
+      late: sorted
+      broken: draft
+      unclear: clarify
+  clarify:
+    ask: customer
+    question: What went wrong?
+    choices: Problem
+    allow_other: true
+    max_runs: 1
+    on_max: refused
+    next: topic
+  draft:
+    prompt: "Apologise for this: {{ $input }}"
+    next: drafted
+  sorted:
+    return: { got: $input, topic: $topic, typed: $run.input }
+  drafted:
+    return: { got: $input, typed: $run.input }
+  refused:
+    return: { got: $input, typed: $run.input }

@@ -20,4 +20,4 @@ steps:
       note: "Lookup for {{ $context.customer_id }}"
       limit: 1
   reply:
-    prompt: "Tell the customer that order {{ $input }} is {{ $order.status }}."
+    prompt: "Tell the customer that order {{ $run.input }} is {{ $order.status }}."

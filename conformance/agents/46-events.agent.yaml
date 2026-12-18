@@ -11,7 +11,7 @@ steps:
     tool: lookup_invoice
     with: { id: $input }
   message:
-    prompt: "Tell the customer invoice {{ $input }} is {{ $invoice.status }}"
+    prompt: "Tell the customer invoice {{ $run.input }} is {{ $invoice.status }}"
   log:
     run: record_notice
     with: { message: $message }

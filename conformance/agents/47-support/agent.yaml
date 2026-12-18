@@ -130,7 +130,7 @@ steps:
 
   reply:
     prompt: |
-      Customer asked: {{ $input }}
+      Customer asked: {{ $run.input }}
       Topic: {{ $topic }}
       {% if $tips %}Tips: {{ $tips }}{% endif %}
       {% if $refund %}Refund decision: {{ $refund }}{% endif %}

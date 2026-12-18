@@ -1,0 +1,18 @@
+# `$input` has the type of what the step receives: `find` receives the record `order`
+# filled, so `$input.order_id` type-checks; `notify` receives the tool's untyped result.
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Order: { order_id: text }
+tools:
+  lookup: { input: Order }
+  ping: {}
+steps:
+  order:
+    type: extract
+    returns: Order
+  find:
+    tool: lookup
+  notify:
+    tool: ping
+    with: { about: $input.anything, id: $order.order_id, typed: $run.input }

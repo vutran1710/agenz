@@ -47,7 +47,7 @@ steps:
   draft:
     prompt: |
       Order {{ $context.order_id }} is {{ $order.status }} ({{ $order.amount }} USD).
-      The customer writes: {{ $input }}
+      The customer writes: {{ $run.input }}
       Draft a short, polite reply.
 
   decide:

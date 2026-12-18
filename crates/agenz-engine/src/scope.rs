@@ -12,6 +12,8 @@ use crate::shared::Shared;
 /// A read-only view of a run as one thread sees it.
 pub(crate) struct ThreadScope<'a> {
     pub sh: &'a Shared,
+    /// What the step receives: `$input`.
+    pub input: &'a Value,
     /// The thread's state: the main state, or a branch's snapshot plus its writes.
     pub state: &'a IndexMap<String, Value>,
     /// Fields that read as null for this step (`wait: first`).
@@ -35,6 +37,9 @@ impl Scope for ThreadScope<'_> {
         }
     }
     fn input(&self) -> &Value {
+        self.input
+    }
+    fn run_input(&self) -> &Value {
         &self.sh.input
     }
     fn context(&self) -> &Value {

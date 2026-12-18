@@ -14,7 +14,7 @@ state:
 steps:
   draft:
     prompt: |
-      Write a product description for {{ $input }}.
+      Write a product description for {{ $run.input }}.
       {% if $todo %}Also do this: {{ $todo }}{% endif %}
     max_runs: 3
     on_max: publish

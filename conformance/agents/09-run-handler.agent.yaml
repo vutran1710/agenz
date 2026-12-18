@@ -7,4 +7,4 @@ steps:
     run: load_account
     with: { user_id: $context.user_id }
   greet:
-    prompt: "Greet {{ $account.name }}, a {{ $account.plan }} customer, and answer: {{ $input }}"
+    prompt: "Greet {{ $account.name }}, a {{ $account.plan }} customer, and answer: {{ $run.input }}"

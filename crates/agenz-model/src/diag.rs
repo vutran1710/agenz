@@ -63,6 +63,9 @@ pub enum DiagCode {
     ParallelOverwrite,
     /// The branches of `next: [a, b]` meet at a step before the run can end (extension).
     UnjoinedBranches,
+    /// A step where parallel branches join has no single previous step: it does not read
+    /// `$input`, written or implicit.
+    JoinInput,
     /// `returns`, `types`, tool `input` shapes, checks and match patterns type-check.
     TypeMismatch,
     /// `min`/`max` only with `pick: many`; `default` is a valid answer.
@@ -116,6 +119,7 @@ impl DiagCode {
             DiagCode::NestingTooDeep => "NestingTooDeep",
             DiagCode::ParallelOverwrite => "ParallelOverwrite",
             DiagCode::UnjoinedBranches => "UnjoinedBranches",
+            DiagCode::JoinInput => "JoinInput",
             DiagCode::TypeMismatch => "TypeMismatch",
             DiagCode::AskOptions => "AskOptions",
             DiagCode::MissingCapability => "MissingCapability",
@@ -149,6 +153,7 @@ impl DiagCode {
             NestingTooDeep,
             ParallelOverwrite,
             UnjoinedBranches,
+            JoinInput,
             TypeMismatch,
             AskOptions,
             MissingCapability,

@@ -17,8 +17,11 @@ pub trait Scope {
     /// A state field's current value. `None` when unset (and not optional — the scope
     /// returns `Some(null)` for unset optional fields).
     fn field(&self, name: &str) -> Option<Cow<'_, Value>>;
-    /// `$input`: the run's text, as a JSON string.
+    /// `$input`: what the step received (the previous step's output; for the first
+    /// step, what the user typed).
     fn input(&self) -> &Value;
+    /// `$run.input`: what the user typed, as a JSON string.
+    fn run_input(&self) -> &Value;
     /// `$context`: the app's facts, as a JSON object.
     fn context(&self) -> &Value;
     fn run_id(&self) -> String;
@@ -246,6 +249,7 @@ impl<'s> Evaluator<'s> {
             "run" => {
                 let mut m = Map::new();
                 m.insert("id".into(), Value::String(self.scope.run_id()));
+                m.insert("input".into(), self.scope.run_input().clone());
                 m.insert("steps".into(), Value::from(self.scope.steps()));
                 m.insert("runs".into(), Value::Object(self.scope.all_runs()));
                 Ok(V::owned(Value::Object(m)))

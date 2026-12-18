@@ -14,7 +14,7 @@ steps:
     next: [notify, order]
   notify:
     tool: notify_team
-    with: { text: $input }
+    with: { text: $run.input }
     next: reply
   order:
     tool: lookup_order

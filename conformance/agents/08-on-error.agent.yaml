@@ -15,13 +15,13 @@ steps:
     on_error: skip
   primary:
     tool: primary_search
-    with: { query: $input }
+    with: { query: $run.input }
     on_error: backup
     next: answer
   backup:
     tool: backup_search
-    with: { query: $input }
+    with: { query: $run.input }
   answer:
     prompt: |
-      Answer {{ $input }} using these results:
+      Answer {{ $run.input }} using these results:
       {% if $primary %}{{ $primary }}{% else %}{{ $backup }}{% endif %}

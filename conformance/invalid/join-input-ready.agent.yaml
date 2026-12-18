@@ -1,0 +1,17 @@
+# expect: JoinInput @ steps.merge
+# Parallel branches meet at `merge`, so it has no single previous step: a ready-made
+# step there must say what it works on with `from:`.
+name: join-input
+model: anthropic/claude-haiku-5-5
+steps:
+  start:
+    prompt: "Plan research on {{ $input }}"
+    next: [web, docs]
+  web:
+    prompt: "Search the web for {{ $input }}"
+    next: merge
+  docs:
+    prompt: "Search the docs for {{ $input }}"
+    next: merge
+  merge:
+    type: summarize

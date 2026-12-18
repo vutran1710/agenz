@@ -10,6 +10,7 @@ use super::*;
 struct S {
     state: Map<String, Value>,
     input: Value,
+    run_input: Value,
     context: Value,
     locals: Map<String, Value>,
 }
@@ -20,6 +21,9 @@ impl Scope for S {
     }
     fn input(&self) -> &Value {
         &self.input
+    }
+    fn run_input(&self) -> &Value {
+        &self.run_input
     }
     fn context(&self) -> &Value {
         &self.context
@@ -120,6 +124,7 @@ fn scope() -> S {
     S {
         state: state.as_object().unwrap().clone(),
         input: json!("refund order 123"),
+        run_input: json!("I was charged twice"),
         context: json!({"customer_id": "c-9", "email": "a@b.c"}),
         locals: Map::new(),
     }
@@ -249,6 +254,7 @@ fn missing_paths_are_errors(#[case] src: &str, #[case] message: &str) {
 #[case::runs_of_step("$run.runs.reply", json!(2))]
 #[case::step_not_run("$run.runs.answer", json!(0))]
 #[case::input_is_text("$input", json!("refund order 123"))]
+#[case::run_input_is_what_the_user_typed("$run.input", json!("I was charged twice"))]
 #[case::context_path("$context.customer_id", json!("c-9"))]
 fn references(#[case] src: &str, #[case] expected: Value) {
     assert_eq!(run(src), expected);
@@ -296,6 +302,7 @@ fn type_errors(#[case] src: &str, #[case] kind: Option<DiagKind>) {
 #[case::list_index_then_field("$docs[0].title", Ty::String)]
 #[case::conditional("$total > 1 ? 'a' : 'b'", Ty::String)]
 #[case::input("$input", Ty::String)]
+#[case::run_input("$run.input", Ty::String)]
 #[case::context("$context.anything.at.all", Ty::Json)]
 #[case::unit_choice("$refund.approve", Ty::Bool)]
 #[case::choice_fields("$refund.partial", Ty::optional(Ty::record([("amount".to_string(), Ty::Number)])))]
@@ -304,6 +311,19 @@ fn type_errors(#[case] src: &str, #[case] kind: Option<DiagKind>) {
 #[case::has("has($context.email)", Ty::Bool)]
 fn infers_types(#[case] src: &str, #[case] expected: Ty) {
     assert_eq!(ty(src).unwrap(), expected);
+}
+
+/// `$input` type-checks as the type the loader gives the step's input.
+#[rstest]
+#[case::record_field("$input.order_id", Ty::record([("order_id".to_string(), Ty::String)]), Ok(Ty::String))]
+#[case::record_unknown_field("$input.nope", Ty::record([("order_id".to_string(), Ty::String)]), Err(DiagKind::TypeMismatch))]
+#[case::untyped_anything("$input.any.path", Ty::Json, Ok(Ty::Json))]
+#[case::run_input_stays_text("$run.input", Ty::Json, Ok(Ty::String))]
+fn input_has_the_step_input_type(#[case] src: &str, #[case] input: Ty, #[case] expected: Result<Ty, DiagKind>) {
+    let f = fixture();
+    let mut env = TypeEnv::new(&f.types, &f.state, &f.steps);
+    env.input = input;
+    assert_eq!(check_expr(src, &env).map_err(|e| e.kind), expected);
 }
 
 #[test]
@@ -344,6 +364,7 @@ fn durations_and_timestamps(#[case] src: &str, #[case] expected: Value) {
 #[case::for_loop_and_env("{% for d in $docs %}{{ d.title }};{% endfor %} {{ $env.REGION }}", "a;b; eu")]
 #[case::size_function("{{ size($docs) }} docs, {{ size($input) }} chars", "2 docs, 16 chars")]
 #[case::truncate_filter("{{ $input | truncate(6) }}", "refun…")]
+#[case::run_input("You said: {{ $run.input }}", "You said: I was charged twice")]
 #[case::truncate_short_text("{{ $tier | truncate(10) }}", "gold")]
 #[case::unset_prints_empty("[{{ $unset }}][{{ $context.phone }}][{{ $maybe }}]", "[][][]")]
 #[case::if_on_missing("{% if $unset %}x{% else %}none{% endif %}", "none")]

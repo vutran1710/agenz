@@ -1,0 +1,122 @@
+//! What each step receives as `$input`, by type, before the steps are compiled.
+//!
+//! A step receives what the step before it passed on; the first step receives what the
+//! user typed (text). A step that only decides (a routing step, `classify`, `guard`)
+//! passes on what it received; an ask that takes the person's own words passes on
+//! either a choice or text, so untyped; every other step passes on its result. Where
+//! several steps lead into one and pass on different types, its `$input` is untyped and
+//! checked when the step runs.
+
+use agenz_model::{ReadyKind, Ty};
+
+use crate::steps::{Act, Shape, StepSrc};
+use crate::yaml::{Node, NodeKind};
+
+/// Where a step goes, by edge, from its raw YAML (pass 2 checks the targets).
+struct Out {
+    /// `next:` targets (cases, lists, the step written after): carry what it passes on.
+    next: Vec<String>,
+    /// `on_error:` and `on_max:` steps: carry what the step itself received.
+    same: Vec<String>,
+    /// `on_error: skip`: the `next:` targets may also get what it received.
+    skip: bool,
+}
+
+fn targets(n: &Node, out: &mut Vec<String>) {
+    match &n.kind {
+        NodeKind::Str(s) => out.push(s.clone()),
+        NodeKind::Seq(items) => items.iter().for_each(|i| targets(i, out)),
+        NodeKind::Map(entries) => {
+            // `{ to: step }` on a classify case, else a map of cases.
+            if let Some(to) = n.get("to") {
+                targets(to, out);
+            } else {
+                for (_, _, v) in entries {
+                    targets(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
+    let n = srcs[i].node;
+    let mut next = vec![];
+    if shapes[i].act != Act::Return {
+        match n.get("next") {
+            Some(t) => targets(t, &mut next),
+            None => next.extend(srcs.get(i + 1).map(|s| s.id.clone())),
+        }
+    }
+    let mut same = vec![];
+    let mut skip = false;
+    for key in ["on_error", "on_max"] {
+        match n.get(key).and_then(Node::as_str) {
+            Some("skip") if key == "on_error" => skip = true,
+            Some("fail" | "stop") | None => {}
+            Some(s) => same.push(s.to_string()),
+        }
+    }
+    Out { next, same, skip }
+}
+
+/// What a step passes on, given what it received.
+fn passes_on(shape: &Shape, input: &Ty) -> Ty {
+    match shape.act {
+        Act::Route | Act::Ready(ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
+        Act::Ask if shape.ask.as_ref().is_some_and(|a| a.allow_other) => Ty::Json,
+        _ => shape.result_ty.clone(),
+    }
+}
+
+fn join(a: Option<&Ty>, b: &Ty) -> Ty {
+    match a {
+        None => b.clone(),
+        Some(a) if a == b => a.clone(),
+        Some(_) => Ty::Json,
+    }
+}
+
+/// The type of `$input` at each step, in step order. A step nothing leads into (other
+/// than the first) receives nothing typed: untyped.
+pub(crate) fn input_types(srcs: &[StepSrc], shapes: &[Shape]) -> Vec<Ty> {
+    let index = |id: &str| srcs.iter().position(|s| s.id == id);
+    let outs: Vec<Out> = (0..srcs.len()).map(|i| outs(srcs, shapes, i)).collect();
+    let mut ins: Vec<Option<Ty>> = vec![None; srcs.len()];
+    if !srcs.is_empty() {
+        ins[0] = Some(Ty::String);
+    }
+    // Types only widen (to untyped), so this settles in a few rounds.
+    for _ in 0..=srcs.len() * 2 {
+        let mut changed = false;
+        for i in 0..srcs.len() {
+            let Some(input) = ins[i].clone() else { continue };
+            let passed = passes_on(&shapes[i], &input);
+            let mut give = |j: usize, t: &Ty, ins: &mut Vec<Option<Ty>>| {
+                let new = join(ins[j].as_ref(), t);
+                if ins[j].as_ref() != Some(&new) {
+                    ins[j] = Some(new);
+                    changed = true;
+                }
+            };
+            for t in &outs[i].next {
+                if let Some(j) = index(t) {
+                    give(j, &passed, &mut ins);
+                    if outs[i].skip {
+                        give(j, &input, &mut ins);
+                    }
+                }
+            }
+            for t in &outs[i].same {
+                if let Some(j) = index(t) {
+                    give(j, &input, &mut ins);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    ins.into_iter().map(|t| t.unwrap_or(Ty::Json)).collect()
+}

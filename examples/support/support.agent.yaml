@@ -53,7 +53,7 @@ steps:
     system: You are a support agent. Use the tools to check facts before answering.
     prompt: |
       Customer {{ $context.customer_id }} writes ({{ $topic }}):
-      {{ $input }}
+      {{ $run.input }}
       {% if $review %}Fix this in your new draft: {{ $review.notes }}{% endif %}
     tools: [lookup_invoice]
     max_tool_rounds: 3
@@ -88,7 +88,7 @@ steps:
 
   escalate:
     tool: open_ticket
-    with: { team: $decide.escalate.team, summary: $input }
+    with: { team: $decide.escalate.team, summary: $run.input }
     next: escalated
 
   escalated:

@@ -1,0 +1,9 @@
+# A prompt step passes on its result: the step after it receives the model's text.
+agent: ../agents/54-pipeline.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: the lid is cracked
+mock:
+  steps: { screen: safe, topic: broken, draft: Sorry about the lid. }
+expect:
+  status: completed
+  output: { got: Sorry about the lid., typed: the lid is cracked }

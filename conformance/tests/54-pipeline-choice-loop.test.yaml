@@ -1,0 +1,12 @@
+# A picked choice flows back to `topic` as its name.
+agent: ../agents/54-pipeline.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: something is wrong
+mock:
+  steps: { screen: safe }
+  sequences:
+    topic: [unclear, late]
+  people: { clarify: late }
+expect:
+  status: completed
+  output: { got: late, topic: late, typed: something is wrong }

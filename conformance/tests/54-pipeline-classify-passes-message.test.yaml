@@ -1,0 +1,9 @@
+# A guard and a classify only decide: the step after them receives the message.
+agent: ../agents/54-pipeline.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: my parcel is late
+mock:
+  steps: { screen: safe, topic: late }
+expect:
+  status: completed
+  output: { got: my parcel is late, topic: late, typed: my parcel is late }

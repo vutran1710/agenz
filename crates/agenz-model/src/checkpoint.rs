@@ -35,7 +35,7 @@ pub struct Checkpoint {
     /// Optimistic-concurrency counter; `save` is compare-and-set on it.
     pub version: u64,
     pub status: RunStatus,
-    /// `$input`: always text.
+    /// What the user typed: `$run.input`, and the first step's `$input`.
     pub input: String,
     /// `$context`: facts the app passed in.
     #[serde(default)]
@@ -88,6 +88,11 @@ pub struct Thread {
     /// thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<Value>,
+    /// What the thread's next step receives as `$input`: what the step before it passed
+    /// on. `None` on the main thread before its first step (it receives the run's
+    /// text) and at a parallel join, which has no single previous step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
     /// For a branch thread: where it came from and where it stops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<Branch>,

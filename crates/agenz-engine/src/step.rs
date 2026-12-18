@@ -36,6 +36,8 @@ pub(crate) struct StepJob {
     /// The thread id, for branch threads (events and `Cx::branch`).
     pub branch: Option<u32>,
     pub step: StepId,
+    /// What the step receives: `$input`.
+    pub input: Value,
     /// The thread's state.
     pub view: IndexMap<String, Value>,
     pub runs: IndexMap<String, u32>,
@@ -245,6 +247,7 @@ impl StepRun {
     fn scope<'a>(&'a self, locals: &'a IndexMap<String, Value>) -> ThreadScope<'a> {
         ThreadScope {
             sh: &self.sh,
+            input: &self.job.input,
             state: &self.job.view,
             masked: &self.job.progress.masked,
             runs: &self.job.runs,

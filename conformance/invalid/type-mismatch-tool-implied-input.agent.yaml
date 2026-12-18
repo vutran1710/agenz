@@ -1,0 +1,15 @@
+# expect: TypeMismatch @ steps.find.with
+# A tool with no `with:` is sent what its step receives; here a number, which does not
+# fit the tool's input.
+name: implied-input
+model: anthropic/claude-haiku-5-5
+types:
+  Lookup: { order_id: text }
+tools:
+  lookup: { input: Lookup }
+steps:
+  count:
+    prompt: "How many orders are in {{ $input }}?"
+    returns: number
+  find:
+    tool: lookup

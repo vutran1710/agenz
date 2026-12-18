@@ -523,6 +523,7 @@ impl Compiled {
                 "run" => {
                     let mut m = Map::new();
                     m.insert("id".into(), Value::String(scope.run_id()));
+                    m.insert("input".into(), scope.run_input().clone());
                     m.insert("steps".into(), Value::from(scope.steps()));
                     m.insert("runs".into(), Value::Object(scope.all_runs()));
                     Value::Object(m)

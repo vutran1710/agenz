@@ -1,7 +1,0 @@
-# expect: Parse @ steps.s.from
-name: t
-model: anthropic/claude-haiku-5-5
-steps:
-  s:
-    type: reply
-    from: $input

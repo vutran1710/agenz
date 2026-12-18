@@ -14,7 +14,7 @@ tools:
 steps:
   poll:
     tool: poll_job
-    with: { job: $input }
+    with: { job: $run.input }
     max_runs: 10
     on_max: fail
   check:

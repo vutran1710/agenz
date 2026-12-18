@@ -15,7 +15,7 @@ checkpoints:
 steps:
   draft:
     prompt: |
-      Write about {{ $input }}.
+      Write about {{ $run.input }}.
       {% if $review %}Fix: {{ $review.notes }}{% endif %}
     max_runs: 3
     on_max: stop

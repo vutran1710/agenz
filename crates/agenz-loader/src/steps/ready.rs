@@ -20,7 +20,7 @@ pub(super) fn keys(kind: ReadyKind) -> &'static [&'static str] {
         ReadyKind::Classify => &["type", "from", "model", "min_confidence"],
         ReadyKind::Extract => &["type", "from", "ask", "model", "returns", "language"],
         ReadyKind::Guard => &["type", "from", "model"],
-        ReadyKind::Reply => &["type", "using", "model"],
+        ReadyKind::Reply => &["type", "from", "using", "model"],
         ReadyKind::Summarize => &["type", "from", "model", "length"],
     }
 }
@@ -70,9 +70,6 @@ pub(super) fn check_keys(s: &StepSrc, kind: ReadyKind, all: &[&str], d: &mut Dia
                 );
                 ok = false;
                 continue;
-            }
-            "from" if kind == ReadyKind::Reply => {
-                "a reply answers `$input`, so it takes no `from:`; give it facts in `using:`".to_string()
             }
             "ask" | "language" if kind == ReadyKind::Classify => format!(
                 "a classify step never asks: the model decides, and below `min_confidence` the result is \
@@ -234,11 +231,11 @@ fn is_ref(t: &str) -> bool {
 }
 
 impl Pass2<'_, '_> {
-    /// `from:`, one `$` reference (default `$input`), with its source text. A reply
-    /// always reads `$input`.
-    fn ready_from(&mut self, n: &Node, path: &str, kind: ReadyKind) -> Option<(ValueExpr, String)> {
+    /// `from:`, one `$` reference, with its source text; by default `$input`, what the
+    /// step received.
+    fn ready_from(&mut self, n: &Node, path: &str, _kind: ReadyKind) -> Option<(ValueExpr, String)> {
         let fpath = join(path, "from");
-        let given = n.get("from").filter(|_| kind != ReadyKind::Reply);
+        let given = n.get("from");
         let (text, at) = match given {
             None => ("$input".to_string(), n),
             Some(f) => match f.as_str().filter(|t| is_ref(t)) {

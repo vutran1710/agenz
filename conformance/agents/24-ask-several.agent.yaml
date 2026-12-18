@@ -19,7 +19,7 @@ steps:
   everyone:
     ask: [admin, mod]
     need: all
-    question: "Publish {{ $input }} in every region?"
+    question: "Publish {{ $run.input }} in every region?"
     choices: Verdict
   done:
     return: { quick: $quick, everyone: $everyone }
