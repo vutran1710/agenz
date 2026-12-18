@@ -54,7 +54,6 @@ pub fn ask(to: &str, run_id: RunId) -> AskRequest {
         key: "decide".into(),
         run_id,
         step: StepId::new("decide"),
-        item: None,
         to: to.into(),
         kind: AskKind::Ask,
         question: "Refund 40 USD for order A-1?".into(),
