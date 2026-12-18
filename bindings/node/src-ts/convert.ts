@@ -29,12 +29,16 @@ export function toRunResult(w: Obj): Api.RunResult {
     error: w.error ?? undefined,
     meta: {
       steps: w.meta?.steps ?? 0,
-      visits: w.meta?.visits ?? {},
+      runs: w.meta?.runs ?? {},
       activeTimeMs: w.meta?.active_time_ms ?? 0,
       usage: toUsage(w.meta?.usage),
       stoppedBy: w.meta?.stopped_by ?? null,
     },
   });
+}
+
+function toAskKind(w: Obj | null | undefined): Api.AskKind {
+  return w?.type === "confirm" ? { type: "confirm", tool: w.tool, input: w.input ?? null } : { type: "ask" };
 }
 
 export function toAskRequest(w: Obj): Api.AskRequest {
@@ -43,24 +47,29 @@ export function toAskRequest(w: Obj): Api.AskRequest {
     key: w.key,
     runId: w.run_id,
     step: w.step,
-    branch: w.branch ?? undefined,
     to: w.to,
+    kind: toAskKind(w.kind),
     question: w.question,
     choices: ((w.choices ?? []) as Obj[]).map((c) =>
       defined({ value: c.value, label: c.label, description: c.description ?? undefined, form: c.form ?? undefined }),
     ),
-    select: w.select,
+    pick: w.pick ?? "one",
     min: w.min ?? 0,
     max: w.max ?? undefined,
-    custom: Boolean(w.custom),
+    allowOther: Boolean(w.allow_other),
     answerSchema: w.answer_schema ?? {},
     deadlineMs: w.deadline_ms ?? undefined,
   });
 }
 
-/** A person as channel plugins see them (`HumanDecl::plugin_view`). The config is data: untouched. */
+/** A person as channel plugins see them (`PersonDecl::plugin_view`). The config is data: untouched. */
 export function toPerson(w: Obj): Api.Person {
   return { name: w.name, channel: w.channel, config: w.config ?? null };
+}
+
+/** What a `run:` handler sees of the run (`StateView`). The values are data: untouched. */
+export function toStateView(w: Obj | null | undefined): Api.StateView {
+  return { state: w?.state ?? {}, input: w?.input ?? "", context: w?.context ?? {}, runId: w?.run_id ?? "" };
 }
 
 export function toEvent(w: Obj): Api.RunEvent {
@@ -150,12 +159,12 @@ function fromPart(p: Api.Part): Obj {
   }
 }
 
-/** A custom adapter's reply (a `ChatResponse` or a plain string) in the wire shape. */
+/** A custom gateway's reply (a `ChatResponse` or a plain string) in the wire shape. */
 export function fromChatResponse(r: Api.ChatResponse | string): Obj {
   const res: Api.ChatResponse =
     typeof r === "string" ? { message: { role: "assistant", parts: [{ type: "text", text: r }] } } : r;
   if (!res || typeof res !== "object" || !res.message || !Array.isArray(res.message.parts)) {
-    throw new TypeError("a custom adapter must return a string or { message: { role, parts }, usage?, finish?, model? }");
+    throw new TypeError("a custom gateway must return a string or { message: { role, parts }, usage?, finish?, model? }");
   }
   const parts = res.message.parts.map(fromPart);
   const finish = res.finish ?? (parts.some((p) => p.type === "tool_call") ? "tool_calls" : "stop");

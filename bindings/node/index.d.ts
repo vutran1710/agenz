@@ -3,8 +3,8 @@
 // This file is the public API. The implementation is `src-ts/` (compiled to `dist/`);
 // `src-ts/api-check.ts` fails the build when the two drift apart.
 //
-// Field names are camelCase. Data inside them (agent inputs and outputs, state values,
-// answers, JSON Schemas, model parameters) is passed through unchanged.
+// Field names are camelCase. Data inside them (context, results, state values, answers,
+// JSON Schemas, model parameters) is passed through unchanged.
 
 // ---------------------------------------------------------------- JSON
 
@@ -25,6 +25,7 @@ export type RunErrorKind =
   | "gateway"
   | "timeout"
   | "limit"
+  | "check"
   | "cancelled"
   | "invalid_output"
   | "invalid_answer"
@@ -48,63 +49,78 @@ export interface Usage {
 }
 
 export interface RunMeta {
-  /** Steps executed. */
+  /** Step runs, all loops included. */
   steps: number;
-  /** Executions per step id. */
-  visits: Record<string, number>;
-  /** Active execution time, excluding pauses. */
+  /** Runs per step (`$run.runs.<step>`). */
+  runs: Record<string, number>;
+  /** Working time; waiting for people excluded. */
   activeTimeMs: number;
   usage: Usage;
-  /** `max_steps`, `loop:<step>`, `timeout:<step>`, `timeout:run`, `timeout:wall`, `cancelled`, or null. */
+  /**
+   * The limit that stopped (or failed) the run: `max_steps`, `max_runs:<step>`,
+   * `timeout:<step>`, `timeout`, `wait_timeout`, `cancelled`; or null.
+   */
   stoppedBy: string | null;
 }
 
 /** What every way of running an agent ends in. */
-export interface RunResult<Output extends object = Record<string, unknown>> {
+export interface RunResult<Output = Json> {
   runId: string;
   agent: string;
   status: RunStatus;
-  /** `completed` only: exactly the declared outputs, type-checked. */
+  /** `completed` only: the result of the last step that ran, or a `return` step's value. */
   output?: Output;
-  /** `stopped` only: the declared outputs computable from the current state. */
-  partial?: Partial<Output>;
-  /** `paused` only (empty otherwise): the outstanding asks. */
+  /** `stopped` only: the current result when a limit stopped the run. */
+  partial?: Json;
+  /** `paused` only (empty otherwise): the open questions. */
   pending: AskRequest[];
   /** `failed` only. */
   error?: RunError;
   meta: RunMeta;
 }
 
-// ---------------------------------------------------------------- Human input
+// ---------------------------------------------------------------- Asking people
 
 /** One offered choice of an ask. */
 export interface Choice {
-  /** The value to answer with. For a payload variant this is the variant name; answer `{ [variant]: { ...payload } }`. */
+  /** The value to answer with. For a choice that carries fields this is its name; answer `{ [name]: { ...fields } }`. */
   value: Json;
   label: string;
   description?: string;
-  /** JSON Schema of the payload form, for sum variants with payload fields. */
+  /** JSON Schema of the fields to fill in, for a choice that carries fields. */
   form?: JsonSchema;
 }
 
-/** What an ask handler receives, and what a paused run reports as pending. */
+/** What a question is: an ask, or a confirmation before a tool call (`confirm:`). */
+export type AskKind =
+  | { type: "ask" }
+  /** Answer `yes` to make the call, `no` to skip it. */
+  | { type: "confirm"; tool: string; input: Json };
+
+/** What a person handler or channel receives, and what a paused run reports as pending. */
 export interface AskRequest {
+  /** The ask's declaration. */
   askId: string;
-  /** The key to answer by in `resume`: the ask id, plus `#<branch>` inside a parallel or map branch. */
+  /**
+   * The key to answer by in `resume`: the step name for an `ask:` step (`refund`);
+   * `<step>.<path>` for an inline `ask.<person>(...)` (`send.with.body`); `<step>.confirm`
+   * for a tool confirmation (`<step>.confirm.<n>` for the n-th confirmed call of a prompt
+   * step); `<key>@<person>` when several people are asked.
+   */
   key: string;
   runId: string;
   step: string;
-  branch?: number;
-  /** Who is asked: `"caller"` for a plain `ask(...)`, else the name of `ask:<name>(...)`, declared under `humans:`. */
+  /** Who is asked: a name from the agent's `ask:` block, or `user`. */
   to: string;
+  kind: AskKind;
   /** The rendered question. */
   question: string;
   choices: Choice[];
-  select: "one" | "many";
+  pick: "one" | "many";
   min: number;
   max?: number;
-  /** Whether a free-text answer is allowed (`{ custom: "..." }`). */
-  custom: boolean;
+  /** Whether a free-text answer is allowed (`{ other: "..." }`). */
+  allowOther: boolean;
   /** JSON Schema of a valid answer. */
   answerSchema: JsonSchema;
   /** When the ask times out (unix ms), if it has a timeout. */
@@ -112,13 +128,14 @@ export interface AskRequest {
 }
 
 /**
- * An answer to an ask: a choice value (`"Approve"`), a payload variant
- * (`{ Partial: { amount: 40 } }`), a custom answer (`{ custom: "text" }`) or, for
- * `select: many`, a list or `{ picked: [...], custom?: "text" }`.
+ * An answer to an ask: a choice (`"approve"`), a choice with fields
+ * (`{ partial: { amount: 40 } }`), free text (`{ other: "text" }`, with `allowOther`),
+ * `"yes"`/`"no"` (or `true`/`false`) for yes/no, or for `pick: many`
+ * `{ picked: [...], other?: "text" }`.
  */
 export type Answer = Json;
 
-/** Answers for `resume`, by ask key (or bare ask id when unambiguous). */
+/** Answers for `resume`, by ask key. */
 export type Answers = Record<string, Answer>;
 
 declare const deferBrand: unique symbol;
@@ -129,8 +146,9 @@ export interface Defer {
 }
 
 /**
- * Return `Defer` from an ask handler or a channel's `ask` to pause the run; answer later with `resume`. A
- * unique frozen object (compared by identity), shared by every copy of the package.
+ * Return `Defer` from a person handler or a channel's `ask` to pause the run; answer later
+ * with `resume`. A unique frozen object (compared by identity), shared by every copy of
+ * the package.
  */
 export declare const Defer: Defer;
 
@@ -221,7 +239,7 @@ export interface RunEventStream extends AsyncIterableIterator<RunEvent> {
   result(): Promise<RunResult>;
 }
 
-// ---------------------------------------------------------------- Models (custom adapters)
+// ---------------------------------------------------------------- Models (custom gateways)
 
 export type Role = "system" | "user" | "assistant" | "tool";
 
@@ -247,7 +265,7 @@ export interface ResponseFormat {
   schema: JsonSchema;
 }
 
-/** The normalized model call a custom adapter (`adapter: custom` gateway) receives. */
+/** The normalized model call the model behind a `type: custom` gateway receives. */
 export interface ChatRequest {
   model: string;
   messages: Message[];
@@ -262,7 +280,7 @@ export interface ChatRequest {
 
 export type Finish = "stop" | "tool_calls" | "length" | "content_filter" | { other: string };
 
-/** What a custom adapter returns. A plain string is a text reply. */
+/** What the model behind a custom gateway returns. A plain string is a text reply. */
 export interface ChatResponse {
   message: Message;
   usage?: Usage;
@@ -279,9 +297,9 @@ export interface CallContext {
   step: string;
   /** Branch index inside a `parallel` or `map`. */
   branch?: number;
-  /** Model attempt number (1-based) for custom adapters; 1 elsewhere. */
+  /** Model attempt number (1-based) for custom gateways; 1 elsewhere. */
   attempt: number;
-  /** When the operation must finish (unix ms). Ask handlers have none: waiting for a person is not timed here. */
+  /** When the operation must finish (unix ms): the step's deadline, or for a question the ask's `timeout`. */
   deadlineMs?: number;
   /** Aborted when the engine cancels the call: step timeout, run cancellation, a failing sibling branch. */
   signal: AbortSignal;
@@ -289,39 +307,64 @@ export interface CallContext {
   traceparent?: string;
 }
 
-/** A `custom` step's read-only view: state fields, then run inputs of the same name (D-21). */
-export type StateView = Readonly<Record<string, Json>>;
+/** The read-only view of the run a `run:` handler receives beside its input. Frozen. */
+export interface StateView {
+  /** The state fields set so far (a parallel branch sees its own). */
+  readonly state: Readonly<Record<string, Json>>;
+  /** `$input`: the run's text. */
+  readonly input: string;
+  /** `$context`: the facts the app passed. */
+  readonly context: Readonly<Record<string, Json>>;
+  readonly runId: string;
+}
 
-/** A `custom` step's writes: `{ field: value }` (each through the field's reducer), or a list of `{ field, value }`. */
-export type StateWrites = Record<string, unknown> | Array<{ field: string; value: unknown }> | null | undefined | void;
-
-/** A tool. Its result must match the tool's declared output contract. Sync or async. */
+/**
+ * A tool the agent file declares `{}`. It gets the call's input (checked against the
+ * tool's `input:` type, when it has one) and returns the tool's result, saved as
+ * returned. Sync or async.
+ */
 export type ToolFn<Input = any, Output = unknown> = (input: Input, ctx: CallContext) => Output | Promise<Output>;
 
-/** A `custom` step handler. Sync or async. */
-export type StepFn = (state: StateView, ctx: CallContext) => StateWrites | Promise<StateWrites>;
+/** What the app says about a tool: shown to the model when the agent file gives none. */
+export interface ToolOptions {
+  description?: string;
+  /** JSON Schema of the arguments. */
+  inputSchema?: JsonSchema;
+}
 
 /**
- * An ask handler: answers the asks to one person (see `Agent.ask`). Answer now, or
- * return `Defer` to pause the run. Sync or async.
+ * A `run:` handler. It gets the step's `with:` value (`{}` without one) and a read-only
+ * view of the run; its return value is the step's result, saved like any other
+ * (`undefined` is null). Sync or async.
  */
-export type AskFn = (request: AskRequest, ctx: CallContext) => Answer | Defer | Promise<Answer | Defer>;
+export type HandlerFn<Input = any, Output = unknown> = (
+  input: Input,
+  state: StateView,
+  ctx: CallContext,
+) => Output | Promise<Output>;
 
 /**
- * A custom model adapter. Throw to fail the attempt: an error with a numeric `status`
- * maps like an HTTP status (429 and 5xx are retried, honoring `retryAfterMs`); any other
- * error counts as a connection error and is retried by the model's retry policy.
+ * A person handler: answers the questions put to one person (see `Agent.person`).
+ * Answer now, or return `Defer` to pause the run. Sync or async.
+ */
+export type PersonFn = (request: AskRequest, ctx: CallContext) => Answer | Defer | Promise<Answer | Defer>;
+
+/**
+ * The model behind a `type: custom` gateway. Throw to fail the attempt: an error with a
+ * numeric `status` maps like an HTTP status (429 and 5xx are retried, honoring
+ * `retryAfterMs`); any other error counts as a connection error and is retried by the
+ * model's `retries`.
  */
 export type LlmFn = (request: ChatRequest, ctx: CallContext) => ChatResponse | string | Promise<ChatResponse | string>;
 
 // ---------------------------------------------------------------- Channel plugins
 
 /**
- * A person as a channel plugin sees them: from `humans.<name>.<kind>: <config>` in the
+ * A person as a channel plugin sees them: from `ask.<name>.<kind>: <config>` in the
  * agent file.
  */
 export interface Person {
-  /** Their name under `humans:` (what `ask:<name>(...)` uses). */
+  /** Their name in the `ask:` block. */
   name: string;
   /** The channel kind: the key under their name, e.g. `slack`. */
   channel: string;
@@ -345,14 +388,15 @@ export type ChannelAskFn = (person: Person, request: AskRequest, ctx: CallContex
  */
 export interface Channel {
   /**
-   * The kind it serves: the key under a person's name in `humans:` (`slack`), an
-   * identifier. `http` replaces the built-in channel.
+   * The kind it serves: the key under a person's name in the `ask:` block (`slack`), an
+   * identifier. `http` replaces the built-in channel; `pause` and `cli` cannot be
+   * replaced.
    */
   readonly kind: string;
   /**
    * Check one person's config when the agent is sealed (`check()` or the first run),
    * once per person of this kind. Throw to reject it: the seal fails with `AgentError`
-   * code `Config`, `humans.<name>.<kind>: <message>`. Must be synchronous: a returned
+   * code `Config`, `ask.<name>.<kind>: <message>`. Must be synchronous: a returned
    * Promise is an error.
    */
   check?(person: Person): void;
@@ -371,39 +415,45 @@ export interface AgentOptions {
   pollIntervalMs?: number;
   /** Register up front; the agent is then checked (sealed) immediately (D-20). */
   tools?: Record<string, ToolFn>;
-  handlers?: Record<string, StepFn>;
-  /** Ask handlers by person: `caller` and the names under `humans:` (see `Agent.ask`). */
-  humans?: Record<string, AskFn>;
+  /** `run:` handlers (see `Agent.handler`). */
+  handlers?: Record<string, HandlerFn>;
+  /** Person handlers, by the name in the `ask:` block, or `user` (see `Agent.person`). */
+  people?: Record<string, PersonFn>;
+  /** The models behind `type: custom` gateways, by gateway name (see `Agent.llm`). */
   llms?: Record<string, LlmFn>;
   /** Channel plugins (see `Agent.channel`). */
   channels?: Channel[];
 }
 
 export interface RunOptions {
+  /** Facts the app already knows, read as `$context.<key>` (a missing key reads as empty). */
+  context?: Record<string, Json>;
   /** Aborting it cancels the run, which ends `stopped` (`meta.stoppedBy: "cancelled"`). */
   signal?: AbortSignal;
 }
 
-export interface ResumeOptions extends RunOptions {
+export interface ResumeOptions {
+  /** Aborting it cancels the run, which ends `stopped` (`meta.stoppedBy: "cancelled"`). */
+  signal?: AbortSignal;
   /** Resume a checkpoint written by a changed agent file when it is still compatible. */
   allowUpgrade?: boolean;
 }
 
 export interface WaitOptions {
-  /** Give up after this long and return the latest result. Default: no limit. */
-  timeoutMs?: number;
+  /** Give up after this many seconds (fractions allowed) and return the latest result. Default: no limit. */
+  timeout?: number;
 }
 
-/** What an agent file needs from the host, and whom it may ask. */
+/** What the agent file needs from the app: the registration check fails without them. */
 export interface Requirements {
+  /** Tools declared `{}` (`Agent.tool`), in file order. */
   tools: string[];
+  /** `run:` handlers (`Agent.handler`). */
   handlers: string[];
-  /**
-   * The people declared under `humans:`, in file order: the names `ask` may register
-   * besides `"caller"`. Not required: an ask nobody answers pauses the run.
-   */
-  humans: string[];
-  adapters: string[];
+  /** People declared `{}`: the app delivers their questions (`Agent.person`). */
+  people: string[];
+  /** Gateways of `type: custom` (`Agent.llm`). */
+  gateways: string[];
 }
 
 export interface Span {
@@ -435,44 +485,59 @@ export interface Agent {
   readonly version?: string;
   readonly description?: string;
   readonly requirements: Requirements;
+  /**
+   * Everyone the agent may ask, in file order: the names in its `ask:` block, or `user`
+   * when it has none. The names `person` may register.
+   */
+  readonly people: string[];
   /** Load warnings. */
   readonly warnings: Diagnostic[];
   /** Whether registration is closed. */
   readonly sealed: boolean;
 
-  /** Register a tool (`tool` steps and tool calls of `llm` steps). */
-  tool<Input = any, Output = unknown>(name: string, fn: ToolFn<Input, Output>): this;
-  /** Register a `custom` step handler. */
-  step(name: string, fn: StepFn): this;
   /**
-   * Answer the asks to `name` in code: `"caller"` for a plain `ask(...)`, or a person
-   * declared under `humans:` for `ask:<name>(...)`. Return an answer, or `Defer` to pause
-   * the run. Without a handler, an ask to someone with a channel in the agent file goes
-   * through that channel, and any other ask pauses the run until `resume` brings the
-   * answer. A handler for a name the agent does not declare fails the check
-   * (`RegistrationError.unknownHumans`).
+   * Provide a tool the agent file declares `{}` (`tool` steps and the tool calls of
+   * prompt steps). `options` describe it to the model when the file does not.
    */
-  ask(name: string, fn: AskFn): this;
-  /** Register a custom model adapter (`adapter: custom`, `handler: <name>`). */
-  llm(name: string, fn: LlmFn): this;
+  tool<Input = any, Output = unknown>(name: string, fn: ToolFn<Input, Output>, options?: ToolOptions): this;
+  /** Provide a `run:` handler: its return value is the step's result. */
+  handler<Input = any, Output = unknown>(name: string, fn: HandlerFn<Input, Output>): this;
   /**
-   * Register a channel plugin: asks to the people declared with `humans.<name>.<kind>`
-   * go through it, unless an `ask(name, fn)` handler answers for them. Registering a
+   * Answer the questions put to `name` in code: a person in the agent's `ask:` block, or
+   * `user` when it has none. Return an answer, or `Defer` to pause the run. A handler
+   * wins over the person's channel. A person declared `{}` needs one (else
+   * `RegistrationError.missingPeople`); without one, anyone else is asked through their
+   * channel, or the run pauses until `resume` brings the answer. A handler for a name
+   * the agent does not declare fails the check (`RegistrationError.unknownPeople`).
+   */
+  person(name: string, fn: PersonFn): this;
+  /** Provide the model behind a `type: custom` gateway. */
+  llm(gateway: string, fn: LlmFn): this;
+  /**
+   * Register a channel plugin: questions to the people declared with `ask.<name>.<kind>`
+   * go through it, unless a `person(name, fn)` handler answers for them. Registering a
    * kind again replaces the earlier plugin; `http` replaces the built-in channel.
    */
   channel(plugin: Channel): this;
   /** Register a channel plugin from its kind and `ask` alone (no `check`). */
   channel(kind: string, ask: ChannelAskFn): this;
 
-  /** Seal the agent: throws `RegistrationError` listing every missing callback and unknown person. Idempotent. */
+  /**
+   * Seal the agent: throws `RegistrationError` listing everything missing and every
+   * unknown person, or `AgentError` (`Config`) when a channel rejects a person's config.
+   * Idempotent.
+   */
   check(): void;
 
-  /** Run to completion, pause, failure or stop. */
-  run<Output extends object = Record<string, unknown>>(input?: Record<string, unknown>, options?: RunOptions): Promise<RunResult<Output>>;
+  /**
+   * Run on `input` (`$input`, default `""`) to completion, pause, failure or stop. Pass
+   * facts the app knows as `context` (`$context`).
+   */
+  run<Output = Json>(input?: string, options?: RunOptions): Promise<RunResult<Output>>;
   /** Run and stream the events; the last is `run_ended`. */
-  stream(input?: Record<string, unknown>, options?: RunOptions): RunEventStream;
-  /** Answer pending asks and continue a paused run. */
-  resume<Output extends object = Record<string, unknown>>(runId: string, answers: Answers, options?: ResumeOptions): Promise<RunResult<Output>>;
+  stream(input?: string, options?: RunOptions): RunEventStream;
+  /** Answer pending questions, by ask key, and continue a paused run. */
+  resume<Output = Json>(runId: string, answers: Answers, options?: ResumeOptions): Promise<RunResult<Output>>;
   /** Resume and stream the events. */
   streamResume(runId: string, answers: Answers, options?: ResumeOptions): RunEventStream;
   /**
@@ -484,17 +549,18 @@ export interface Agent {
   /** The latest stored result, from any process; null when unknown. */
   get(runId: string): Promise<RunResult | null>;
   /**
-   * Wait until the run reaches a terminal status (or `timeoutMs` passes) and return its
-   * latest result. Runs started by this agent object are awaited directly, even before
-   * their first checkpoint; others are polled from the store. Null when unknown.
+   * Wait until the run reaches a terminal status (or `timeout` seconds pass) and return
+   * its latest result. Runs started by this agent object are awaited directly, even
+   * before their first checkpoint; others are polled from the store. Null when unknown.
    */
   wait(runId: string, options?: WaitOptions): Promise<RunResult | null>;
 }
 
 /**
- * Load an agent file. Rejects with `LoadError` when the file is invalid. With `tools`,
- * `handlers`, `humans` or `llms` in the options, registers them and checks immediately
- * (rejecting with `RegistrationError`).
+ * Load an agent file (`*.agent.yaml`, or a folder's `agent.yaml`). Rejects with
+ * `LoadError` when the file is invalid. With `tools`, `handlers`, `people`, `llms` or
+ * `channels` in the options, registers them and checks immediately (rejecting with
+ * `RegistrationError`).
  */
 export declare function agent(path: string | URL, options?: AgentOptions): Promise<Agent>;
 
@@ -526,7 +592,7 @@ export type AgentErrorCode =
  */
 export declare class AgentError extends Error {
   readonly code: AgentErrorCode;
-  /** Details by code: `key` (InvalidAnswer), `runId` and `status` (NotPaused, UnknownRun, WrongAgent). */
+  /** Details by code: `key` (InvalidAnswer), `runId` (UnknownRun, NotPaused, WrongAgent), `status` (NotPaused), `agent` (WrongAgent). */
   readonly details: Record<string, unknown>;
   constructor(code: AgentErrorCode, message: string, details?: Record<string, unknown>);
 }
@@ -539,22 +605,27 @@ export declare class LoadError extends AgentError {
 }
 
 /**
- * What the agent needs that the host does not provide: callbacks, channels for its
- * people, or handlers for people it does not declare.
+ * What the agent needs that the app does not provide: callbacks, handlers for people
+ * declared `{}`, channels for its people, or handlers for people it does not declare.
  */
 export declare class RegistrationError extends AgentError {
   readonly agent: string;
+  /** Tools declared `{}` with no implementation (`Agent.tool`). */
   readonly missingTools: string[];
+  /** `run:` handlers with no implementation (`Agent.handler`). */
   readonly missingHandlers: string[];
-  readonly missingAdapters: string[];
+  /** `type: custom` gateways with no implementation (`Agent.llm`). */
+  readonly missingGateways: string[];
+  /** People declared `{}` with no handler (`Agent.person`). */
+  readonly missingPeople: string[];
   /**
    * People whose channel kind (`slack`, ...) nothing serves, as `"name (kind)"`, unless
-   * an ask handler answers for them. Only `http` is built in; other kinds need a channel
+   * a person handler answers for them. `http` is built in; other kinds need a channel
    * plugin (`Agent.channel`).
    */
   readonly missingChannels: string[];
-  /** Ask handlers for names that are neither `caller` nor declared under `humans:` (most likely a typo). */
-  readonly unknownHumans: string[];
+  /** Person handlers for names that are neither `user` nor in the `ask:` block (most likely a typo). */
+  readonly unknownPeople: string[];
   constructor(message: string, fields: RegistrationErrorFields);
 }
 
@@ -562,14 +633,15 @@ export interface RegistrationErrorFields {
   agent: string;
   missingTools?: string[];
   missingHandlers?: string[];
-  missingAdapters?: string[];
+  missingGateways?: string[];
+  missingPeople?: string[];
   missingChannels?: string[];
-  unknownHumans?: string[];
+  unknownPeople?: string[];
 }
 
 // ---------------------------------------------------------------- Testing
 
-/** Outcome of one conformance test (a `*.agenz-test.yaml` file or an invalid fixture). */
+/** Outcome of one conformance test (a `*.test.yaml` file or an invalid fixture). */
 export interface TestReport {
   name: string;
   file: string;
@@ -580,8 +652,9 @@ export interface TestReport {
 }
 
 /**
- * Run Agenz test files (format: docs/design/06-test-format.md) found under `paths`,
- * at most `jobs` at a time (default: the number of CPUs).
+ * Run Agenz test files (`*.test.yaml`, format: docs/design/06-test-format.md) and
+ * invalid fixtures (agent files starting with `# expect:` lines) found under `paths`, at
+ * most `jobs` at a time (default: the number of CPUs).
  */
 export declare function runTests(paths: string[], jobs?: number): Promise<TestReport[]>;
 

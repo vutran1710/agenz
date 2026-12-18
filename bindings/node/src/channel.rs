@@ -7,7 +7,7 @@
 //!
 //! `check` cannot call JavaScript: the facade runs it synchronously inside `seal`, on the
 //! thread that blocks JavaScript. So the wrapper runs every plugin's `check` just before
-//! sealing, on the people `NativeAgent.people()` lists, and hands the failures to `seal`:
+//! sealing, on the people `NativeAgent.channelPeople()` lists, and hands the failures to `seal`:
 //! `channels: [{"kind", "rejected": {"<person>": "<message>"}}]`. [`NodeChannel::check`]
 //! returns the stored message, and the facade reports it like any other channel's.
 
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use agenz::HumanChannel;
-use agenz::model::{AskRequest, HostError, HumanDecl};
+use agenz::model::{AskRequest, HostError, PersonDecl};
 use agenz::ports::{Cx, HumanReply, async_trait};
 use serde_json::{Value, json};
 
@@ -84,11 +84,11 @@ impl HumanChannel for NodeChannel {
         &self.spec.kind
     }
 
-    fn check(&self, person: &HumanDecl) -> Result<(), String> {
+    fn check(&self, person: &PersonDecl) -> Result<(), String> {
         verdict(&self.spec, &person.name)
     }
 
-    async fn ask(&self, person: &HumanDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+    async fn ask(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
         let request = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
         let payload = json!({ "person": person.plugin_view(), "request": request });
         match self.bridge.call("channel", &self.spec.kind, payload, cx).await {

@@ -25,8 +25,24 @@ function linkedToken(signal: AbortSignal | undefined): { token: NativeCancelToke
   return { token, unlink: () => signal.removeEventListener("abort", onAbort) };
 }
 
-function result<O extends object>(json: string): Api.RunResult<O> {
+function result<O = Api.Json>(json: string): Api.RunResult<O> {
   return toRunResult(JSON.parse(json)) as Api.RunResult<O>;
+}
+
+/** What a run starts with, for the addon: `{ input, context }` (JSON). */
+function runInput(input: unknown, context: unknown): string {
+  if (input === undefined || input === null) input = "";
+  if (typeof input !== "string") {
+    throw new AgentError(
+      "InvalidInput",
+      `the input must be text ($input), not ${Array.isArray(input) ? "a list" : typeof input}: pass facts the app knows as { context }`,
+    );
+  }
+  if (context === undefined || context === null) context = {};
+  if (typeof context !== "object" || Array.isArray(context)) {
+    throw new AgentError("InvalidInput", "`context` must be an object of facts, read as $context.<key>");
+  }
+  return toJson({ input, context }, "context");
 }
 
 function maybeResult(json: string | null): Api.RunResult | null {
@@ -112,8 +128,32 @@ function checkName(what: string, name: unknown, fn: unknown): asserts name is st
   if (typeof fn !== "function") throw new TypeError(`${what} \`${name}\` must be a function`);
 }
 
-/** A channel kind: the key under a person's name in `humans:`. */
+/** A channel kind: the key under a person's name in the `ask:` block. */
 const KIND = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Kinds the engine handles itself; a plugin cannot serve them. */
+const BUILT_IN = new Set(["app", "pause", "cli"]);
+
+/** What `tool(name, fn, options)` says about the tool, checked. */
+function toToolOptions(name: string, options: unknown): Api.ToolOptions {
+  if (options === undefined || options === null) return {};
+  if (typeof options !== "object" || Array.isArray(options)) {
+    throw new TypeError(`tool \`${name}\`: options must be an object { description?, inputSchema? }`);
+  }
+  const { description, inputSchema, ...rest } = options as Record<string, unknown>;
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`tool \`${name}\`: unknown option ${unknown.map((k) => `\`${k}\``).join(", ")}`);
+  if (description !== undefined && typeof description !== "string") {
+    throw new TypeError(`tool \`${name}\`: description must be a string`);
+  }
+  if (inputSchema !== undefined && (typeof inputSchema !== "object" || inputSchema === null || Array.isArray(inputSchema))) {
+    throw new TypeError(`tool \`${name}\`: inputSchema must be a JSON Schema object`);
+  }
+  const out: Api.ToolOptions = {};
+  if (description !== undefined) out.description = description;
+  if (inputSchema !== undefined) out.inputSchema = JSON.parse(toJson(inputSchema, `the inputSchema of tool \`${name}\``));
+  return out;
+}
 
 /** What `channel(plugin)` or `channel(kind, ask)` registers, checked. */
 function toChannel(plugin: unknown, ask: unknown): Api.Channel {
@@ -130,6 +170,7 @@ function toChannel(plugin: unknown, ask: unknown): Api.Channel {
   if (typeof p.kind !== "string" || !KIND.test(p.kind)) {
     throw new TypeError(`a channel kind must be an identifier (letters, digits and _), not ${String(p.kind)}`);
   }
+  if (BUILT_IN.has(p.kind)) throw new TypeError(`channel \`${p.kind}\` is built in and cannot be replaced`);
   if (typeof p.ask !== "function") throw new TypeError(`channel \`${p.kind}\`: ask must be a function`);
   if (p.check !== undefined && typeof p.check !== "function") {
     throw new TypeError(`channel \`${p.kind}\`: check must be a function`);
@@ -143,6 +184,7 @@ class AgentImpl implements Api.Agent {
   readonly version?: string;
   readonly description?: string;
   readonly requirements: Api.Requirements;
+  readonly people: string[];
   readonly warnings: Api.Diagnostic[];
   private readonly table = new CallbackTable();
   private readonly native: NativeAgent;
@@ -157,6 +199,7 @@ class AgentImpl implements Api.Agent {
     if (info.version != null) this.version = info.version;
     if (info.description != null) this.description = info.description;
     this.requirements = info.requirements;
+    this.people = info.people;
     this.warnings = toDiagnostics(info.warnings);
   }
 
@@ -181,20 +224,24 @@ class AgentImpl implements Api.Agent {
     return this;
   }
 
-  tool<Input = any, Output = unknown>(name: string, fn: Api.ToolFn<Input, Output>): this {
-    return this.register(this.table.tools, "tool", name, fn as Api.ToolFn);
+  tool<Input = any, Output = unknown>(name: string, fn: Api.ToolFn<Input, Output>, options?: Api.ToolOptions): this {
+    checkName("tool", name, fn);
+    const opts = toToolOptions(name, options);
+    this.open("tool");
+    this.table.tools.set(name, { fn: fn as Api.ToolFn, options: opts });
+    return this;
   }
 
-  step(name: string, fn: Api.StepFn): this {
-    return this.register(this.table.handlers, "handler", name, fn);
+  handler<Input = any, Output = unknown>(name: string, fn: Api.HandlerFn<Input, Output>): this {
+    return this.register(this.table.handlers, "handler", name, fn as Api.HandlerFn);
   }
 
-  ask(name: string, fn: Api.AskFn): this {
-    return this.register(this.table.humans, "ask handler", name, fn);
+  person(name: string, fn: Api.PersonFn): this {
+    return this.register(this.table.people, "person handler", name, fn);
   }
 
-  llm(name: string, fn: Api.LlmFn): this {
-    return this.register(this.table.llms, "custom adapter", name, fn);
+  llm(gateway: string, fn: Api.LlmFn): this {
+    return this.register(this.table.llms, "custom gateway", gateway, fn);
   }
 
   channel(plugin: Api.Channel | string, ask?: Api.ChannelAskFn): this {
@@ -207,21 +254,18 @@ class AgentImpl implements Api.Agent {
   check(): void {
     if (this.native.sealed) return;
     // Plugins' checks run here, in JavaScript; the core reports what they reject.
-    const registry = this.table.registry(() => this.people());
+    const registry = this.table.registry(() => this.channelPeople());
     sync(() => this.native.seal(registry));
   }
 
-  /** The people declared with a channel, as plugins see them. */
-  private people(): Api.Person[] {
-    return (JSON.parse(this.native.people()) as Record<string, unknown>[]).map((w) => deepFreeze(toPerson(w)));
+  /** The people a channel plugin may serve, as plugins see them. */
+  private channelPeople(): Api.Person[] {
+    return (JSON.parse(this.native.channelPeople()) as Record<string, unknown>[]).map((w) => deepFreeze(toPerson(w)));
   }
 
-  async run<Output extends object = Record<string, unknown>>(
-    input?: Record<string, unknown>,
-    options: Api.RunOptions = {},
-  ): Promise<Api.RunResult<Output>> {
+  async run<Output = Api.Json>(input?: string, options: Api.RunOptions = {}): Promise<Api.RunResult<Output>> {
     this.check();
-    const json = toJson(input ?? {}, "input");
+    const json = runInput(input, options.context);
     const { token, unlink } = linkedToken(options.signal);
     try {
       return result<Output>(await wait(() => this.native.run(json, token)));
@@ -230,13 +274,13 @@ class AgentImpl implements Api.Agent {
     }
   }
 
-  stream(input?: Record<string, unknown>, options: Api.RunOptions = {}): Api.RunEventStream {
+  stream(input?: string, options: Api.RunOptions = {}): Api.RunEventStream {
     this.check();
-    const json = toJson(input ?? {}, "input");
+    const json = runInput(input, options.context);
     return this.events(options.signal, (token) => this.native.stream(json, token));
   }
 
-  async resume<Output extends object = Record<string, unknown>>(
+  async resume<Output = Api.Json>(
     runId: string,
     answers: Api.Answers,
     options: Api.ResumeOptions = {},
@@ -278,7 +322,11 @@ class AgentImpl implements Api.Agent {
   }
 
   async wait(runId: string, options: Api.WaitOptions = {}): Promise<Api.RunResult | null> {
-    const timeoutMs = options.timeoutMs ?? Number.POSITIVE_INFINITY;
+    const { timeout } = options;
+    if (timeout !== undefined && (typeof timeout !== "number" || Number.isNaN(timeout) || timeout < 0)) {
+      throw new TypeError("`timeout` must be a number of seconds, 0 or more");
+    }
+    const timeoutMs = timeout === undefined ? Number.POSITIVE_INFINITY : timeout * 1000;
     return maybeResult(await wait(() => this.native.wait(runId, timeoutMs)));
   }
 }
@@ -286,15 +334,15 @@ class AgentImpl implements Api.Agent {
 export async function agent(file: string | URL, options: Api.AgentOptions = {}): Promise<Api.Agent> {
   const p = typeof file === "string" ? path.resolve(file) : fileURLToPath(file);
   const a = new AgentImpl(p, options);
-  const { tools, handlers, humans, llms, channels } = options;
+  const { tools, handlers, people, llms, channels } = options;
   if (channels !== undefined && !Array.isArray(channels)) throw new TypeError("`channels` must be a list of channel plugins");
   for (const [name, fn] of Object.entries(tools ?? {})) a.tool(name, fn);
-  for (const [name, fn] of Object.entries(handlers ?? {})) a.step(name, fn);
-  for (const [name, fn] of Object.entries(humans ?? {})) a.ask(name, fn);
+  for (const [name, fn] of Object.entries(handlers ?? {})) a.handler(name, fn);
+  for (const [name, fn] of Object.entries(people ?? {})) a.person(name, fn);
   for (const [name, fn] of Object.entries(llms ?? {})) a.llm(name, fn);
   for (const plugin of channels ?? []) a.channel(plugin);
   // D-20: registering up front checks immediately.
-  if (tools || handlers || humans || llms || channels) a.check();
+  if (tools || handlers || people || llms || channels) a.check();
   return a;
 }
 

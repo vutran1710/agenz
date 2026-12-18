@@ -38,7 +38,6 @@ pub fn agent_error(e: AgentError) -> napi::Error {
 fn engine_error(e: EngineError) -> napi::Error {
     let message = e.to_string();
     match e {
-        EngineError::InvalidInput(_) => raise("InvalidInput", message, Map::new()),
         EngineError::UnknownRun(id) => raise("UnknownRun", message, details(json!({ "runId": id.to_string() }))),
         EngineError::NotPaused { run_id, status } => {
             raise("NotPaused", message, details(json!({ "runId": run_id.to_string(), "status": status })))
@@ -94,17 +93,26 @@ mod tests {
         "Registration",
         Some(("/registration/missing_tools", json!(["t"])))
     )]
-    #[case::unknown_humans(
-        AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), unknown_humans: vec!["modrator".into()], ..Default::default() })),
+    #[case::missing_gateways(
+        AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), missing_gateways: vec!["internal".into()], ..Default::default() })),
         "Registration",
-        Some(("/registration/unknown_humans", json!(["modrator"])))
+        Some(("/registration/missing_gateways", json!(["internal"])))
+    )]
+    #[case::missing_people(
+        AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), missing_people: vec!["customer".into()], ..Default::default() })),
+        "Registration",
+        Some(("/registration/missing_people", json!(["customer"])))
+    )]
+    #[case::unknown_people(
+        AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), unknown_people: vec!["modrator".into()], ..Default::default() })),
+        "Registration",
+        Some(("/registration/unknown_people", json!(["modrator"])))
     )]
     #[case::missing_channels(
         AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), missing_channels: vec!["oncall (slack)".into()], ..Default::default() })),
         "Registration",
         Some(("/registration/missing_channels", json!(["oncall (slack)"])))
     )]
-    #[case::invalid_input(EngineError::InvalidInput("q: expected string".into()).into(), "InvalidInput", None)]
     #[case::unknown_run(EngineError::UnknownRun(run()).into(), "UnknownRun", Some(("/runId", json!(run().to_string()))))]
     #[case::not_paused(
         EngineError::NotPaused { run_id: run(), status: "completed".into() }.into(),
@@ -112,9 +120,9 @@ mod tests {
         Some(("/status", json!("completed")))
     )]
     #[case::invalid_answer(
-        EngineError::InvalidAnswer { key: "review.on.ask".into(), message: "not a choice".into() }.into(),
+        EngineError::InvalidAnswer { key: "review".into(), message: "not a choice".into() }.into(),
         "InvalidAnswer",
-        Some(("/key", json!("review.on.ask")))
+        Some(("/key", json!("review")))
     )]
     #[case::incompatible(EngineError::IncompatibleCheckpoint("digest".into()).into(), "IncompatibleCheckpoint", None)]
     #[case::wrong_agent(EngineError::WrongAgent(run(), "other".into()).into(), "WrongAgent", Some(("/agent", json!("other"))))]

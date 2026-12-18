@@ -1,9 +1,9 @@
-// Host callbacks with real JavaScript functions: tools, custom steps, ask handlers
-// (answer shapes, Defer), parallel branches and custom model adapters.
+// Host callbacks with real JavaScript functions: tools, `run:` handlers, person handlers
+// (answer shapes, Defer, confirmations), parallel branches and custom gateways.
 
 import { describe, expect, test } from "vitest";
 
-import type { Answer, AskRequest, CallContext, ChatRequest, ChatResponse, RunResult, StateView } from "../index.js";
+import type { Answer, AskRequest, CallContext, ChatRequest, ChatResponse, PersonFn, RunResult, StateView } from "../index.js";
 import { files } from "./files.js";
 import { sdk, sleep } from "./helpers.js";
 
@@ -16,23 +16,23 @@ describe("tools", () => {
   test.each<{ name: string; lookup: Lookup; receipt: Receipt }>([
     {
       name: "sync",
-      lookup: ({ invoice_id }) => ({ amount: 40, status: `paid:${invoice_id}` }),
+      lookup: ({ invoice_id }) => ({ amount: 40, id: invoice_id }),
       receipt: ({ amount }) => `receipt for ${amount}`,
     },
     {
       name: "async",
       lookup: async ({ invoice_id }) => {
         await sleep(5);
-        return { amount: 40, status: `paid:${invoice_id}` };
+        return { amount: 40, id: invoice_id };
       },
       receipt: async ({ amount }) => `receipt for ${amount}`,
     },
     {
       name: "promise-returning",
-      lookup: ({ invoice_id }) => Promise.resolve({ amount: 40, status: `paid:${invoice_id}` }),
+      lookup: ({ invoice_id }) => Promise.resolve({ amount: 40, id: invoice_id }),
       receipt: ({ amount }) => new Promise((r) => setTimeout(() => r(`receipt for ${amount}`), 5)),
     },
-  ])("$name tools run and receive their context", async ({ lookup, receipt }) => {
+  ])("$name tools run and receive their input and context", async ({ lookup, receipt }) => {
     const seen: CallContext[] = [];
     const support = await agent(files.tools);
     support.tool("lookup_invoice", (input: { invoice_id: string }, ctx) => {
@@ -44,12 +44,13 @@ describe("tools", () => {
       return receipt(input);
     });
     const before = Date.now();
-    const r = await support.run({ invoice_id: "inv-1" });
+    const r = await support.run("inv-1");
     expect(r.status).toBe("completed");
-    expect(r.output).toEqual({ invoice: { amount: 40, status: "paid:inv-1" }, receipt: "receipt for 40" });
+    // The output is the last step's result: here a `return` step's.
+    expect(r.output).toEqual({ invoice: { amount: 40, id: "inv-1" }, receipt: "receipt for 40" });
     expect(r.pending).toEqual([]);
-    expect(r.meta).toMatchObject({ steps: 2, visits: { fetch: 1, receipt: 1 }, stoppedBy: null });
-    expect(seen.map((c) => c.step)).toEqual(["fetch", "receipt"]);
+    expect(r.meta).toMatchObject({ steps: 3, runs: { invoice: 1, receipt: 1, done: 1 }, stoppedBy: null });
+    expect(seen.map((c) => c.step)).toEqual(["invoice", "receipt"]);
     for (const ctx of seen) {
       expect(ctx).toMatchObject({ runId: r.runId, attempt: 1 });
       expect(ctx.branch).toBeUndefined();
@@ -60,170 +61,195 @@ describe("tools", () => {
     }
   });
 
-  test.each<{ name: string; lookup: () => unknown; kind: string; message: string }>([
+  test.each<{ name: string; lookup: () => unknown; kind: string; step: string; message: string }>([
     {
       name: "a throwing tool",
       lookup: () => {
         throw new Error("db down");
       },
       kind: "host",
-      message: "db down",
+      step: "invoice",
+      message: "tool `lookup_invoice`: db down",
     },
-    { name: "a rejecting tool", lookup: () => Promise.reject(new Error("upstream timeout")), kind: "host", message: "upstream timeout" },
+    {
+      name: "a rejecting tool",
+      lookup: () => Promise.reject(new Error("upstream timeout")),
+      kind: "host",
+      step: "invoice",
+      message: "upstream timeout",
+    },
     {
       name: "a thrown string",
       lookup: () => {
         throw "plain string";
       },
       kind: "host",
+      step: "invoice",
       message: "plain string",
     },
-    { name: "a result breaking the output contract", lookup: () => ({ amount: "lots" }), kind: "invalid_output", message: "lookup_invoice" },
-    { name: "a result that is not JSON", lookup: () => ({ amount: 10n }), kind: "host", message: "not JSON-serializable" },
-    { name: "Defer from a tool", lookup: () => Defer, kind: "host", message: "only ask handlers and channels may return Defer" },
-  ])("$name fails the step ($kind)", async ({ lookup, kind, message }) => {
+    {
+      name: "a result without a path the next step reads (D-68)",
+      lookup: () => ({ id: "inv-1" }),
+      kind: "eval",
+      step: "receipt",
+      message: "$invoice.amount",
+    },
+    { name: "a result that is not JSON", lookup: () => ({ amount: 10n }), kind: "host", step: "invoice", message: "not JSON-serializable" },
+    {
+      name: "Defer from a tool",
+      lookup: () => Defer,
+      kind: "host",
+      step: "invoice",
+      message: "only person handlers and channels may return Defer",
+    },
+  ])("$name fails the step ($kind)", async ({ lookup, kind, step, message }) => {
     const support = await agent(files.tools, { tools: { lookup_invoice: lookup, make_receipt: () => "x" } });
-    const r = await support.run({ invoice_id: "inv-1" });
+    const r = await support.run("inv-1");
     expect(r.status).toBe("failed");
-    expect(r.error).toMatchObject({ kind, step: "fetch" });
+    expect(r.error).toMatchObject({ kind, step });
     expect(r.error?.message).toContain(message);
     expect(r.output).toBeUndefined();
   });
+
+  test("a tool registered with a description and input schema runs", async () => {
+    const support = await agent(files.llmTools);
+    support
+      .tool("lookup_invoice", ({ id }: { id: string }) => ({ id, amount: 3 }), {
+        description: "Find an invoice by id",
+        inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      })
+      .llm("internal", (req) =>
+        req.messages.some((m) => m.role === "tool")
+          ? "found it"
+          : { message: { role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "lookup_invoice", arguments: { id: "i9" } }] } },
+      );
+    expect(await support.run("where is i9?")).toMatchObject({ status: "completed", output: "found it" });
+  });
 });
 
-describe("custom steps", () => {
-  const C = { id: "c1", tier: "gold" };
-
-  test("handlers read a frozen view of state, then inputs (D-21)", async () => {
-    const views: StateView[] = [];
+describe("run: handlers", () => {
+  test("a handler gets the step's with: value and a frozen view of the run", async () => {
+    const seen: { input: unknown; state: StateView; ctx: CallContext }[] = [];
     const support = await agent(files.handlers);
-    support.step("load_customer", async (state) => {
-      views.push(state);
-      return { customer: { id: state.customer_id as string, tier: "gold" }, loads: 1 };
+    support.handler("load_customer", async (input: { id: string; query: string }, state, ctx) => {
+      seen.push({ input, state, ctx });
+      return { id: input.id, tier: "gold" };
     });
-    support.step("flag_customer", (state) => {
-      views.push(state);
-      return { flags: ["vip", (state.customer as { tier: string }).tier], loads: 2 };
+    support.handler("flag_customer", (input, state, ctx) => {
+      seen.push({ input, state, ctx });
+      return ["vip", (state.state.customer as { tier: string }).tier];
     });
-    const r = await support.run({ customer_id: "c1" });
-    expect(r.output).toEqual({ customer: C, flags: ["gold", "vip"], loads: 3 });
-    // Sets and sums start at their identity.
-    expect(views[0]).toEqual({ customer_id: "c1", flags: [], loads: 0 });
-    expect(views[1]).toEqual({ customer_id: "c1", customer: C, flags: [], loads: 1 });
-    expect(Object.isFrozen(views[1])).toBe(true);
-    expect(Object.isFrozen(views[1]!.customer)).toBe(true);
+    const r = await support.run("hi", { context: { customer_id: "c1" } });
+    expect(r.status).toBe("completed");
+    // The handler's return value is the step's result; the last one is the output.
+    expect(r.output).toEqual(["vip", "gold"]);
+    expect(seen.map((s) => s.ctx.step)).toEqual(["customer", "flags"]);
+    // `with: { id: $context.customer_id, query: $input }`; no `with:` gives `{}`.
+    expect(seen.map((s) => s.input)).toEqual([{ id: "c1", query: "hi" }, {}]);
+    expect(seen[0]!.state).toEqual({ state: {}, input: "hi", context: { customer_id: "c1" }, runId: r.runId });
+    expect(seen[1]!.state).toEqual({ state: { customer: { id: "c1", tier: "gold" } }, input: "hi", context: { customer_id: "c1" }, runId: r.runId });
+    for (const { state } of seen) {
+      expect(Object.isFrozen(state)).toBe(true);
+      expect(Object.isFrozen(state.context)).toBe(true);
+    }
+    expect(Object.isFrozen(seen[1]!.state.state.customer)).toBe(true);
   });
 
-  test.each<{ name: string; load: unknown; flag: unknown; output: Record<string, unknown> }>([
-    {
-      name: "an object of fields",
-      load: { customer: C, loads: 1 },
-      flag: { flags: ["vip", "gold"], loads: 2 },
-      output: { customer: C, flags: ["gold", "vip"], loads: 3 },
-    },
-    {
-      name: "a list of { field, value }",
-      load: [{ field: "customer", value: C }],
-      flag: [
-        { field: "flags", value: "vip" },
-        { field: "flags", value: "gold" },
-      ],
-      output: { customer: C, flags: ["gold", "vip"], loads: 0 },
-    },
-    {
-      name: "{ writes: [...] }",
-      load: { writes: [{ field: "customer", value: C }, { field: "loads", value: 5 }] },
-      flag: null,
-      output: { customer: C, flags: [], loads: 5 },
-    },
-    { name: "nothing (undefined)", load: { customer: C }, flag: undefined, output: { customer: C, flags: [], loads: 0 } },
-  ])("writes as $name", async ({ load, flag, output }) => {
-    const support = await agent(files.handlers, { handlers: { load_customer: () => load as never, flag_customer: () => flag as never } });
-    const r = await support.run({ customer_id: "c1" });
+  test.each<{ name: string; result: unknown; output: unknown }>([
+    { name: "a record", result: { flagged: true }, output: { flagged: true } },
+    { name: "a list", result: ["vip"], output: ["vip"] },
+    { name: "text", result: "vip", output: "vip" },
+    { name: "a number", result: 3, output: 3 },
+    { name: "null", result: null, output: undefined },
+    { name: "undefined (saved as null)", result: undefined, output: undefined },
+  ])("a handler may return $name", async ({ result, output }) => {
+    const support = await agent(files.handlers, { handlers: { load_customer: () => ({ tier: "gold" }), flag_customer: () => result } });
+    const r = await support.run("hi");
     expect(r.status).toBe("completed");
     expect(r.output).toEqual(output);
   });
 
-  test.each<{ name: string; load: () => unknown; kind: string; message?: string }>([
-    { name: "a write that does not type-check", load: () => ({ customer: { id: "c1" } }), kind: "state" },
-    { name: "a write to an undeclared field", load: () => ({ nope: 1 }), kind: "state", message: "nope" },
-    { name: "a number", load: () => 3, kind: "host", message: "must be an object" },
+  test.each<{ name: string; load: () => unknown; message: string }>([
     {
       name: "a throwing handler",
       load: () => {
         throw new Error("crm offline");
       },
-      kind: "host",
-      message: "crm offline",
+      message: "handler `load_customer`: crm offline",
     },
-  ])("$name fails the step ($kind)", async ({ load, kind, message }) => {
-    const support = await agent(files.handlers, { handlers: { load_customer: load as never, flag_customer: () => ({}) } });
-    const r = await support.run({ customer_id: "c1" });
+    { name: "a rejecting handler", load: () => Promise.reject(new Error("crm busy")), message: "crm busy" },
+    { name: "Defer from a handler", load: () => Defer, message: "only person handlers and channels may return Defer" },
+  ])("$name fails the step (host)", async ({ load, message }) => {
+    const support = await agent(files.handlers, { handlers: { load_customer: load, flag_customer: () => ({}) } });
+    const r = await support.run("hi");
     expect(r.status).toBe("failed");
-    expect(r.error).toMatchObject({ kind, step: "load" });
-    if (message) expect(r.error?.message).toContain(message);
+    expect(r.error).toMatchObject({ kind: "host", step: "customer" });
+    expect(r.error?.message).toContain(message);
   });
 });
 
-// `files.refund` asks with a plain `ask(...)`: the caller answers, through a `caller`
-// handler or through `resume`.
-describe("ask handlers", () => {
-  const input = { order_id: "o1", amount: 40 };
+// `files.refund` asks the implicit `user` (no `ask:` block): a `user` handler answers,
+// or the run pauses until `resume` answers `review`.
+describe("person handlers", () => {
+  const context = { amount: 40 };
 
   test("a handler receives the AskRequest", async () => {
     const requests: AskRequest[] = [];
     const support = await agent(files.refund);
-    support.ask("caller", (req, ctx) => {
+    support.person("user", (req, ctx) => {
       requests.push(req);
       expect(ctx.step).toBe("review");
-      expect(ctx.deadlineMs).toBeUndefined();
-      return "Approve";
+      return "approve";
     });
-    const r = await support.run(input);
+    const r = await support.run("o1", { context });
+    expect(r).toMatchObject({ status: "completed", output: { status: "approved", refunded: 40 } });
+    expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
-      askId: "review.on.ask",
-      key: "review.on.ask",
+      askId: "review",
+      key: "review",
       runId: r.runId,
       step: "review",
-      to: "caller",
+      to: "user",
+      kind: { type: "ask" },
       question: "Refund 40 for order o1?",
-      select: "one",
-      min: 0,
-      custom: false,
+      pick: "one",
+      allowOther: false,
     });
-    expect(requests[0]!.choices.map((c) => c.value)).toEqual(["Approve", "Partial", "Reject"]);
-    expect(requests[0]!.choices[0]!.form).toBeUndefined();
-    expect(requests[0]!.choices[1]!.form).toBeTypeOf("object");
+    const choices = requests[0]!.choices;
+    expect(choices.map((c) => c.value)).toEqual(["approve", "partial", "reject"]);
+    expect(choices[0]!.form).toBeUndefined();
+    expect(choices[1]!.form).toMatchObject({ properties: { amount: { type: "number" } } });
     expect(requests[0]!.answerSchema).toBeTypeOf("object");
+    expect(requests[0]!.deadlineMs).toBeUndefined();
   });
 
   test("Defer pauses the run with the pending request", async () => {
     let calls = 0;
     const support = await agent(files.refund);
-    support.ask("caller", async () => {
+    support.person("user", async () => {
       calls++;
       return Defer;
     });
-    const r = await support.run({ order_id: "o2", amount: 40 });
+    const r = await support.run("o2", { context });
     expect(r.status).toBe("paused");
     expect(r.pending).toHaveLength(1);
-    expect(r.pending[0]).toMatchObject({ key: "review.on.ask", question: "Refund 40 for order o2?", to: "caller" });
+    expect(r.pending[0]).toMatchObject({ key: "review", question: "Refund 40 for order o2?", to: "user" });
     expect(r.output).toBeUndefined();
     expect((await support.get(r.runId))?.status).toBe("paused");
-    await support.resume(r.runId, { "review.on.ask": "Approve" });
+    expect(await support.resume(r.runId, { review: "approve" })).toMatchObject({ status: "completed" });
     expect(calls).toBe(1);
   });
 
   const valid: { name: string; answer: Answer; output: Record<string, unknown> }[] = [
-    { name: "a unit variant", answer: "Approve", output: { status: "approved", refunded: 40 } },
-    { name: "a payload variant", answer: { Partial: { amount: 15 } }, output: { status: "partial", refunded: 15 } },
-    { name: "a payload variant with a string field", answer: { Reject: { reason: "duplicate" } }, output: { status: "declined: duplicate", refunded: 0 } },
+    { name: "a choice", answer: "approve", output: { status: "approved", refunded: 40 } },
+    { name: "a choice with fields", answer: { partial: { amount: 15 } }, output: { status: "partial", refunded: 15 } },
+    { name: "a choice with a text field", answer: { reject: { reason: "duplicate" } }, output: { status: "declined: duplicate", refunded: 0 } },
   ];
   const invalid: { name: string; answer: Answer }[] = [
-    { name: "an unknown variant", answer: "Maybe" },
-    { name: "a payload variant missing its field", answer: { Partial: {} } },
-    { name: "a payload field of the wrong type", answer: { Partial: { amount: "lots" } } },
-    { name: "a custom answer when custom is off", answer: { custom: "something else" } },
+    { name: "an unknown choice", answer: "maybe" },
+    { name: "a choice missing its field", answer: { partial: {} } },
+    { name: "a field of the wrong type", answer: { partial: { amount: "lots" } } },
+    { name: "free text when allowOther is off", answer: { other: "something else" } },
     { name: "a number", answer: 3 },
     { name: "null", answer: null },
   ];
@@ -234,10 +260,10 @@ describe("ask handlers", () => {
     rejects: (answer: Answer) => Promise<void>;
   }>([
     {
-      mode: "answered by the caller's handler",
-      answer: async (answer) => (await agent(files.refund, { humans: { caller: () => answer } })).run(input),
+      mode: "answered by the user's handler",
+      answer: async (answer) => (await agent(files.refund, { people: { user: () => answer } })).run("o1", { context }),
       rejects: async (answer) => {
-        const r = await (await agent(files.refund, { humans: { caller: () => answer } })).run(input);
+        const r = await (await agent(files.refund, { people: { user: () => answer } })).run("o1", { context });
         expect(r.status).toBe("failed");
         expect(r.error).toMatchObject({ kind: "invalid_answer", step: "review" });
       },
@@ -246,16 +272,16 @@ describe("ask handlers", () => {
       mode: "answered through resume",
       answer: async (answer) => {
         const support = await agent(files.refund);
-        const paused = await support.run(input);
+        const paused = await support.run("o1", { context });
         expect(paused.status).toBe("paused");
-        return support.resume(paused.runId, { "review.on.ask": answer });
+        return support.resume(paused.runId, { review: answer });
       },
       rejects: async (answer) => {
         const support = await agent(files.refund);
-        const paused = await support.run(input);
-        await expect(support.resume(paused.runId, { "review.on.ask": answer })).rejects.toMatchObject({
+        const paused = await support.run("o1", { context });
+        await expect(support.resume(paused.runId, { review: answer })).rejects.toMatchObject({
           code: "InvalidAnswer",
-          details: { key: "review.on.ask" },
+          details: { key: "review" },
         });
         expect((await support.get(paused.runId))?.status).toBe("paused");
       },
@@ -282,74 +308,132 @@ describe("ask handlers", () => {
     },
     { name: "rejects", handler: () => Promise.reject(new Error("queue full")), message: "queue full" },
     { name: "returns undefined", handler: () => undefined, message: "returned undefined" },
-  ])("a handler that $name fails the run", async ({ handler, message }) => {
-    const support = await agent(files.refund, { humans: { caller: handler as never } });
-    const r = await support.run(input);
+  ])("a handler that $name fails the step", async ({ handler, message }) => {
+    const support = await agent(files.refund, { people: { user: handler as never } });
+    const r = await support.run("o1", { context });
     expect(r.status).toBe("failed");
     expect(r.error).toMatchObject({ kind: "host", step: "review" });
     expect(r.error?.message).toContain(message);
   });
 });
 
+// `files.confirm`: `issue_refund` has `confirm: admin`, and `admin` is declared `{}`.
+describe("tool confirmations", () => {
+  test("the handler is asked before the call, with the tool and its input", async () => {
+    const requests: AskRequest[] = [];
+    const support = await agent(files.confirm, {
+      tools: { issue_refund: (input: unknown) => ({ refunded: input }) },
+      people: {
+        admin: (req) => {
+          requests.push(req);
+          return "yes";
+        },
+      },
+    });
+    const r = await support.run("o1", { context: { amount: 5 } });
+    expect(r).toMatchObject({ status: "completed", output: { refund: { refunded: { order: "o1", amount: 5 } } } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      key: "refund.confirm",
+      step: "refund",
+      to: "admin",
+      kind: { type: "confirm", tool: "issue_refund", input: { order: "o1", amount: 5 } },
+    });
+    expect(requests[0]!.choices.map((c) => c.value)).toEqual(["yes", "no"]);
+  });
+
+  test.each<{ name: string; answer: Answer; calls: number; refund: unknown }>([
+    { name: "yes makes the call", answer: "yes", calls: 1, refund: { ok: true } },
+    { name: "true makes the call", answer: true, calls: 1, refund: { ok: true } },
+    { name: "no skips it, and says it was declined", answer: "no", calls: 0, refund: { declined: true, by: "admin" } },
+  ])("$name", async ({ answer, calls, refund }) => {
+    let n = 0;
+    const support = await agent(files.confirm, {
+      tools: {
+        issue_refund: () => {
+          n++;
+          return { ok: true };
+        },
+      },
+      people: { admin: () => answer },
+    });
+    expect(await support.run("o1", { context: { amount: 5 } })).toMatchObject({ status: "completed", output: { refund } });
+    expect(n).toBe(calls);
+  });
+});
+
 describe("parallel", () => {
-  /** `triage` (declared under `humans:`) answers with `triage`. */
-  function host(triage: () => unknown) {
-    const calls = { lookup: 0, branches: new Set<number | undefined>() };
+  /** `triage` (declared `pause`) answers with `triage`. */
+  function host(triage: () => ReturnType<PersonFn>) {
+    const calls = { lookup: 0, branches: new Map<string, number | undefined>() };
     const options = {
       tools: {
         lookup_customer: async ({ ticket_id }: { ticket_id: string }, ctx: CallContext) => {
           calls.lookup++;
-          calls.branches.add(ctx.branch);
+          calls.branches.set(ctx.step, ctx.branch);
           await sleep(5);
-          return { id: `cust-${ticket_id}`, tier: "gold" };
+          return { id: `cust-${ticket_id}` };
         },
-        echo: ({ text }: { text: string }) => text,
       },
       handlers: {
-        note_source: (_s: StateView, ctx: CallContext) => {
-          calls.branches.add(ctx.branch);
-          return { sources: [ctx.step === "note_crm" ? "crm" : "history"] };
+        load_ticket: () => ({ ok: true }),
+        note_source: ({ source }: { source: string }, _state: StateView, ctx: CallContext) => {
+          calls.branches.set(ctx.step, ctx.branch);
+          return source;
         },
       },
-      humans: { triage: triage as never },
+      people: {
+        triage: (_req: AskRequest, ctx: CallContext) => {
+          calls.branches.set(ctx.step, ctx.branch);
+          return triage();
+        },
+      },
     };
     return { calls, options };
   }
 
-  test("branches run tools, handlers and ask handlers", async () => {
+  test("branches run tools, handlers and person handlers", async () => {
     const { calls, options } = host(() => "bug");
-    const r = await (await agent(files.parallel, options)).run({ ticket_id: "t1" });
+    const r = await (await agent(files.parallel, options)).run("t1");
     expect(r.status).toBe("completed");
-    expect(r.output).toEqual({ customer: { id: "cust-t1", tier: "gold" }, sources: ["crm", "history"], label: "bug" });
-    expect([...calls.branches].sort()).toEqual([0, 1]);
+    // Writes from branches merge in branch order.
+    expect(r.output).toEqual({ customer: { id: "cust-t1" }, sources: ["crm", "history"], label: "bug" });
+    const b = calls.branches;
+    expect([...b.keys()].sort()).toEqual(["customer", "history", "label", "note_crm"]);
+    // A branch keeps its index along its chain; the three branches have their own.
+    expect(b.get("note_crm")).toBe(b.get("customer"));
+    expect(new Set([b.get("customer"), b.get("history"), b.get("label")]).size).toBe(3);
+    for (const v of b.values()) expect(v).toBeTypeOf("number");
   });
 
   test("an ask in one branch pauses only that branch", async () => {
     const { calls, options } = host(() => Defer);
     const support = await agent(files.parallel, options);
-    const r = await support.run({ ticket_id: "t2" });
+    const r = await support.run("t2");
     expect(r.status).toBe("paused");
-    expect(r.pending.map((p) => p.key)).toEqual(["labeling.input.text.ask#2"]);
-    expect(r.pending[0]).toMatchObject({ branch: 2, to: "triage" });
+    expect(r.pending.map((p) => p.key)).toEqual(["label"]);
+    expect(r.pending[0]).toMatchObject({ to: "triage", step: "label" });
+    // The other branches ran to the join.
+    expect(r.meta.runs).toMatchObject({ customer: 1, note_crm: 1, history: 1 });
     expect(calls.lookup).toBe(1);
-    const r2 = await support.resume(r.runId, { "labeling.input.text.ask": "question" });
+    const r2 = await support.resume(r.runId, { label: "question" });
     expect(r2.status).toBe("completed");
     expect(r2.output).toMatchObject({ label: "question", sources: ["crm", "history"] });
     expect(calls.lookup).toBe(1);
   });
 });
 
-describe("custom model adapters", () => {
-  test("support.llm receives the normalized request", async () => {
+describe("custom gateways", () => {
+  test("llm(gateway, fn) receives the normalized request", async () => {
     const requests: ChatRequest[] = [];
     const contexts: CallContext[] = [];
     const support = await agent(files.llm);
-    support.llm("company_llm_proxy", (req, ctx) => {
+    support.llm("internal", (req, ctx) => {
       requests.push(req);
       contexts.push(ctx);
       return "ok";
     });
-    await support.run({ q: "hi" });
+    await support.run("hi");
     expect(requests[0]).toMatchObject({ model: "house-model", tools: [], stream: expect.any(Boolean) });
     const parts = requests[0]!.messages.flatMap((m) => m.parts);
     expect(parts).toContainEqual({ type: "text", text: "Answer: hi" });
@@ -367,11 +451,42 @@ describe("custom model adapters", () => {
       usage: { inputTokens: 3, outputTokens: 2, costUsd: 0.5 },
     },
   ])("a reply as $name", async ({ reply, usage }) => {
-    const support = await agent(files.llm, { llms: { company_llm_proxy: async () => reply } });
-    const r = await support.run({ q: "x" });
+    const support = await agent(files.llm, { llms: { internal: async () => reply } });
+    const r = await support.run("x");
     expect(r.status).toBe("completed");
-    expect(r.output).toEqual({ result: "hello" });
+    // A prompt step without `returns:` gives text.
+    expect(r.output).toBe("hello");
     expect(r.meta.usage).toEqual(usage);
+  });
+
+  test("the model's tool calls go to the app's tools", async () => {
+    const requests: ChatRequest[] = [];
+    const inputs: unknown[] = [];
+    const support = await agent(files.llmTools, {
+      tools: {
+        lookup_invoice: (input: unknown) => {
+          inputs.push(input);
+          return { amount: 3 };
+        },
+      },
+      llms: {
+        internal: (req) => {
+          requests.push(req);
+          if (requests.length === 1) {
+            return { message: { role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "lookup_invoice", arguments: { id: "i9" } }] } };
+          }
+          return "it is 3";
+        },
+      },
+    });
+    const r = await support.run("how much is i9?");
+    expect(r).toMatchObject({ status: "completed", output: "it is 3" });
+    expect(inputs).toEqual([{ id: "i9" }]);
+    expect(requests[0]!.tools).toEqual([{ name: "lookup_invoice", description: "Find an invoice by id", inputSchema: { type: "object" } }]);
+    expect(requests[1]!.messages.at(-1)).toEqual({
+      role: "tool",
+      parts: [{ type: "tool_result", callId: "c1", content: { amount: 3 }, isError: false }],
+    });
   });
 
   // The model allows one retry: thrown errors map like HTTP statuses.
@@ -384,13 +499,13 @@ describe("custom model adapters", () => {
     let n = 0;
     const support = await agent(files.llm, {
       llms: {
-        company_llm_proxy: () => {
+        internal: () => {
           n++;
           throw Object.assign(new Error("proxy said no"), error);
         },
       },
     });
-    const r = await support.run({ q: "x" });
+    const r = await support.run("x");
     expect(r.status).toBe("failed");
     expect(r.error).toMatchObject({ kind: "gateway", step: "answer" });
     expect(r.error?.message).toContain("proxy said no");
@@ -398,9 +513,9 @@ describe("custom model adapters", () => {
   });
 
   test("an invalid reply fails the step", async () => {
-    const support = await agent(files.llm, { llms: { company_llm_proxy: () => ({ nope: 1 }) as never } });
-    const r = await support.run({ q: "x" });
+    const support = await agent(files.llm, { llms: { internal: () => ({ nope: 1 }) as never } });
+    const r = await support.run("x");
     expect(r.status).toBe("failed");
-    expect(r.error?.message).toContain("custom adapter must return");
+    expect(r.error?.message).toContain("custom gateway must return");
   });
 });

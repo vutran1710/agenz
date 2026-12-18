@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use agenz::model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, StatePatch};
+use agenz::model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, PersonDecl};
 use agenz::ports::{Cx, Host, HumanReply, Registry, StateView, async_trait};
 use napi::Status;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue};
@@ -117,7 +117,7 @@ impl Bridge {
         Arc::new(Bridge { dispatch })
     }
 
-    /// Call the JavaScript callback `kind`/`name` (`tool`, `handler`, `ask`, `llm`,
+    /// Call the JavaScript callback `kind`/`name` (`tool`, `handler`, `person`, `llm`,
     /// `channel`) with `payload` and wait for its answer.
     pub(crate) async fn call(&self, kind: &str, name: &str, payload: Value, cx: &Cx) -> Result<Reply, CallError> {
         if cx.cancel.is_cancelled() {
@@ -168,7 +168,7 @@ pub struct JsHost {
 }
 
 fn no_defer(what: &str, name: &str) -> HostError {
-    HostError::failed(format!("{what} `{name}` returned Defer; only ask handlers and channels may defer"))
+    HostError::failed(format!("{what} `{name}` returned Defer; only person handlers and channels may defer"))
 }
 
 #[async_trait]
@@ -185,38 +185,40 @@ impl Host for JsHost {
         }
     }
 
-    async fn run_custom(&self, handler: &str, view: StateView, cx: &Cx) -> Result<StatePatch, HostError> {
-        let payload = json!({ "state": view.state, "input": view.input });
-        match self.bridge.call("handler", handler, payload, cx).await {
-            Ok(Reply::Value(v)) => {
-                StatePatch::from_value(v).map_err(|e| HostError::failed(format!("handler `{handler}`: {e}")))
-            }
-            Ok(Reply::Defer) => Err(no_defer("handler", handler)),
+    /// `run:` steps: the payload is `{"input": <the step's with: value>, "state":
+    /// <StateView>}`; the handler's return value is the step's result.
+    async fn run_handler(&self, name: &str, input: Value, state: StateView, cx: &Cx) -> Result<Value, HostError> {
+        let state = serde_json::to_value(&state).map_err(|e| HostError::failed(e.to_string()))?;
+        let payload = json!({ "input": input, "state": state });
+        match self.bridge.call("handler", name, payload, cx).await {
+            Ok(Reply::Value(v)) => Ok(v),
+            Ok(Reply::Defer) => Err(no_defer("handler", name)),
             Err(e) => Err(e.into_host()),
         }
     }
 
-    /// Asks go to the ask handler registered for `request.to` (`caller` for a plain
-    /// `ask(...)`). Without one, JavaScript has no say: the ask pauses the run.
-    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
-        if !self.registry.has_human(&request.to) {
+    /// Questions go to the person handler registered for `person` (`user` when the
+    /// agent has no `ask:` block). Without one, JavaScript has no say: the facade only
+    /// calls this host for people it registered.
+    async fn ask_person(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+        if !self.registry.has_person(&person.name) {
             return Ok(HumanReply::Defer);
         }
         let payload = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
-        match self.bridge.call("ask", &request.to, payload, cx).await {
+        match self.bridge.call("person", &person.name, payload, cx).await {
             Ok(Reply::Value(v)) => Ok(HumanReply::Answer(v)),
             Ok(Reply::Defer) => Ok(HumanReply::Defer),
             Err(e) => Err(e.into_host()),
         }
     }
 
-    async fn custom_llm(&self, handler: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {
+    async fn custom_llm(&self, gateway: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {
         let payload = serde_json::to_value(&request).map_err(|e| GatewayError::Config(e.to_string()))?;
-        match self.bridge.call("llm", handler, payload, cx).await {
+        match self.bridge.call("llm", gateway, payload, cx).await {
             Ok(Reply::Value(v)) => serde_json::from_value(v).map_err(|e| {
-                GatewayError::Decode(format!("custom adapter `{handler}` returned an invalid response: {e}"))
+                GatewayError::Decode(format!("custom gateway `{gateway}` returned an invalid response: {e}"))
             }),
-            Ok(Reply::Defer) => Err(GatewayError::Unsupported(format!("custom adapter `{handler}` returned Defer"))),
+            Ok(Reply::Defer) => Err(GatewayError::Unsupported(format!("custom gateway `{gateway}` returned Defer"))),
             Err(e) => Err(e.into_gateway()),
         }
     }
