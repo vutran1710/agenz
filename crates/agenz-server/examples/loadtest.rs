@@ -1,8 +1,9 @@
 //! Load test: N concurrent runs against a real `agenz-server` over TCP.
 //!
 //! Everything runs in this process: a mock OpenAI-compatible gateway (fixed latency),
-//! a mock HTTP tool, and the server itself on 127.0.0.1. Each run is an `llm` step
-//! (structured reply) then a `tool` step, started with a sync `POST
+//! a mock HTTP tool (given to the agent's `{}` tool through `provide:`), and the server
+//! itself on 127.0.0.1. Each run is a `prompt` step (structured reply) then a `tool`
+//! step, started with a sync `POST
 //! /v1/agents/load/runs`. The client keeps `--concurrency` requests in flight until
 //! `--runs` have finished, then reports latency percentiles and throughput.
 //!
@@ -19,38 +20,24 @@ use axum::routing::post;
 use serde_json::{Value, json};
 
 const AGENT: &str = r#"
-agenz: 1
 name: load
-inputs: { order: string }
-outputs: { receipt: { id: string } }
-state:
-  plan: { order: string }
-  receipt: { id: string }
 gateways:
   mock:
-    adapter: openai_compatible
-    config: { base_url: "GATEWAY_URL" }
+    type: openai
+    url: GATEWAY_URL
 models:
-  planner: { gateway: mock, model: mock-planner }
-requires:
-  tools:
-    ship_order:
-      input: { order: string }
-      output: { id: string }
-entry: plan
+  planner: { use: mock-planner, via: mock }
+types:
+  Plan: { order: text }
+tools:
+  ship_order: {}
 steps:
   plan:
-    type: llm
-    model: planner
-    prompt: "Plan shipping for order {{ $input.order }}"
-    response: { order: string }
-    output: $plan
-    next: ship
-  ship:
-    type: tool
+    prompt: "Plan shipping for order {{ $input }}"
+    returns: Plan
+  receipt:
     tool: ship_order
-    input: { order: $plan.order }
-    output: $receipt
+    with: { order: $plan.order }
 "#;
 
 struct Args {
@@ -130,9 +117,9 @@ async fn main() {
     let tool = mock_tool().await;
 
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("load.agenz.yaml"), AGENT.replace("GATEWAY_URL", &gateway)).unwrap();
+    std::fs::write(dir.path().join("load.agent.yaml"), AGENT.replace("GATEWAY_URL", &gateway)).unwrap();
     let config = format!(
-        "agents: [load.agenz.yaml]\nauth: {{ api_keys: [load-key] }}\nlimits: {{ max_concurrent_runs: 256, per_agent_concurrent_runs: 256, max_queued_runs: 4096 }}\ntools:\n  ship_order:\n    http: {{ url: \"{tool}\" }}\n"
+        "agents: [load.agent.yaml]\nauth: {{ api_keys: [load-key] }}\nlimits: {{ max_concurrent_runs: 256, per_agent_concurrent_runs: 256, max_queued_runs: 4096 }}\nprovide:\n  tools:\n    ship_order:\n      http: {{ url: \"{tool}\" }}\n"
     );
     let cfg = agenz_server::ServerConfig::from_yaml(&config, dir.path(), &|_| None).expect("config");
     let server = agenz_server::build(cfg).await.expect("server");
@@ -147,11 +134,11 @@ async fn main() {
     let url = format!("{base}/v1/agents/load/runs");
     // Warm up connections and code paths.
     for _ in 0..8 {
-        client.post(&url).bearer_auth("load-key").json(&json!({"input": {"order": "warm"}})).send().await.unwrap();
+        client.post(&url).bearer_auth("load-key").json(&json!({"input": "warm"})).send().await.unwrap();
     }
 
     println!(
-        "agenz-server load test: {} runs, {} concurrent, mock gateway latency {} (llm step + tool step per run)",
+        "agenz-server load test: {} runs, {} concurrent, mock gateway latency {} (prompt step + tool step per run)",
         a.runs,
         a.concurrency,
         ms(a.latency)
@@ -167,8 +154,7 @@ async fn main() {
                 let mut errors = Vec::new();
                 while next.fetch_add(1, Ordering::Relaxed) < total {
                     let t = Instant::now();
-                    let r =
-                        client.post(&url).bearer_auth("load-key").json(&json!({"input": {"order": "o"}})).send().await;
+                    let r = client.post(&url).bearer_auth("load-key").json(&json!({"input": "o"})).send().await;
                     match r {
                         Ok(r) if r.status().is_success() => {
                             let v: Value = r.json().await.unwrap_or_default();

@@ -10,6 +10,12 @@
 //! * A2A v1.0 (JSON-RPC, `POST /a2a/{agent}`, Agent Card at
 //!   `/a2a/{agent}/.well-known/agent-card.json`), for other agents.
 //!
+//! A run takes text in (`$input`) and the caller's facts (`$context`, from the request
+//! and, with `context_from_token`, from the caller's JWT) and gives the last step's
+//! result out. Tools, `run:` handlers and people an agent declares `{}` come from the
+//! config's `provide:` block; an agent that needs something the server cannot supply
+//! refuses to start.
+//!
 //! Every route except `/healthz` and `/readyz` requires an API key or a JWT. Each run
 //! invocation is one Tokio task admitted through a server-wide and a per-agent
 //! semaphore with a bounded queue (`429` with `Retry-After` when full).
@@ -37,8 +43,8 @@ mod runs;
 mod server;
 
 pub use config::{
-    AgentSource, ApiKey, ApiKeys, AuthConfig, CheckpointsConfig, EventsConfig, JwtConfig, LimitsConfig, OneOrMany,
-    ProtocolsConfig, ServerConfig, StoreKind,
+    ApiKey, ApiKeys, AuthConfig, CheckpointsConfig, EventsConfig, JwtConfig, LimitsConfig, OneOrMany, ProtocolsConfig,
+    ServerConfig, StoreKind,
 };
 pub use error::{AgentProblem, ServerError};
 pub use server::{Server, build, run_from_config_file, shutdown_signal};

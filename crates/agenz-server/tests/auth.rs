@@ -9,7 +9,7 @@ use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use common::*;
 use rstest::rstest;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug)]
 enum Cred {
@@ -24,9 +24,9 @@ fn req(method: &str, uri: &str, cred: Cred) -> Request<Body> {
         if uri.starts_with("/a2a/") {
             json!({"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {"id": "x"}})
         } else if uri.starts_with("/agui/") {
-            json!({"threadId": "t", "runId": "r", "messages": [], "forwardedProps": {"input": {"name": "x"}}})
+            json!({"threadId": "t", "runId": "r", "messages": [{"id": "1", "role": "user", "content": "x"}]})
         } else {
-            json!({"input": {"name": "x"}})
+            json!({"input": "x"})
         }
     } else {
         serde_json::Value::Null
@@ -107,7 +107,7 @@ async fn scoped_key_is_limited_to_its_agents(#[case] method: &str, #[case] path:
 #[tokio::test]
 async fn scoped_key_cannot_see_other_agents_runs() {
     let h = harness(&["greet", "approve"], "").await;
-    let r = h.run("approve", json!({"item": "x"})).await;
+    let r = h.run("approve", "x").await;
     let id = r["run_id"].as_str().unwrap();
     for (method, path) in [
         ("GET", format!("/v1/runs/{id}")),
@@ -147,7 +147,7 @@ async fn open_server_allows_everything() {
     // Drop the harness's auth block: no auth configured at all.
     let src = std::fs::read_to_string(&path).unwrap();
     let start = src.find("auth:").unwrap();
-    let end = src.find("tools:").unwrap();
+    let end = src.find("provide:").unwrap();
     let src = format!("{}{}", &src[..start], &src[end..]);
     let cfg = agenz_server::ServerConfig::from_yaml(&src, dir.path(), &|_| None).unwrap();
     let router = agenz_server::build(cfg).await.unwrap().router();
@@ -275,4 +275,54 @@ async fn jwt_with_explicit_jwks_url_and_api_keys_side_by_side() {
     assert_eq!(h.call("GET", "/v1/agents", Some(KEY), None).await.status, StatusCode::OK);
     let card = h.get("/a2a/greet/.well-known/agent-card.json").await.json();
     assert!(card["securitySchemes"]["apiKey"].is_object() && card["securitySchemes"]["oidc"].is_object(), "{card}");
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Via {
+    Rest,
+    Agui,
+    A2a,
+}
+
+/// `context_from_token`: the claims it names replace those keys of the run's context
+/// for a JWT caller (a claim the token lacks removes the key); other keys pass through.
+/// An API-key caller (the app's own backend) sets the context as it likes.
+#[rstest]
+#[case::rest_jwt(Via::Rest, true, json!({"sub": "user-1", "plan": "pro"}))]
+#[case::agui_jwt(Via::Agui, true, json!({"sub": "user-1", "plan": "pro"}))]
+#[case::a2a_jwt(Via::A2a, true, json!({"sub": "user-1", "plan": "pro"}))]
+#[case::rest_api_key(Via::Rest, false, json!({"sub": "spoofed", "tenant": "t-9", "plan": "pro"}))]
+#[case::a2a_api_key(Via::A2a, false, json!({"sub": "spoofed", "tenant": "t-9", "plan": "pro"}))]
+#[tokio::test]
+async fn context_from_token(#[case] via: Via, #[case] jwt: bool, #[case] context: Value) {
+    let iss = issuer().await;
+    let h = harness(
+        &["echo"],
+        &format!(
+            "auth:\n  api_keys: [{KEY}]\n  jwt: {{ issuer: \"{iss}\", audience: agenz, algorithms: [HS256] }}\ncontext_from_token: [sub, tenant]\n"
+        ),
+    )
+    .await;
+    let cred = if jwt { token(&iss, "agenz", 300, "k1", None) } else { KEY.to_string() };
+    let sent = json!({"sub": "spoofed", "tenant": "t-9", "plan": "pro"});
+    let output = match via {
+        Via::Rest => {
+            let r = h
+                .call("POST", "/v1/agents/echo/runs", Some(&cred), Some(json!({"input": "hi", "context": sent})))
+                .await;
+            r.json()["output"].clone()
+        }
+        Via::Agui => {
+            let body = json!({"threadId": "t", "runId": "r", "messages": [{"id": "1", "role": "user", "content": "hi"}], "forwardedProps": {"context": sent}});
+            let ev = h.call("POST", "/agui/echo", Some(&cred), Some(body)).await.sse();
+            ev.last().unwrap().data["result"].clone()
+        }
+        Via::A2a => {
+            let body = json!({"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": {"message": {
+                "messageId": "m1", "role": "ROLE_USER", "parts": [{"text": "hi"}, {"data": sent}]}}});
+            let r = h.call("POST", "/a2a/echo", Some(&cred), Some(body)).await.json();
+            r["result"]["task"]["artifacts"][0]["parts"][0]["data"].clone()
+        }
+    };
+    assert_eq!(output, json!({"text": "hi", "context": context}), "{via:?}");
 }

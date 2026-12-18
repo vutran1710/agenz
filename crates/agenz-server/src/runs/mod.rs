@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agenz::model::RunMeta;
-use agenz::{AgentError, EngineError, RunId, RunOptions, RunResult, RunStatus};
+use agenz::{AgentError, EngineError, RunId, RunInput, RunOptions, RunResult, RunStatus};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -92,7 +92,7 @@ pub enum CancelOutcome {
 }
 
 enum Work {
-    Start(Value),
+    Start(RunInput),
     Resume(Map<String, Value>),
 }
 
@@ -198,11 +198,11 @@ impl Supervisor {
         self.entries().retain(|_, e| !e.expired(now, r, p));
     }
 
-    /// Start a new run. The input must already be validated.
+    /// Start a new run of `input` (`$input` and `$context`).
     pub fn start(
         self: &Arc<Self>,
         served: Arc<ServedAgent>,
-        input: Value,
+        input: RunInput,
         ticket: Ticket,
         context_id: Option<String>,
     ) -> Invocation {

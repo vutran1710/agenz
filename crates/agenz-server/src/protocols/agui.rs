@@ -16,10 +16,10 @@
 //! | `tool_called` | `TOOL_CALL_START`, `TOOL_CALL_ARGS` (input JSON), `TOOL_CALL_END`, `TOOL_CALL_RESULT` (output JSON or the error) |
 //! | `state_updated` | `STATE_DELTA` with one JSON Patch `add` of the field |
 //! | `ask_pending` | collected; the run's `RUN_FINISHED` carries them as interrupts |
-//! | `run_ended` completed | `RUN_FINISHED` with `result` = output, `outcome: success` |
+//! | `run_ended` completed | `RUN_FINISHED` with `result` = the output (any JSON), `outcome: success` |
 //! | `run_ended` paused | `RUN_FINISHED` with `outcome: { type: interrupt, interrupts }`, one per pending ask |
 //! | `run_ended` stopped by cancel | `RUN_FINISHED` with `outcome: cancelled` |
-//! | `run_ended` stopped by a limit | `RUN_FINISHED` with `result` = partial outputs, `outcome: success`, `metadata.agenz.stopped_by` |
+//! | `run_ended` stopped by a limit | `RUN_FINISHED` with `result` = the partial result, `outcome: success`, `metadata.agenz.stopped_by` |
 //! | `run_ended` failed | `RUN_ERROR` with `code` = error kind |
 //!
 //! Interrupts: `id` is `<agenz run id>/<ask key>`, `reason` is `agenz.ask`,
@@ -28,9 +28,11 @@
 //! `RunAgentInput` whose `resume` lists every interrupt: `resolved` with `payload` = the
 //! answer, or `cancelled`, which cancels the Agenz run.
 //!
-//! Run input for a new run: `forwardedProps.input` (an object of the agent's inputs);
-//! the text of the last `user` message also fills the agent's text input (an input named
-//! `message`, or the only input when it is a string) when that is not given.
+//! Run input for a new run: `$input` is the text of the latest `user` message (its
+//! `content` string, or its text parts joined by newlines; empty when there is none).
+//! `$context` is `forwardedProps.context` when it is an object (the server then merges
+//! in the caller's token claims). AG-UI's own `context` entries (descriptions for a
+//! model) and `state` are not used.
 
 use agenz::model::ErrorKind;
 use agenz::{AskRequest, Event, EventEnvelope, RunId, RunResult, RunStatus};
@@ -45,7 +47,10 @@ pub const PROTOCOL_VERSION: &str = "1.0";
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     Start {
-        input: Value,
+        /// `$input`: the latest user message's text.
+        input: String,
+        /// `$context`: `forwardedProps.context`.
+        context: Map<String, Value>,
     },
     Resume {
         run_id: RunId,
@@ -59,7 +64,7 @@ pub enum Request {
 
 /// A parsed `RunAgentInput`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RunInput {
+pub struct RunAgentInput {
     pub thread_id: String,
     pub run_id: String,
     pub request: Request,
@@ -85,8 +90,8 @@ fn last_user_text(messages: &[Value]) -> Option<String> {
     }
 }
 
-/// Parse a `RunAgentInput`. `text_input` is the agent input free text fills, if any.
-pub fn parse_input(body: &Value, text_input: Option<&str>) -> Result<RunInput, String> {
+/// Parse a `RunAgentInput`.
+pub fn parse_input(body: &Value) -> Result<RunAgentInput, String> {
     let Value::Object(o) = body else { return Err("RunAgentInput must be a JSON object".into()) };
     let str_field = |k: &str| -> Result<String, String> {
         match o.get(k) {
@@ -143,21 +148,16 @@ pub fn parse_input(body: &Value, text_input: Option<&str>) -> Result<RunInput, S
         } else {
             Request::Resume { run_id: run_id_target, answers }
         };
-        return Ok(RunInput { thread_id, run_id, request });
+        return Ok(RunAgentInput { thread_id, run_id, request });
     }
 
-    let mut input = match o.get("forwardedProps").and_then(|f| f.get("input")) {
+    let context = match o.get("forwardedProps").and_then(|f| f.get("context")) {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(m)) => m.clone(),
-        Some(_) => return Err("`forwardedProps.input` must be an object of the agent's inputs".into()),
+        Some(_) => return Err("`forwardedProps.context` must be an object (the run's $context)".into()),
     };
-    if let Some(field) = text_input
-        && !input.contains_key(field)
-        && let Some(text) = last_user_text(&messages)
-    {
-        input.insert(field.to_string(), Value::String(text));
-    }
-    Ok(RunInput { thread_id, run_id, request: Request::Start { input: Value::Object(input) } })
+    let input = last_user_text(&messages).unwrap_or_default();
+    Ok(RunAgentInput { thread_id, run_id, request: Request::Start { input, context } })
 }
 
 /// Maps the events of one Agenz invocation to the AG-UI events of one AG-UI run.
@@ -397,16 +397,17 @@ mod tests {
     fn result(status: RunStatus, stopped_by: Option<&str>) -> RunResult {
         let run_id = RunId::new();
         let ask: AskRequest = serde_json::from_value(json!({
-            "ask_id": "s.on.ask", "key": "s.on.ask", "run_id": run_id, "step": "s", "to": "caller", "question": "ok?",
-            "choices": [], "select": "one", "min": 0, "custom": false, "answer_schema": {"enum": ["yes"]}, "deadline_ms": 0
+            "ask_id": "s", "key": "s", "run_id": run_id, "step": "s", "to": "user", "kind": {"type": "ask"},
+            "question": "ok?", "choices": [], "pick": "one", "min": 0, "allow_other": false,
+            "answer_schema": {"enum": ["yes"]}, "deadline_ms": 0
         }))
         .unwrap();
         RunResult {
             run_id,
             agent: "a".into(),
             status,
-            output: (status == RunStatus::Completed).then(|| json!({"x": 1}).as_object().unwrap().clone()),
-            partial: (status == RunStatus::Stopped).then(Map::new),
+            output: (status == RunStatus::Completed).then(|| json!({"x": 1})),
+            partial: (status == RunStatus::Stopped).then(|| json!("so far")),
             pending: if status == RunStatus::Paused { vec![ask] } else { vec![] },
             error: (status == RunStatus::Failed).then(|| RunError::new(ErrorKind::Timeout, "slow")),
             meta: RunMeta { stopped_by: stopped_by.map(str::to_string), ..Default::default() },
@@ -437,12 +438,13 @@ mod tests {
             RunStatus::Completed => assert_eq!(last["result"], json!({"x": 1})),
             RunStatus::Paused => {
                 let i = &last["outcome"]["interrupts"][0];
-                assert_eq!(i["id"], format!("{}/s.on.ask", r.run_id));
+                assert_eq!(i["id"], format!("{}/s", r.run_id));
                 assert_eq!(i["message"], "ok?");
                 assert_eq!(i["responseSchema"], json!({"enum": ["yes"]}));
                 assert_eq!(i["expiresAt"], "1970-01-01T00:00:00.000Z");
             }
             RunStatus::Failed => assert_eq!(last["code"], "timeout"),
+            RunStatus::Stopped if stopped_by == Some("max_steps") => assert_eq!(last["result"], "so far"),
             _ => {}
         }
         assert!(m.is_finished());
@@ -480,19 +482,29 @@ mod tests {
         v
     }
 
+    fn start(input: &str, context: Value) -> Option<Request> {
+        Some(Request::Start { input: input.into(), context: context.as_object().unwrap().clone() })
+    }
+
     #[rstest]
-    #[case::text_fills_text_input(input(json!({})), Some("message"), Some(Request::Start { input: json!({"message": "hi"}) }))]
-    #[case::forwarded_input_wins(input(json!({"forwardedProps": {"input": {"message": "x"}}})), Some("message"), Some(Request::Start { input: json!({"message": "x"}) }))]
-    #[case::no_text_input(input(json!({"forwardedProps": {"input": {"a": 1}}})), None, Some(Request::Start { input: json!({"a": 1}) }))]
-    #[case::content_parts(json!({"threadId": "t", "runId": "r", "messages": [{"id": "1", "role": "user", "content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}]}),
-        Some("q"), Some(Request::Start { input: json!({"q": "a\nb"}) }))]
-    #[case::missing_thread(json!({"runId": "r"}), None, None)]
-    #[case::bad_version(input(json!({"protocolVersion": "2.0"})), None, None)]
-    #[case::bad_forwarded(input(json!({"forwardedProps": {"input": 3}})), None, None)]
-    #[case::foreign_interrupt(input(json!({"resume": [{"interruptId": "x", "status": "resolved"}]})), None, None)]
-    #[case::bad_status(input(json!({"resume": [{"interruptId": format!("{}/k", RunId::new()), "status": "maybe"}]})), None, None)]
-    fn run_inputs(#[case] body: Value, #[case] text_input: Option<&str>, #[case] want: Option<Request>) {
-        assert_eq!(parse_input(&body, text_input).ok().map(|r| r.request), want);
+    #[case::user_message(input(json!({})), start("hi", json!({})))]
+    #[case::latest_user_message(input(json!({"messages": [
+        {"id": "1", "role": "user", "content": "first"}, {"id": "2", "role": "assistant", "content": "a"},
+        {"id": "3", "role": "user", "content": "second"}, {"id": "4", "role": "assistant", "content": "b"}]})),
+        start("second", json!({})))]
+    #[case::content_parts(input(json!({"messages": [{"id": "1", "role": "user", "content": [{"type": "text", "text": "a"}, {"type": "binary", "mimeType": "image/png"}, {"type": "text", "text": "b"}]}]})),
+        start("a\nb", json!({})))]
+    #[case::no_user_message(input(json!({"messages": []})), start("", json!({})))]
+    #[case::forwarded_context(input(json!({"forwardedProps": {"context": {"customer_id": "c1"}}})), start("hi", json!({"customer_id": "c1"})))]
+    #[case::agui_context_ignored(input(json!({"context": [{"description": "d", "value": "v"}], "state": {"s": 1}})), start("hi", json!({})))]
+    #[case::missing_thread(json!({"runId": "r"}), None)]
+    #[case::bad_version(input(json!({"protocolVersion": "2.0"})), None)]
+    #[case::bad_context(input(json!({"forwardedProps": {"context": "c1"}})), None)]
+    #[case::bad_messages(input(json!({"messages": {}})), None)]
+    #[case::foreign_interrupt(input(json!({"resume": [{"interruptId": "x", "status": "resolved"}]})), None)]
+    #[case::bad_status(input(json!({"resume": [{"interruptId": format!("{}/k", RunId::new()), "status": "maybe"}]})), None)]
+    fn run_inputs(#[case] body: Value, #[case] want: Option<Request>) {
+        assert_eq!(parse_input(&body).ok().map(|r| r.request), want);
     }
 
     #[rstest]
@@ -500,14 +512,13 @@ mod tests {
     #[case::cancelled("cancelled", true)]
     fn resume_inputs(#[case] status: &str, #[case] cancel: bool) {
         let id = RunId::new();
-        let body = input(
-            json!({"resume": [{"interruptId": format!("{id}/review.on.ask"), "status": status, "payload": "Approve"}]}),
-        );
+        let body =
+            input(json!({"resume": [{"interruptId": format!("{id}/review"), "status": status, "payload": "approve"}]}));
         let want = if cancel {
             Request::Cancel { run_id: id }
         } else {
-            Request::Resume { run_id: id, answers: json!({"review.on.ask": "Approve"}).as_object().unwrap().clone() }
+            Request::Resume { run_id: id, answers: json!({"review": "approve"}).as_object().unwrap().clone() }
         };
-        assert_eq!(parse_input(&body, None).unwrap().request, want);
+        assert_eq!(parse_input(&body).unwrap().request, want);
     }
 }

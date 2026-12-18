@@ -63,7 +63,7 @@ impl Problem {
     }
 
     pub fn invalid_input(detail: impl Into<String>) -> Self {
-        Problem::new(400, "invalid-input", "The run input does not match the agent's inputs", detail)
+        Problem::new(400, "invalid-input", "The run's input or context is invalid", detail)
     }
 
     pub fn unknown_agent(agent: &str) -> Self {
@@ -129,7 +129,6 @@ impl Problem {
     /// The problem for an engine error that prevented a run from starting or resuming.
     pub fn from_engine(e: &EngineError) -> Self {
         match e {
-            EngineError::InvalidInput(m) => Problem::invalid_input(m.clone()),
             EngineError::UnknownRun(id) => Problem::unknown_run(&id.to_string()),
             EngineError::NotPaused { run_id, status } => Problem::conflict(
                 "run-not-paused",
@@ -172,7 +171,6 @@ mod tests {
     use rstest::rstest;
 
     #[rstest]
-    #[case::invalid_input(EngineError::InvalidInput("x".into()), 400, "invalid-input")]
     #[case::unknown_run(EngineError::UnknownRun(RunId::new()), 404, "run-not-found")]
     #[case::not_paused(EngineError::NotPaused { run_id: RunId::new(), status: "completed".into() }, 409, "run-not-paused")]
     #[case::invalid_answer(EngineError::InvalidAnswer { key: "k".into(), message: "m".into() }, 400, "invalid-answer")]
@@ -195,6 +193,7 @@ mod tests {
     #[case::too_large(Problem::too_large(10), 413, None)]
     #[case::unauthorized(Problem::unauthorized("x"), 401, None)]
     #[case::forbidden(Problem::forbidden_agent("a"), 403, None)]
+    #[case::invalid_input(Problem::invalid_input("x"), 400, None)]
     fn http_problems(#[case] p: Problem, #[case] status: u16, #[case] retry: Option<u64>) {
         assert_eq!((p.status, p.retry_after), (status, retry));
         assert_eq!(p.body()["status"], status);

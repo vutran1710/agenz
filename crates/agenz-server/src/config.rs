@@ -2,15 +2,19 @@
 //!
 //! ```yaml
 //! listen: 0.0.0.0:8080
-//! agents:
-//!   - path: ./agents/*.agenz.yaml       # glob, relative to this file
-//! checkpoints: { store: sqlite, path: ./runs.db, retention: 7d }
+//! agents: [./agents/*/agent.yaml, ./more/*.agent.yaml]   # globs, relative to this file
+//! checkpoints: { store: sqlite, path: ./runs.db, keep: 7d }
 //! auth:
 //!   api_keys: $env.AGENZ_API_KEYS       # comma-separated, or a list (below)
 //!   jwt: { issuer: "https://auth.example.com", audience: agenz }
+//! context_from_token: [sub, email]        # JWT claims passed as $context
 //! limits: { max_concurrent_runs: 256, per_agent_concurrent_runs: 64, max_queued_runs: 1024 }
 //! protocols: { rest: true, agui: true, a2a: true }
-//! tools: { lookup_invoice: { http: { url: "https://billing.internal/lookup" } } }
+//! allow_commands: false                   # `command:` tools refused unless true
+//! provide:                                # tools, handlers and people declared `{}`
+//!   tools: { send_email: { http: { url: https://mail.internal/send } } }
+//!   handlers: { log_conversation: { http: { url: https://crm.internal/log } } }
+//!   people: { customer: pause }
 //! shutdown_grace: 30s
 //! ```
 //!
@@ -22,8 +26,7 @@
 use std::path::{Path, PathBuf};
 
 use agenz::model::Dur;
-use agenz::tools::{HandlerSource, ToolSource, ToolsConfig};
-use indexmap::IndexMap;
+use agenz::tools::ProvideConfig;
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
 use serde_json::Value;
@@ -37,8 +40,10 @@ pub struct ServerConfig {
     /// Address to listen on (default `0.0.0.0:8080`).
     #[serde(default = "default_listen")]
     pub listen: String,
-    /// Agent files to serve; each is served under its `name`.
-    pub agents: Vec<AgentSource>,
+    /// Globs of the agents to serve, relative to this file: a folder's `agent.yaml`
+    /// or `*.agent.yaml` files. Each agent is served under its `name`.
+    #[serde(deserialize_with = "one_or_many_strings")]
+    pub agents: Vec<String>,
     /// One checkpoint store shared by every served agent (default `memory`).
     #[serde(default)]
     pub checkpoints: CheckpointsConfig,
@@ -46,16 +51,22 @@ pub struct ServerConfig {
     /// logged at startup).
     #[serde(default)]
     pub auth: Option<AuthConfig>,
+    /// JWT claims passed to runs as `$context.<claim>`. For a request authenticated
+    /// with a JWT they replace whatever the request's `context` says for those keys.
+    #[serde(default, deserialize_with = "one_or_many_strings")]
+    pub context_from_token: Vec<String>,
     #[serde(default)]
     pub limits: LimitsConfig,
     #[serde(default)]
     pub protocols: ProtocolsConfig,
-    /// Tools served over HTTP or MCP (see `agenz::tools`).
+    /// Whether tools with `command:` (and MCP servers started with `command`) may run
+    /// (default `false`: an agent that has one refuses to start).
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub allow_commands: bool,
+    /// What an embedding app would provide: the tools, `run:` handlers and people the
+    /// agents declare as `{}`, as HTTP endpoints or MCP tools (`agenz::tools`).
     #[serde(default)]
-    pub tools: IndexMap<String, ToolSource>,
-    /// `custom` step handlers served over HTTP.
-    #[serde(default)]
-    pub handlers: IndexMap<String, HandlerSource>,
+    pub provide: ProvideConfig,
     /// How long running runs may continue after SIGTERM before they are cancelled.
     #[serde(default = "default_grace")]
     pub shutdown_grace: Dur,
@@ -71,52 +82,47 @@ pub struct ServerConfig {
     /// Directory relative paths are resolved against (the config file's directory).
     #[serde(skip)]
     pub base_dir: PathBuf,
-    /// The config file itself, when loaded from a file: agent globs never match it
-    /// (`*.agenz.yaml` next to `server.agenz.yaml` is a common layout).
+    /// The config file itself, when loaded from a file: agent globs never match it.
     #[serde(skip)]
     pub config_file: Option<PathBuf>,
 }
 
-/// One `agents:` entry: `{ path: <glob> }` or just `<glob>`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AgentSource {
-    pub path: String,
+/// Where checkpoints are stored: `memory` or `sqlite` (the short form), or
+/// `{ store, path, keep }`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CheckpointsConfig {
+    pub store: StoreKind,
+    /// The sqlite file, relative to the config file; `agenz.db` next to it when unset.
+    pub path: Option<String>,
+    /// Delete finished runs older than this. When unset, each agent's own
+    /// `checkpoints.keep` applies.
+    pub keep: Option<Dur>,
 }
 
-impl<'de> Deserialize<'de> for AgentSource {
+impl<'de> Deserialize<'de> for CheckpointsConfig {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Entry {
-            path: String,
+        struct Long {
+            #[serde(default)]
+            store: StoreKind,
+            #[serde(default)]
+            path: Option<String>,
+            #[serde(default)]
+            keep: Option<Dur>,
         }
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Raw {
-            Path(String),
-            Entry(Entry),
-        }
-        match Raw::deserialize(d)
-            .map_err(|_| de::Error::custom("an agents entry is `{ path: <glob> }` or a glob string"))?
-        {
-            Raw::Path(path) | Raw::Entry(Entry { path }) => Ok(AgentSource { path }),
+        match Value::deserialize(d)? {
+            v @ Value::String(_) => {
+                let store = StoreKind::deserialize(v).map_err(de::Error::custom)?;
+                Ok(CheckpointsConfig { store, path: None, keep: None })
+            }
+            v @ Value::Object(_) => {
+                let l = Long::deserialize(v).map_err(de::Error::custom)?;
+                Ok(CheckpointsConfig { store: l.store, path: l.path, keep: l.keep })
+            }
+            _ => Err(de::Error::custom("checkpoints is `memory`, `sqlite`, or `{ store, path, keep }`")),
         }
     }
-}
-
-/// Where checkpoints are stored.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CheckpointsConfig {
-    #[serde(default)]
-    pub store: StoreKind,
-    /// The sqlite file, relative to the config file; `agenz.db` next to it when unset.
-    #[serde(default)]
-    pub path: Option<String>,
-    /// Purge finished runs older than this. When unset, each agent's own
-    /// `checkpoints.retention` applies.
-    #[serde(default)]
-    pub retention: Option<Dur>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -241,17 +247,21 @@ pub struct OneOrMany(pub Vec<String>);
 
 impl<'de> Deserialize<'de> for OneOrMany {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Raw {
-            One(String),
-            Many(Vec<String>),
-        }
-        Ok(match Raw::deserialize(d).map_err(|_| de::Error::custom("expected a string or a list of strings"))? {
-            Raw::One(s) => OneOrMany(vec![s]),
-            Raw::Many(v) => OneOrMany(v),
-        })
+        one_or_many_strings(d).map(OneOrMany)
     }
+}
+
+fn one_or_many_strings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Raw::deserialize(d).map_err(|_| de::Error::custom("expected a string or a list of strings"))? {
+        Raw::One(s) => vec![s],
+        Raw::Many(v) => v,
+    })
 }
 
 /// Admission control and request limits.
@@ -407,6 +417,14 @@ fn lenient_bool<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     }
 }
 
+/// Top-level keys of earlier configs, with where their content goes now.
+const MOVED: &[(&str, &str)] = &[
+    ("tools", "tools the agents declare `{}` go under `provide.tools`"),
+    ("handlers", "`run:` handlers go under `provide.handlers`"),
+    ("hooks", "people the agents declare `{}` go under `provide.people` (`pause` or `{ http: ... }`)"),
+    ("human_hook", "people the agents declare `{}` go under `provide.people` (`pause` or `{ http: ... }`)"),
+];
+
 impl ServerConfig {
     /// Read and resolve a config file, with `$env` from the process environment.
     pub fn from_file(path: &Path) -> Result<ServerConfig, ServerError> {
@@ -433,11 +451,9 @@ impl ServerConfig {
             return Err(ServerError::Config("the config is empty".into()));
         }
         let mut errors = Vec::new();
-        for gone in ["hooks", "human_hook"] {
-            if v.get(gone).is_some() {
-                errors.push(format!(
-                    "`{gone}` is gone: people are declared in each agent file under `humans:`; an ask to the caller, or to someone without an `http` channel, pauses the run"
-                ));
+        for (key, now) in MOVED {
+            if v.get(key).is_some() {
+                errors.push(format!("`{key}` is not a server config key: {now}"));
             }
         }
         resolve_env(&mut v, "", env, &mut errors);
@@ -456,8 +472,13 @@ impl ServerConfig {
             errors.push("`agents` lists no agent files".into());
         }
         for (i, a) in self.agents.iter().enumerate() {
-            if a.path.trim().is_empty() {
-                errors.push(format!("agents[{i}].path is empty"));
+            if a.trim().is_empty() {
+                errors.push(format!("agents[{i}] is empty"));
+            }
+        }
+        for (i, c) in self.context_from_token.iter().enumerate() {
+            if c.trim().is_empty() {
+                errors.push(format!("context_from_token[{i}] is empty"));
             }
         }
         if self.listen.trim().is_empty() {
@@ -504,9 +525,9 @@ impl ServerConfig {
         if errors.is_empty() { Ok(()) } else { Err(ServerError::Config(errors.join("; "))) }
     }
 
-    /// The `tools`/`handlers` sections as the config host takes them.
-    pub fn tools_config(&self) -> ToolsConfig {
-        ToolsConfig { tools: self.tools.clone(), handlers: self.handlers.clone() }
+    /// Whether JWTs are accepted (the only credential that carries claims).
+    pub fn has_jwt(&self) -> bool {
+        self.auth.as_ref().is_some_and(|a| a.jwt.is_some())
     }
 
     /// Resolve a path from the config against [`Self::base_dir`].
@@ -573,6 +594,7 @@ fn resolve_env(v: &mut Value, path: &str, env: &dyn Fn(&str) -> Option<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agenz::tools::PersonSource;
     use rstest::rstest;
 
     fn parse(src: &str, env: &[(&str, &str)]) -> Result<ServerConfig, ServerError> {
@@ -585,12 +607,12 @@ mod tests {
     #[test]
     fn defaults_and_env() {
         let c = parse(
-            "agents: [ './a/*.agenz.yaml', { path: b.agenz.yaml } ]\nauth: { api_keys: $env.KEYS }\nlimits: { max_concurrent_runs: $env.MAX ?? \"8\" }\n",
+            "agents: [ './a/*/agent.yaml', b.agent.yaml ]\nauth: { api_keys: $env.KEYS }\nlimits: { max_concurrent_runs: $env.MAX ?? \"8\" }\n",
             &[("KEYS", "k1, k2,,")],
         )
         .unwrap();
         assert_eq!(c.listen, "0.0.0.0:8080");
-        assert_eq!(c.agents[1].path, "b.agenz.yaml");
+        assert_eq!(c.agents, ["./a/*/agent.yaml", "b.agent.yaml"]);
         assert_eq!(c.limits.max_concurrent_runs, 8);
         assert_eq!(c.limits.per_agent_concurrent_runs, 64);
         assert_eq!(c.limits.max_queued_runs, 1024);
@@ -601,6 +623,64 @@ mod tests {
         assert_eq!(c.events.retention, Dur::from_secs(600));
         assert_eq!(c.resolve_path("x.db"), PathBuf::from("/srv/x.db"));
         assert_eq!(c.protocols, ProtocolsConfig { rest: true, agui: true, a2a: true });
+        assert_eq!(c.checkpoints, CheckpointsConfig::default());
+        assert!(!c.allow_commands, "commands are refused by default");
+        assert!(c.context_from_token.is_empty());
+        assert_eq!(c.provide, ProvideConfig::default());
+    }
+
+    #[test]
+    fn spec_example() {
+        let c = parse(
+            r#"
+listen: 0.0.0.0:8080
+agents: [./agents/*/agent.yaml]
+checkpoints: { store: sqlite, path: /data/runs.db }
+auth:
+  api_keys: $env.AGENZ_API_KEYS
+  jwt: { issuer: "https://auth.example.com", audience: agenz }
+context_from_token: [sub, email]
+limits:
+  max_concurrent_runs: 256
+  per_agent_concurrent_runs: 64
+  max_queued_runs: 1024
+protocols: { rest: true, agui: true, a2a: true }
+allow_commands: false
+provide:
+  tools:
+    send_email: { http: { url: https://mail.internal/send } }
+  handlers:
+    log_conversation: { http: { url: https://crm.internal/log } }
+  people:
+    customer: pause
+"#,
+            &[("AGENZ_API_KEYS", "a,b")],
+        )
+        .unwrap();
+        assert_eq!(c.checkpoints.store, StoreKind::Sqlite);
+        assert_eq!(c.checkpoints.path.as_deref(), Some("/data/runs.db"));
+        assert_eq!(c.context_from_token, ["sub", "email"]);
+        assert!(c.has_jwt());
+        assert!(c.provide.tools.contains_key("send_email"));
+        assert!(c.provide.handlers.contains_key("log_conversation"));
+        assert_eq!(c.provide.people.get("customer"), Some(&PersonSource::Pause));
+    }
+
+    #[rstest]
+    #[case::short_memory("checkpoints: memory", StoreKind::Memory, None, None)]
+    #[case::short_sqlite("checkpoints: sqlite", StoreKind::Sqlite, None, None)]
+    #[case::long("checkpoints: { store: sqlite, path: runs.db, keep: 7d }", StoreKind::Sqlite, Some("runs.db"), Some(7 * 86_400))]
+    #[case::long_default_store("checkpoints: { keep: 1h }", StoreKind::Memory, None, Some(3600))]
+    fn checkpoint_forms(
+        #[case] yaml: &str,
+        #[case] store: StoreKind,
+        #[case] path: Option<&str>,
+        #[case] keep_secs: Option<u64>,
+    ) {
+        let c = parse(&format!("agents: [a.agent.yaml]\n{yaml}\n"), &[]).unwrap();
+        assert_eq!(c.checkpoints.store, store);
+        assert_eq!(c.checkpoints.path.as_deref(), path);
+        assert_eq!(c.checkpoints.keep.map(|d| d.duration().as_secs()), keep_secs);
     }
 
     #[rstest]
@@ -615,6 +695,16 @@ mod tests {
         resolve_env(&mut v, "", &|k| (k == "A").then(|| "va".to_string()), &mut errors);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(v[key], want);
+    }
+
+    #[test]
+    fn provide_values_come_from_env() {
+        let c = parse(
+            "agents: [a.agent.yaml]\nprovide:\n  tools:\n    t: { http: { url: $env.URL } }\n",
+            &[("URL", "https://t.internal")],
+        )
+        .unwrap();
+        assert_eq!(c.provide.tools["t"].http.as_ref().unwrap()["url"], "https://t.internal");
     }
 
     #[rstest]
@@ -633,8 +723,17 @@ mod tests {
     )]
     #[case::bad_public_url("agents: [a.yaml]\npublic_url: example.com\n", "public_url")]
     #[case::bad_store("agents: [a.yaml]\ncheckpoints: { store: redis }\n", "redis")]
-    #[case::old_hooks("agents: [a.yaml]\nhooks: { q: defer }\n", "`hooks` is gone")]
-    #[case::old_human_hook("agents: [a.yaml]\nhuman_hook: defer\n", "`human_hook` is gone")]
+    #[case::bad_store_short("agents: [a.yaml]\ncheckpoints: redis\n", "redis")]
+    #[case::old_retention("agents: [a.yaml]\ncheckpoints: { store: sqlite, retention: 7d }\n", "retention")]
+    #[case::old_tools("agents: [a.yaml]\ntools: { t: { http: x } }\n", "provide.tools")]
+    #[case::old_handlers("agents: [a.yaml]\nhandlers: { h: { http: x } }\n", "provide.handlers")]
+    #[case::old_hooks("agents: [a.yaml]\nhooks: { q: defer }\n", "provide.people")]
+    #[case::old_human_hook("agents: [a.yaml]\nhuman_hook: defer\n", "provide.people")]
+    #[case::old_agent_entry("agents: [{ path: a.yaml }]\n", "string or a list of strings")]
+    #[case::provide_unknown_section("agents: [a.yaml]\nprovide: { gateways: {} }\n", "gateways")]
+    #[case::provide_bad_person("agents: [a.yaml]\nprovide: { people: { p: slack } }\n", "slack")]
+    #[case::bad_allow_commands("agents: [a.yaml]\nallow_commands: maybe\n", "boolean")]
+    #[case::empty_claim("agents: [a.yaml]\ncontext_from_token: [sub, \"\"]\n", "context_from_token[1]")]
     #[case::empty_issuer("agents: [a.yaml]\nauth: { jwt: { issuer: \"\", audience: a } }\n", "issuer")]
     #[case::empty_file("", "empty")]
     fn config_errors(#[case] src: &str, #[case] needle: &str) {
@@ -662,7 +761,9 @@ mod tests {
     #[case::off("off", false)]
     #[case::zero("0", false)]
     fn lenient_booleans(#[case] v: &str, #[case] want: bool) {
-        let c = parse(&format!("agents: [a.yaml]\nprotocols: {{ agui: \"{v}\" }}\n"), &[]).unwrap();
+        let c = parse(&format!("agents: [a.yaml]\nprotocols: {{ agui: \"{v}\" }}\nallow_commands: \"{v}\"\n"), &[])
+            .unwrap();
         assert_eq!(c.protocols.agui, want);
+        assert_eq!(c.allow_commands, want);
     }
 }

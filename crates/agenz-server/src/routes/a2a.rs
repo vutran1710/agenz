@@ -49,14 +49,7 @@ async fn card(
     }
     let url = format!("{}/a2a/{agent}", st.base_url(&headers));
     let sec = CardSecurity { api_key: st.auth.has_api_keys(), jwt_issuer: st.auth.jwt_issuer().map(str::to_string) };
-    let card = a2a::agent_card(
-        served.program(),
-        &url,
-        &served.input_schema,
-        &served.output_schema,
-        served.text_input.is_some(),
-        &sec,
-    );
+    let card = a2a::agent_card(served.program(), &url, &sec);
     let mut resp = json(StatusCode::OK, &card);
     resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("max-age=300"));
     Ok(resp)
@@ -142,9 +135,6 @@ fn engine_fail(e: &InvocationError) -> Fail {
         InvocationError::Engine(EngineError::InvalidAnswer { key, message }) => {
             RpcError::invalid_params(format!("invalid answer for `{key}`: {message}")).into()
         }
-        InvocationError::Engine(EngineError::InvalidInput(m)) => {
-            RpcError::invalid_params(format!("invalid input: {m}")).into()
-        }
         InvocationError::Engine(EngineError::NotPaused { status, .. }) => {
             RpcError::unsupported(format!("the task is {status}, not waiting for input")).into()
         }
@@ -177,9 +167,8 @@ async fn send(
     let msg = a2a::parse_send(params)?;
     let (inv, ctx) = match &msg.task_id {
         None => {
-            let input = a2a::start_input(&msg.content, served.text_input.as_deref(), &served.name)?;
-            let input =
-                served.agent.engine().validate_input(input).map_err(|e| RpcError::invalid_params(e.to_string()))?;
+            let (input, context) = a2a::start_input(&msg);
+            let input = st.run_input(p, input, context);
             let ticket = st.supervisor.reserve(&served.name).map_err(|r| admission_fail(st, r))?;
             let inv = st.supervisor.start(served.clone(), input, ticket, msg.context_id.clone());
             let ctx = msg.context_id.clone().unwrap_or_else(|| inv.run_id().to_string());
@@ -214,7 +203,7 @@ async fn send(
             if current.status != RunStatus::Paused {
                 return Err(RpcError::unsupported("the task is not waiting for input").into());
             }
-            let answers = a2a::answers(&msg.content, &current.pending)?;
+            let answers = a2a::answers(&msg, &current.pending)?;
             let ticket = st.supervisor.reserve(&served.name).map_err(|r| admission_fail(st, r))?;
             let inv = st.supervisor.resume(served.clone(), run_id, answers, ticket).await.map_err(|e| match e {
                 ResumeError::Busy => Fail::from(RpcError::unsupported("the task is running")),

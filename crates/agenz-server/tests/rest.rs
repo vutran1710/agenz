@@ -20,35 +20,54 @@ async fn lists_and_describes_agents() {
     assert_eq!(names, ["approve", "greet"]);
     assert_eq!(list["agents"][1]["version"], "1.2.0");
     assert_eq!(list["agents"][1]["description"], "Says hello");
+    assert!(list["agents"][1]["digest"].is_string());
 
     let d = h.get("/v1/agents/greet").await.json();
-    assert_eq!(d["input_schema"]["properties"]["name"]["type"], "string");
-    assert_eq!(d["input_schema"]["required"], json!(["name"]));
-    assert_eq!(d["output_schema"]["properties"]["greeting"]["type"], "string");
+    assert_eq!(d["input_schema"]["type"], "string", "a run's input is text");
+    assert!(d.get("output_schema").is_none(), "the output is any JSON: {d}");
     assert_eq!(d["can_pause"], false);
+    assert_eq!(d["asks"], json!({}));
+    assert_eq!(d["people"], json!([{"name": "user", "channel": "pause"}]), "the implicit person");
 
     let d = h.get("/v1/agents/approve").await.json();
     assert_eq!(d["can_pause"], true);
-    let ask = &d["answer_schemas"]["review.on.ask"];
-    assert_eq!(ask["step"], "review");
-    assert!(ask["schema"].is_object(), "{d}");
+    let ask = &d["asks"]["review"];
+    assert_eq!(ask["site"], "step");
+    assert_eq!(ask["people"], json!(["lead"]));
+    assert_eq!(ask["pick"], "one");
+    assert!(ask["answer_schema"].is_object(), "{d}");
+    assert_eq!(d["people"], json!([{"name": "lead", "channel": "pause"}]));
 }
 
 #[tokio::test]
 async fn sync_run_returns_the_result() {
     let h = harness(&["greet"], "").await;
-    let r = h.run("greet", json!({"name": "Ada"})).await;
+    let r = h.run("greet", "Ada").await;
     assert_eq!(r["status"], "completed");
-    assert_eq!(r["output"]["greeting"], "hello Ada");
+    assert_eq!(r["output"], "hello Ada", "the output is the last step's result, here text");
     assert_eq!(r["agent"], "greet");
     let got = h.get(&format!("/v1/runs/{}", r["run_id"].as_str().unwrap())).await.json();
     assert_eq!(got["output"], r["output"]);
+    assert_eq!(got["meta"]["steps"], 1);
+}
+
+#[rstest]
+#[case::input_and_context(json!({"input": "hi", "context": {"customer_id": "c1", "tier": 2}}), json!({"text": "hi", "context": {"customer_id": "c1", "tier": 2}}))]
+#[case::input_only(json!({"input": "hi"}), json!({"text": "hi", "context": {}}))]
+#[case::input_defaults_to_empty(json!({"context": {"a": 1}}), json!({"text": "", "context": {"a": 1}}))]
+#[case::empty_body(json!({}), json!({"text": "", "context": {}}))]
+#[tokio::test]
+async fn run_requests(#[case] body: Value, #[case] output: Value) {
+    let h = harness(&["echo"], "").await;
+    let r = h.post("/v1/agents/echo/runs", body).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    assert_eq!(r.json()["output"], output);
 }
 
 #[tokio::test]
 async fn async_run_then_long_poll() {
     let h = harness(&["ship"], "").await;
-    let r = h.post("/v1/agents/ship/runs?async=true", json!({"input": {"order": "hold-1"}})).await;
+    let r = h.post("/v1/agents/ship/runs?async=true", json!({"input": "hold-1"})).await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
     let id = r.json()["run_id"].as_str().unwrap().to_string();
     assert_eq!(r.header("location"), Some(format!("/v1/runs/{id}").as_str()));
@@ -63,13 +82,13 @@ async fn async_run_then_long_poll() {
     });
     let done = h.get(&format!("/v1/runs/{id}?wait=10s")).await.json();
     assert_eq!(done["status"], "completed");
-    assert_eq!(done["output"]["receipt"]["id"], "r-hold-1");
+    assert_eq!(done["output"], json!({"id": "r-hold-1"}));
 }
 
 #[tokio::test]
 async fn sse_stream_in_order_then_replay() {
     let h = harness(&["ship"], "").await;
-    let r = h.post("/v1/agents/ship/runs?stream=true", json!({"input": {"order": "o1"}})).await;
+    let r = h.post("/v1/agents/ship/runs?stream=true", json!({"input": "o1"})).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.header("content-type"), Some("text/event-stream"));
     let events = r.sse();
@@ -82,7 +101,9 @@ async fn sse_stream_in_order_then_replay() {
         assert_eq!(e.data["seq"], i as u64 + 1);
         assert_eq!(e.data["type"], e.event.clone().unwrap());
     }
+    assert_eq!(events[2].data["input"], json!({"order": "o1"}));
     assert_eq!(events[2].data["output"], json!({"id": "r-o1"}));
+    assert_eq!(events[3].data["field"], "receipt");
     let run_id = events[0].data["run_id"].as_str().unwrap().to_string();
     assert_eq!(events[5].data["result"]["status"], "completed");
 
@@ -99,47 +120,58 @@ async fn sse_stream_in_order_then_replay() {
     assert!(tail.is_empty());
 }
 
-/// `ask:reviewer(...)` with an `http` channel: the server posts the question and the run
-/// continues with the answer, without pausing.
+/// A person with an `http` channel in the agent file: the server posts the question and
+/// the run continues with the answer, without pausing.
 #[tokio::test]
 async fn a_person_reached_over_http_answers_without_a_pause() {
     let h = harness(&["reviewed"], "").await;
-    let r = h.run("reviewed", json!({"item": "laptop"})).await;
+    let r = h.run("reviewed", "laptop").await;
     assert_eq!(r["status"], "completed", "{r}");
-    assert_eq!(r["output"]["status"], "approved");
+    assert_eq!(r["output"], json!({"status": "approved", "decision": "approve"}));
     let asked = h.tools.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["to"], "reviewer");
+    assert_eq!(asked[0]["key"], "review");
     assert_eq!(asked[0]["question"], "Approve laptop?");
 
     // The description names who the agent may ask, without the channel's URL or headers.
     let d = h.get("/v1/agents/reviewed").await.json();
-    assert_eq!(d["humans"], json!([{ "name": "reviewer", "channel": "http" }]));
-    assert_eq!(d["answer_schemas"]["review.on.ask"]["to"], "reviewer");
+    assert_eq!(d["people"], json!([{ "name": "reviewer", "channel": "http" }]));
+    assert!(!d.to_string().contains("X-Token"), "{d}");
+}
+
+/// `provide.people` answers for a person the agent declares `pause`: the server config
+/// plays the app, whose code wins over the person's channel.
+#[tokio::test]
+async fn provide_people_answers_over_http() {
+    let tools = Tools::start().await;
+    let extra = format!("provide:\n  people:\n    lead: {{ http: {{ url: \"{}\" }} }}\n", tools.url("/review"));
+    let h = harness_with(tools, &["approve"], &extra).await;
+    let r = h.run("approve", "a lamp").await;
+    assert_eq!(r["status"], "completed", "{r}");
+    assert_eq!(r["output"]["status"], "approved");
+    assert_eq!(h.tools.asked.lock().unwrap()[0]["to"], "lead");
 }
 
 #[tokio::test]
 async fn pause_resume_continues_numbering() {
     let h = harness(&["approve"], "").await;
-    let r = h.run("approve", json!({"item": "laptop"})).await;
+    let r = h.run("approve", "laptop").await;
     assert_eq!(r["status"], "paused");
     let pending = &r["pending"][0];
-    assert_eq!(pending["key"], "review.on.ask");
+    assert_eq!(pending["key"], "review");
     assert_eq!(pending["question"], "Approve laptop?");
+    assert_eq!(pending["to"], "lead");
+    assert_eq!(pending["kind"]["type"], "ask");
+    assert!(pending["answer_schema"].is_object());
     let id = r["run_id"].as_str().unwrap().to_string();
-
-    // A plain `ask(...)` asks the caller: nobody else was asked.
-    assert_eq!(pending["to"], "caller");
-    assert!(h.tools.asked.lock().unwrap().is_empty());
+    assert!(h.tools.asked.lock().unwrap().is_empty(), "a `pause` person is not sent anything");
 
     let first = h.get(&format!("/v1/runs/{id}/events")).await.sse();
     assert_eq!(first.last().unwrap().event.as_deref(), Some("run_ended"));
 
     let done = h
-        .post(
-            &format!("/v1/runs/{id}/resume"),
-            json!({"answers": {"review.on.ask": {"Reject": {"reason": "too pricey"}}}}),
-        )
+        .post(&format!("/v1/runs/{id}/resume"), json!({"answers": {"review": {"reject": {"reason": "too pricey"}}}}))
         .await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.text());
     assert_eq!(done.json()["output"]["status"], "rejected: too pricey");
@@ -150,28 +182,40 @@ async fn pause_resume_continues_numbering() {
     assert_eq!(all.iter().filter(|e| e.event.as_deref() == Some("run_ended")).count(), 2);
 }
 
+/// A person declared `{}` that `provide:` does not name: their questions pause the run.
+#[tokio::test]
+async fn an_app_person_pauses_without_provide() {
+    let h = harness(&["hand-off"], "").await;
+    let r = h.run("hand-off", "the vase").await;
+    assert_eq!(r["status"], "paused", "{r}");
+    assert_eq!(r["pending"][0]["to"], "customer");
+    assert_eq!(r["pending"][0]["question"], "Gift wrap the vase?");
+    let id = r["run_id"].as_str().unwrap();
+    let done = h.post(&format!("/v1/runs/{id}/resume"), json!({"answers": {"wrap": "yes"}})).await;
+    assert_eq!(done.json()["output"], true, "{}", done.text());
+}
+
 #[tokio::test]
 async fn resume_streams_only_the_new_invocation() {
     let h = harness(&["approve"], "").await;
-    let r = h.run("approve", json!({"item": "x"})).await;
+    let r = h.run("approve", "x").await;
     let id = r["run_id"].as_str().unwrap();
     let before = h.get(&format!("/v1/runs/{id}/events")).await.sse().len();
-    let s =
-        h.post(&format!("/v1/runs/{id}/resume?stream=true"), json!({"answers": {"review.on.ask": "Approve"}})).await;
+    let s = h.post(&format!("/v1/runs/{id}/resume?stream=true"), json!({"answers": {"review": "approve"}})).await;
     let events = s.sse();
     assert_eq!(events[0].id.as_deref(), Some((before + 1).to_string().as_str()));
     assert_eq!(events.last().unwrap().data["result"]["output"]["status"], "approved");
 }
 
 #[rstest]
-#[case::not_a_variant(json!({"answers": {"review.on.ask": "Maybe"}}), 400, "invalid-answer")]
-#[case::missing_payload(json!({"answers": {"review.on.ask": {"Reject": {}}}}), 400, "invalid-answer")]
+#[case::not_a_choice(json!({"answers": {"review": "maybe"}}), 400, "invalid-answer")]
+#[case::missing_field(json!({"answers": {"review": {"reject": {}}}}), 400, "invalid-answer")]
 #[case::empty_answers(json!({"answers": {}}), 400, "bad-request")]
-#[case::no_answers(json!({"input": {}}), 400, "bad-request")]
+#[case::no_answers(json!({"input": "x"}), 400, "bad-request")]
 #[tokio::test]
 async fn bad_resumes_are_problems(#[case] body: Value, #[case] status: u16, #[case] slug: &str) {
     let h = harness(&["approve"], "").await;
-    let r = h.run("approve", json!({"item": "x"})).await;
+    let r = h.run("approve", "x").await;
     let id = r["run_id"].as_str().unwrap();
     h.post(&format!("/v1/runs/{id}/resume"), body).await.assert_problem(status, slug);
     // The run is still paused and resumable.
@@ -181,7 +225,7 @@ async fn bad_resumes_are_problems(#[case] body: Value, #[case] status: u16, #[ca
 #[tokio::test]
 async fn resume_of_a_completed_run_conflicts() {
     let h = harness(&["greet"], "").await;
-    let r = h.run("greet", json!({"name": "x"})).await;
+    let r = h.run("greet", "x").await;
     let id = r["run_id"].as_str().unwrap();
     let p = h
         .post(&format!("/v1/runs/{id}/resume"), json!({"answers": {"k": 1}}))
@@ -193,7 +237,7 @@ async fn resume_of_a_completed_run_conflicts() {
 #[tokio::test]
 async fn cancel_a_paused_run() {
     let h = harness(&["approve"], "").await;
-    let r = h.run("approve", json!({"item": "x"})).await;
+    let r = h.run("approve", "x").await;
     let id = r["run_id"].as_str().unwrap();
     let c = h.post(&format!("/v1/runs/{id}/cancel"), json!({})).await;
     assert_eq!(c.status, StatusCode::OK, "{}", c.text());
@@ -204,7 +248,7 @@ async fn cancel_a_paused_run() {
     assert_eq!(events.last().unwrap().data["result"]["status"], "stopped");
     // Cancelling again: the run already ended.
     h.post(&format!("/v1/runs/{id}/cancel"), json!({})).await.assert_problem(409, "run-ended");
-    h.post(&format!("/v1/runs/{id}/resume"), json!({"answers": {"review.on.ask": "Approve"}}))
+    h.post(&format!("/v1/runs/{id}/resume"), json!({"answers": {"review": "approve"}}))
         .await
         .assert_problem(409, "run-not-paused");
 }
@@ -212,7 +256,7 @@ async fn cancel_a_paused_run() {
 #[tokio::test]
 async fn cancel_a_running_run() {
     let h = harness(&["ship"], "").await;
-    let id = h.start_async("ship", json!({"order": "hold-c"})).await;
+    let id = h.start_async("ship", "hold-c").await;
     h.wait_status(&id, "running").await;
     let c = h.post(&format!("/v1/runs/{id}/cancel"), json!({})).await;
     assert_eq!(c.status, StatusCode::OK, "{}", c.text());
@@ -227,13 +271,13 @@ async fn admission_full_is_429_with_retry_after() {
         "limits: { max_concurrent_runs: 1, per_agent_concurrent_runs: 1, max_queued_runs: 1, retry_after: 7s }\n",
     )
     .await;
-    let running = h.start_async("ship", json!({"order": "hold-a"})).await;
+    let running = h.start_async("ship", "hold-a").await;
     h.wait_status(&running, "running").await;
-    let queued = h.start_async("ship", json!({"order": "hold-b"})).await;
+    let queued = h.start_async("ship", "hold-b").await;
     let q = h.get(&format!("/v1/runs/{queued}")).await.json();
     assert_eq!(q["status"], "running", "a queued run reports running");
 
-    let r = h.post("/v1/agents/ship/runs", json!({"input": {"order": "c"}})).await;
+    let r = h.post("/v1/agents/ship/runs", json!({"input": "c"})).await;
     r.assert_problem(429, "too-many-runs");
     assert_eq!(r.header("retry-after"), Some("7"));
 
@@ -246,7 +290,7 @@ async fn admission_full_is_429_with_retry_after() {
         assert_eq!(h.get(&format!("/v1/runs/{id}?wait=10s")).await.json()["status"], "completed");
     }
     // Slots free again.
-    assert_eq!(h.run("ship", json!({"order": "d"})).await["status"], "completed");
+    assert_eq!(h.run("ship", "d").await["status"], "completed");
 }
 
 #[rstest]
@@ -255,11 +299,9 @@ async fn admission_full_is_429_with_retry_after() {
 #[tokio::test]
 async fn either_limit_rejects(#[case] limits: &str) {
     let h = harness(&["ship"], limits).await;
-    let id = h.start_async("ship", json!({"order": "hold-x"})).await;
+    let id = h.start_async("ship", "hold-x").await;
     h.wait_status(&id, "running").await;
-    h.post("/v1/agents/ship/runs?async=true", json!({"input": {"order": "y"}}))
-        .await
-        .assert_problem(429, "too-many-runs");
+    h.post("/v1/agents/ship/runs?async=true", json!({"input": "y"})).await.assert_problem(429, "too-many-runs");
     h.tools.release(1);
 }
 
@@ -267,15 +309,14 @@ async fn either_limit_rejects(#[case] limits: &str) {
 async fn disconnect_cancels_unless_detached() {
     let h = harness(&["ship"], "").await;
     // A sync run whose client goes away is cancelled.
-    let req = request("POST", "/v1/agents/ship/runs", Some(KEY), Some(&json!({"input": {"order": "hold-1"}})));
+    let req = request("POST", "/v1/agents/ship/runs", Some(KEY), Some(&json!({"input": "hold-1"})));
     let fut = send(&h.router, req);
     let _ = tokio::time::timeout(Duration::from_millis(200), fut).await;
     let runs = h.get("/metrics").await.text();
     assert!(runs.contains("agenz_runs_cancelled_total"), "{runs}");
 
     // A detached one keeps going.
-    let req =
-        request("POST", "/v1/agents/ship/runs?detach=true", Some(KEY), Some(&json!({"input": {"order": "hold-2"}})));
+    let req = request("POST", "/v1/agents/ship/runs?detach=true", Some(KEY), Some(&json!({"input": "hold-2"})));
     let _ = tokio::time::timeout(Duration::from_millis(200), send(&h.router, req)).await;
     h.tools.release(2);
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -285,10 +326,13 @@ async fn disconnect_cancels_unless_detached() {
 }
 
 #[rstest]
-#[case::wrong_type("/v1/agents/greet/runs", json!({"input": {"name": 3}}), 400, "invalid-input")]
-#[case::missing_input("/v1/agents/greet/runs", json!({"input": {}}), 400, "invalid-input")]
+#[case::object_input("/v1/agents/greet/runs", json!({"input": {"name": "x"}}), 400, "invalid-input")]
+#[case::number_input("/v1/agents/greet/runs", json!({"input": 3}), 400, "invalid-input")]
+#[case::list_input("/v1/agents/greet/runs", json!({"input": ["a"]}), 400, "invalid-input")]
+#[case::context_not_an_object("/v1/agents/greet/runs", json!({"input": "x", "context": "c1"}), 400, "invalid-input")]
 #[case::unknown_field("/v1/agents/greet/runs", json!({"name": "x"}), 400, "bad-request")]
-#[case::unknown_agent("/v1/agents/nope/runs", json!({"input": {}}), 404, "agent-not-found")]
+#[case::body_not_an_object("/v1/agents/greet/runs", json!("x"), 400, "bad-request")]
+#[case::unknown_agent("/v1/agents/nope/runs", json!({"input": "x"}), 404, "agent-not-found")]
 #[case::unknown_run("/v1/runs/0190b4a1-0000-7000-8000-000000000000/cancel", json!({}), 404, "run-not-found")]
 #[case::bad_run_id("/v1/runs/not-a-uuid/resume", json!({"answers": {"a": 1}}), 404, "run-not-found")]
 #[tokio::test]
@@ -312,8 +356,7 @@ async fn raw_request_problems(
     #[case] slug: &str,
 ) {
     let h = harness(&["greet"], "limits: { max_body_bytes: 64 }\n").await;
-    let body =
-        if body == "big" { format!("{{\"input\": {{\"name\": \"{}\"}}}}", "x".repeat(200)) } else { body.to_string() };
+    let body = if body == "big" { format!("{{\"input\": \"{}\"}}", "x".repeat(200)) } else { body.to_string() };
     let req = axum::http::Request::builder()
         .method(method)
         .uri(uri)
@@ -331,7 +374,7 @@ async fn ops_routes() {
         let r = h.call("GET", path, None, None).await;
         assert_eq!(r.status, StatusCode::OK, "{path} needs no key");
     }
-    h.run("greet", json!({"name": "m"})).await;
+    h.run("greet", "m").await;
     let m = h.get("/metrics").await;
     assert!(m.header("content-type").unwrap().starts_with("text/plain"));
     let m = m.text();
@@ -376,7 +419,7 @@ async fn graceful_shutdown_cancels_after_grace() {
     let r: Value = client
         .post(format!("{base}/v1/agents/ship/runs?async=true"))
         .bearer_auth(KEY)
-        .json(&json!({"input": {"order": "hold-forever"}}))
+        .json(&json!({"input": "hold-forever"}))
         .send()
         .await
         .unwrap()

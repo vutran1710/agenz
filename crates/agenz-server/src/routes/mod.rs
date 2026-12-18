@@ -20,7 +20,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::Stream;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::auth::{Authenticator, Principal};
@@ -29,7 +29,7 @@ use crate::metrics::Metrics;
 use crate::protocols::problem::{self, Problem};
 use crate::registry::{Registry, ServedAgent};
 use crate::runs::{InvocationError, Rejected, ResumeError, Supervisor};
-use agenz::RunId;
+use agenz::{RunId, RunInput};
 
 /// Settings the handlers need.
 #[derive(Clone, Debug)]
@@ -40,6 +40,8 @@ pub struct Settings {
     pub max_wait: Duration,
     pub retry_after_secs: u64,
     pub public_agent_cards: bool,
+    /// JWT claims passed to runs as `$context` (`context_from_token`).
+    pub context_from_token: Vec<String>,
 }
 
 /// Everything a handler can reach.
@@ -207,6 +209,12 @@ impl AppState {
         };
         let served = name.filter(|n| principal.allows(n)).and_then(|n| self.registry.get(&n).cloned());
         served.map(|s| (run_id, s)).ok_or_else(|| Problem::unknown_run(raw))
+    }
+
+    /// A new run's input: the text, and the request's context merged with the caller's
+    /// token claims (`context_from_token`; the claims win).
+    pub fn run_input(&self, principal: &Principal, input: String, context: Map<String, Value>) -> RunInput {
+        RunInput::new(input).with_context(principal.run_context(context, &self.settings.context_from_token))
     }
 
     pub fn rejected(&self, r: Rejected) -> Problem {

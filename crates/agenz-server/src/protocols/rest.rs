@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use agenz::model::Dur;
+use agenz::model::schema::{SchemaMode, schema_for};
 use agenz::{EventEnvelope, Program, RunId};
 use serde_json::{Map, Value, json};
 
@@ -17,21 +18,45 @@ pub fn agent_summary(p: &Program) -> Value {
     v
 }
 
-/// `GET /v1/agents/{agent}`: the summary plus input, output and answer JSON Schemas.
-pub fn agent_description(p: &Program, input_schema: &Value, output_schema: &Value, answers: &Value) -> Value {
+/// `GET /v1/agents/{agent}`: the summary, plus what a client needs to drive the agent.
+///
+/// * `input_schema`: a run's input is always text (`$input`); facts the app knows go in
+///   the run request's `context` (`$context`). The output is the last step's result,
+///   any JSON, so there is no output schema.
+/// * `can_pause`, and `asks`: every ask by id (the step name; `<step>.<path>` for an
+///   inline ask; `confirm:<tool>` for a tool's confirmation), with who is asked and
+///   the JSON Schema of one answer. `resume` answers by the pending request's `key`.
+/// * `people`: who the agent may ask and over which channel kind; never the channel
+///   config (it may hold secrets).
+/// * `requires`: what the server's `provide:` block supplies for this agent.
+pub fn agent_description(p: &Program) -> Value {
     let mut v = agent_summary(p);
-    v["input_schema"] = input_schema.clone();
-    v["output_schema"] = output_schema.clone();
-    v["answer_schemas"] = answers.clone();
+    v["input_schema"] = json!({"type": "string", "description": "The run's input text ($input)."});
     v["can_pause"] = json!(p.can_pause());
+    let mut asks = Map::new();
+    for (id, d) in &p.asks {
+        let mut a = match serde_json::to_value(&d.site) {
+            Ok(Value::Object(m)) => m,
+            _ => Map::new(),
+        };
+        a.insert("people".into(), json!(d.people));
+        a.insert("need".into(), json!(d.need));
+        a.insert("pick".into(), json!(d.pick));
+        a.insert("allow_other".into(), json!(d.allow_other));
+        if let Some(t) = &d.timeout {
+            a.insert("timeout".into(), json!(t));
+        }
+        a.insert("answer_schema".into(), schema_for(&p.types, &d.answer_ty, SchemaMode::Standard));
+        asks.insert(id.to_string(), Value::Object(a));
+    }
+    v["asks"] = Value::Object(asks);
+    v["people"] =
+        json!(p.people.values().map(|h| json!({ "name": h.name, "channel": h.channel.kind })).collect::<Vec<_>>());
     v["requires"] = json!({
         "tools": p.requirements.tools,
         "handlers": p.requirements.handlers,
+        "people": p.requirements.people,
     });
-    // Who the agent may ask besides its caller, and over which channel kind; never the
-    // channel config (it may hold secrets).
-    v["humans"] =
-        json!(p.humans.values().map(|h| json!({ "name": h.name, "channel": h.channel_kind() })).collect::<Vec<_>>());
     v
 }
 
@@ -68,13 +93,42 @@ fn kind(v: &Value) -> &'static str {
     }
 }
 
-/// `POST /v1/agents/{agent}/runs` body: `{ "input": { ... } }` (an empty body means no input).
-pub fn parse_start(body: Value) -> Result<Value, String> {
-    let mut m = object(body, "run")?;
-    if let Some(k) = m.keys().find(|k| k.as_str() != "input") {
-        return Err(format!("unknown field `{k}` in the run body; send `{{\"input\": {{...}}}}`"));
+/// Why a run body was refused.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BodyError {
+    /// Not the shape of a run body (`bad-request`).
+    Malformed(String),
+    /// `input` is not text, or `context` not an object (`invalid-input`).
+    InvalidInput(String),
+}
+
+/// `POST /v1/agents/{agent}/runs` body: `{ "input": "<text>", "context": { ... } }`.
+/// Both are optional: no input is the empty text, no context an empty one.
+pub fn parse_start(body: Value) -> Result<(String, Map<String, Value>), BodyError> {
+    let mut m = object(body, "run").map_err(BodyError::Malformed)?;
+    if let Some(k) = m.keys().find(|k| !matches!(k.as_str(), "input" | "context")) {
+        return Err(BodyError::Malformed(format!(
+            "unknown field `{k}` in the run body; send `{{\"input\": \"<text>\", \"context\": {{...}}}}`"
+        )));
     }
-    Ok(m.remove("input").unwrap_or_else(|| json!({})))
+    let input = match m.remove("input") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s,
+        Some(other) => {
+            return Err(BodyError::InvalidInput(format!(
+                "`input` is the run's text and must be a JSON string, found {}; put structured facts in `context`",
+                kind(&other)
+            )));
+        }
+    };
+    let context = match m.remove("context") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(c)) => c,
+        Some(other) => {
+            return Err(BodyError::InvalidInput(format!("`context` must be a JSON object, found {}", kind(&other))));
+        }
+    };
+    Ok((input, context))
 }
 
 /// `POST /v1/runs/{id}/resume` body: `{ "answers": { "<ask key>": <value> } }`.
@@ -145,7 +199,7 @@ pub fn openapi(version: &str, agents: &[String]) -> Value {
             "/v1/agents": {"get": {"summary": "List served agents", "operationId": "listAgents",
                 "responses": {"200": {"description": "Agents.", "content": {"application/json": {"schema": {"type": "object",
                     "properties": {"agents": {"type": "array", "items": {"$ref": "#/components/schemas/AgentSummary"}}}}}}}, "default": problem}}},
-            "/v1/agents/{agent}": {"get": {"summary": "Describe an agent: input, output and answer JSON Schemas", "operationId": "getAgent",
+            "/v1/agents/{agent}": {"get": {"summary": "Describe an agent: its asks and their answer JSON Schemas, people and requirements", "operationId": "getAgent",
                 "parameters": [agent_param],
                 "responses": {"200": {"description": "The agent.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentDescription"}}}}, "default": problem}}},
             "/v1/agents/{agent}/runs": {"post": {"summary": "Start a run", "operationId": "startRun",
@@ -183,24 +237,39 @@ pub fn openapi(version: &str, agents: &[String]) -> Value {
                 "AgentSummary": {"type": "object", "required": ["name", "digest"], "properties": {
                     "name": {"type": "string"}, "version": {"type": ["string", "null"]}, "digest": {"type": "string"}, "description": {"type": "string"}}},
                 "AgentDescription": {"allOf": [{"$ref": "#/components/schemas/AgentSummary"}, {"type": "object", "properties": {
-                    "input_schema": {"type": "object"}, "output_schema": {"type": "object"},
-                    "answer_schemas": {"type": "object", "additionalProperties": {"type": "object"}}, "can_pause": {"type": "boolean"}}}]},
-                "StartRun": {"type": "object", "additionalProperties": false, "properties": {"input": {"type": "object"}}},
+                    "input_schema": {"type": "object", "description": "Always `{\"type\": \"string\"}`: a run's input is text."},
+                    "can_pause": {"type": "boolean"},
+                    "asks": {"type": "object", "description": "Every ask by id, with who is asked and the JSON Schema of one answer.",
+                        "additionalProperties": {"type": "object", "properties": {
+                            "site": {"enum": ["step", "inline", "confirm"]}, "tool": {"type": "string"},
+                            "people": {"type": "array", "items": {"type": "string"}}, "need": {"enum": ["any", "all"]},
+                            "pick": {"enum": ["one", "many"]}, "allow_other": {"type": "boolean"}, "timeout": {"type": "string"},
+                            "answer_schema": {"type": "object"}}}},
+                    "people": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "channel": {"type": "string"}}}},
+                    "requires": {"type": "object", "properties": {
+                        "tools": {"type": "array", "items": {"type": "string"}}, "handlers": {"type": "array", "items": {"type": "string"}},
+                        "people": {"type": "array", "items": {"type": "string"}}}}}}]},
+                "StartRun": {"type": "object", "additionalProperties": false, "properties": {
+                    "input": {"type": "string", "description": "The run's input text ($input). Default: empty."},
+                    "context": {"type": "object", "description": "Facts the caller knows ($context). With `context_from_token`, the caller's JWT claims replace those keys."}}},
                 "Resume": {"type": "object", "additionalProperties": false, "required": ["answers"],
-                    "properties": {"answers": {"type": "object", "description": "Ask key (or bare ask id when unambiguous) to answer."}}},
+                    "properties": {"answers": {"type": "object", "description": "Answers by the pending request's `key`."}}},
                 "Accepted": {"type": "object", "required": ["run_id"], "properties": {"run_id": {"type": "string"}, "status": {"type": "string"}, "links": {"type": "object"}}},
-                "AskRequest": {"type": "object", "required": ["ask_id", "key", "run_id", "step", "question", "answer_schema"], "properties": {
-                    "ask_id": {"type": "string"}, "key": {"type": "string"}, "run_id": {"type": "string"}, "step": {"type": "string"},
-                    "branch": {"type": "integer"}, "to": {"type": "string"}, "question": {"type": "string"}, "choices": {"type": "array"},
-                    "select": {"enum": ["one", "many"]}, "min": {"type": "integer"}, "max": {"type": "integer"}, "custom": {"type": "boolean"},
+                "AskRequest": {"type": "object", "required": ["ask_id", "key", "run_id", "step", "to", "kind", "question", "choices", "pick", "min", "allow_other", "answer_schema"], "properties": {
+                    "ask_id": {"type": "string"}, "key": {"type": "string", "description": "What `resume` answers it by."},
+                    "run_id": {"type": "string"}, "step": {"type": "string"}, "to": {"type": "string"},
+                    "kind": {"type": "object", "description": "`{type: ask}`, or `{type: confirm, tool, input}` before a tool call."},
+                    "question": {"type": "string"}, "choices": {"type": "array"},
+                    "pick": {"enum": ["one", "many"]}, "min": {"type": "integer"}, "max": {"type": "integer"}, "allow_other": {"type": "boolean"},
                     "answer_schema": {"type": "object"}, "deadline_ms": {"type": "integer"}}},
                 "RunResult": {"type": "object", "required": ["run_id", "agent", "status", "meta"], "properties": {
                     "run_id": {"type": "string"}, "agent": {"type": "string"},
                     "status": {"enum": ["running", "paused", "completed", "failed", "stopped"]},
-                    "output": {"type": "object"}, "partial": {"type": "object"},
+                    "output": {"description": "`completed`: the last step's result (any JSON)."},
+                    "partial": {"description": "`stopped`: the current result when a limit stopped the run (any JSON)."},
                     "pending": {"type": "array", "items": {"$ref": "#/components/schemas/AskRequest"}},
                     "error": {"type": "object", "properties": {"kind": {"type": "string"}, "message": {"type": "string"}, "step": {"type": "string"}}},
-                    "meta": {"type": "object", "properties": {"steps": {"type": "integer"}, "visits": {"type": "object"},
+                    "meta": {"type": "object", "properties": {"steps": {"type": "integer"}, "runs": {"type": "object", "additionalProperties": {"type": "integer"}},
                         "active_time_ms": {"type": "integer"}, "usage": {"type": "object"}, "stopped_by": {"type": ["string", "null"]}}}}}
             }
         }
@@ -212,14 +281,85 @@ mod tests {
     use super::*;
     use rstest::rstest;
 
+    fn ok(input: &str, context: Value) -> Result<(String, Map<String, Value>), BodyError> {
+        Ok((input.to_string(), context.as_object().unwrap().clone()))
+    }
+
+    fn malformed() -> Result<(String, Map<String, Value>), BodyError> {
+        Err(BodyError::Malformed(String::new()))
+    }
+
+    fn invalid() -> Result<(String, Map<String, Value>), BodyError> {
+        Err(BodyError::InvalidInput(String::new()))
+    }
+
     #[rstest]
-    #[case::input(json!({"input": {"a": 1}}), Some(json!({"a": 1})))]
-    #[case::empty_body(Value::Null, Some(json!({})))]
-    #[case::no_input(json!({}), Some(json!({})))]
-    #[case::unknown_field(json!({"a": 1}), None)]
-    #[case::array(json!([1]), None)]
-    fn start_bodies(#[case] body: Value, #[case] want: Option<Value>) {
-        assert_eq!(parse_start(body).ok(), want);
+    #[case::text_and_context(json!({"input": "hi", "context": {"a": 1}}), ok("hi", json!({"a": 1})))]
+    #[case::text_only(json!({"input": "hi"}), ok("hi", json!({})))]
+    #[case::context_only(json!({"context": {"a": 1}}), ok("", json!({"a": 1})))]
+    #[case::empty_body(Value::Null, ok("", json!({})))]
+    #[case::empty_object(json!({}), ok("", json!({})))]
+    #[case::null_fields(json!({"input": null, "context": null}), ok("", json!({})))]
+    #[case::object_input(json!({"input": {"a": 1}}), invalid())]
+    #[case::number_input(json!({"input": 3}), invalid())]
+    #[case::list_context(json!({"input": "x", "context": [1]}), invalid())]
+    #[case::unknown_field(json!({"a": 1}), malformed())]
+    #[case::array(json!([1]), malformed())]
+    fn start_bodies(#[case] body: Value, #[case] want: Result<(String, Map<String, Value>), BodyError>) {
+        let got = parse_start(body).map_err(|e| match e {
+            BodyError::Malformed(_) => BodyError::Malformed(String::new()),
+            BodyError::InvalidInput(_) => BodyError::InvalidInput(String::new()),
+        });
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn describes_an_agent() {
+        let src = r#"
+name: refund
+version: 1.0.0
+description: Refunds
+types:
+  Refund:
+    one of:
+      - approve
+      - reject: { reason: text }
+tools:
+  issue_refund: { confirm: admin }
+ask:
+  admin: pause
+  lead: { http: { url: "https://x.example/ask" } }
+steps:
+  decide:
+    ask: lead
+    question: Refund?
+    choices: Refund
+    allow_other: true
+    next:
+      approve: pay
+      reject: done
+      other: done
+  pay:
+    tool: issue_refund
+  done:
+    return: ok
+"#;
+        let agent = agenz::AgentBuilder::from_source(src, None).skip_registration_check().build().unwrap();
+        let d = agent_description(agent.program());
+        assert_eq!(d["name"], "refund");
+        assert_eq!(d["version"], "1.0.0");
+        assert_eq!(d["description"], "Refunds");
+        assert_eq!(d["input_schema"]["type"], "string");
+        assert_eq!(d["can_pause"], true);
+        assert_eq!(d["asks"]["decide"]["site"], "step");
+        assert_eq!(d["asks"]["decide"]["people"], json!(["lead"]));
+        assert_eq!(d["asks"]["decide"]["allow_other"], true);
+        assert!(d["asks"]["decide"]["answer_schema"].is_object(), "{d}");
+        let confirm = d["asks"].as_object().unwrap().values().find(|a| a["site"] == "confirm").unwrap();
+        assert_eq!(confirm["tool"], "issue_refund");
+        assert_eq!(d["people"], json!([{"name": "admin", "channel": "pause"}, {"name": "lead", "channel": "http"}]));
+        assert!(!d.to_string().contains("x.example"), "channel configs stay out: {d}");
+        assert_eq!(d["requires"]["tools"], json!(["issue_refund"]));
     }
 
     #[rstest]

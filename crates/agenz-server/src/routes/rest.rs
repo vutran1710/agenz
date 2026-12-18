@@ -45,10 +45,7 @@ async fn describe_agent(
     Path(agent): Path<String>,
 ) -> HandlerResult {
     let a = st.served(&p, &agent)?;
-    Ok(json(
-        StatusCode::OK,
-        &rest::agent_description(a.program(), &a.input_schema, &a.output_schema, &a.answer_schemas),
-    ))
+    Ok(json(StatusCode::OK, &rest::agent_description(a.program())))
 }
 
 async fn start_run(
@@ -60,8 +57,11 @@ async fn start_run(
 ) -> HandlerResult {
     let served = st.served(&p, &agent)?;
     let body = read_json(body, st.settings.max_body)?;
-    let input = rest::parse_start(body).map_err(Problem::bad_request)?;
-    let input = served.agent.engine().validate_input(input).map_err(|e| Problem::from_engine(&e))?;
+    let (input, context) = rest::parse_start(body).map_err(|e| match e {
+        rest::BodyError::Malformed(m) => Problem::bad_request(m),
+        rest::BodyError::InvalidInput(m) => Problem::invalid_input(m),
+    })?;
+    let input = st.run_input(&p, input, context);
     let ticket = st.supervisor.reserve(&served.name).map_err(|r| st.rejected(r))?;
     let inv = st.supervisor.start(served, input, ticket, None);
     respond(&st, inv, &q).await

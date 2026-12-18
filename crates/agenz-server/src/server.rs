@@ -25,11 +25,12 @@ pub struct Server {
     listen: String,
     grace: Duration,
     purge_interval: Duration,
-    retention: Option<Duration>,
+    /// The server's `checkpoints.keep`, which overrides each agent's own.
+    keep: Option<Duration>,
 }
 
-/// Load every agent, check their requirements against the config (tools, handlers,
-/// custom adapters), open the checkpoint store and set up auth.
+/// Load every agent, check what each needs against the config (`provide:`,
+/// `allow_commands`, channel kinds), open the checkpoint store and set up auth.
 pub async fn build(config: ServerConfig) -> Result<Server, ServerError> {
     let registry = {
         let cfg = config.clone();
@@ -40,6 +41,11 @@ pub async fn build(config: ServerConfig) -> Result<Server, ServerError> {
     let auth = Authenticator::from_config(config.auth.as_ref())?;
     if auth.is_open() {
         tracing::warn!("no `auth` is configured: every route is open to anyone who can reach the server");
+    }
+    if !config.context_from_token.is_empty() && !config.has_jwt() {
+        tracing::warn!(
+            "`context_from_token` is set but `auth.jwt` is not: only JWTs carry claims, so no context comes from tokens"
+        );
     }
     let metrics = Arc::new(Metrics::default());
     let l = &config.limits;
@@ -62,6 +68,7 @@ pub async fn build(config: ServerConfig) -> Result<Server, ServerError> {
         max_wait: l.max_wait.duration(),
         retry_after_secs: l.retry_after.duration().as_secs().max(1),
         public_agent_cards: config.auth.as_ref().is_some_and(|a| a.public_agent_cards),
+        context_from_token: config.context_from_token.clone(),
     };
     let state =
         Arc::new(AppState { registry: Arc::new(registry), supervisor, auth: Arc::new(auth), metrics, settings });
@@ -70,7 +77,7 @@ pub async fn build(config: ServerConfig) -> Result<Server, ServerError> {
         listen: config.listen.clone(),
         grace: config.shutdown_grace.duration(),
         purge_interval: config.purge_interval.duration().max(Duration::from_secs(1)),
-        retention: config.checkpoints.retention.map(|d| d.duration()),
+        keep: config.checkpoints.keep.map(|d| d.duration()),
     })
 }
 
@@ -114,7 +121,7 @@ impl Server {
                 stop.cancel();
             });
         }
-        let purge = tokio::spawn(purge_loop(self.state.clone(), self.purge_interval, self.retention, stop.clone()));
+        let purge = tokio::spawn(purge_loop(self.state.clone(), self.purge_interval, self.keep, stop.clone()));
         let drain = {
             let sup = self.state.supervisor.clone();
             let stop = stop.clone();
@@ -136,9 +143,9 @@ impl Server {
     }
 }
 
-/// Purge expired checkpoints every `every`: with the server's `checkpoints.retention`
-/// when set, otherwise through each agent's own retention.
-async fn purge_loop(state: Arc<AppState>, every: Duration, retention: Option<Duration>, stop: CancellationToken) {
+/// Purge expired checkpoints every `every`: with the server's `checkpoints.keep` when
+/// set, otherwise through each agent's own `checkpoints.keep`.
+async fn purge_loop(state: Arc<AppState>, every: Duration, keep: Option<Duration>, stop: CancellationToken) {
     let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -146,7 +153,7 @@ async fn purge_loop(state: Arc<AppState>, every: Duration, retention: Option<Dur
             _ = stop.cancelled() => return,
             _ = tick.tick() => {}
         }
-        let purged = match retention {
+        let purged = match keep {
             Some(r) => {
                 let before = routes::now_ms().saturating_sub(r.as_millis() as u64);
                 state.registry.store().purge(before).await.map_err(|e| e.to_string())
