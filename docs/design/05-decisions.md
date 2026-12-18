@@ -519,14 +519,14 @@ PascalCase), at most 3 words and 24 characters (`InvalidName`). The agent's `nam
 and gateway names, `$context` keys and literal case values are not covered. The owner
 decided (2026-12-18).
 
-**D-71. Classify never asks (0.2.1).** Classification is the model's own reasoning, never a
+**D-71. Classify never asks (0.3.0).** Classification is the model's own reasoning, never a
 person picking from a list. `type: classify` makes one model call; below `min_confidence`
 the result is the last case: an `unclear` case that asks for what is missing, kept apart from
 the off-topic case (an unsure message is usually vague, not off topic). `ask:` and `language:` on a classify step are load errors; `extract`
 keeps both. A `mock.confidence` list is read one per run of the step, like `sequences`.
 This replaces D-69's classify ask. The owner decided (2026-12-19).
 
-**D-72. Steps form a pipeline (0.2.1).** Each step receives one value, `$input`: the
+**D-72. Steps form a pipeline (0.3.0).** Each step receives one value, `$input`: the
 run's text for the first step, otherwise what the step before it passed on; the run's text
 is `$run.input` anywhere. Deciders (routing steps, `classify`, `guard`) and `say` pass
 their input through; an `ask` passes on the answer (an own-words answer as its text);
@@ -537,7 +537,7 @@ answer, with no second classify step or `first_of`. Agents in the repo that read
 text after their first step now read `$run.input`; there is no migration tool. The owner
 decided (2026-12-19: "output of prev step become input of next step").
 
-**D-73. `say:` tells a person something (0.2.1).** The counterpart of `ask:`: `say:
+**D-73. `say:` tells a person something (0.3.0).** The counterpart of `ask:`: `say:
 <person>` with a `message:` template, never waiting. Its result is the message; it passes
 on its input. Delivery is a `said` event, then the person's channel (`http` POST, a
 plugin's optional `say`); `pause`, `{}`, `cli` and `user` get the event only; mocked runs

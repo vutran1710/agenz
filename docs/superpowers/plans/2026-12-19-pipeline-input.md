@@ -11,7 +11,8 @@ what the user typed, readable anywhere as `$run.input`.
 
 - Table-driven tests (rstest `#[case]`), one test per fixture file.
 - No Windows. No trace of the old project name. Commit trailers as in the session.
-- Ships as 0.2.1 (npm `agenz`, PyPI `agenz`).
+- Ships as 0.3.0 (npm `agenz`, PyPI `agenz`): it changes what `$input` means in existing
+  agent files and adds variants to public enums, a breaking change under semver for 0.x.
 
 ## Tasks
 
@@ -38,8 +39,8 @@ what the user typed, readable anywhere as `$run.input`.
    Steps), `07-execution.md`, decision D-72, CHANGELOG, schema descriptions, `agenz init`,
    site, Claude Doc copy of the spec.
 7. **Demo:** `clarify` → `topic` loop, `recheck` gone, approval reads `$topic`; its tests.
-8. **Review, release:** fresh whole-branch review; fixes test-first; bump to 0.2.1; CI;
-   `gh release create v0.2.1`; verify both registries; smoke-test installs.
+8. **Review, release:** fresh whole-branch review; fixes test-first; bump to 0.3.0; CI;
+   `gh release create v0.3.0`; verify both registries; smoke-test installs.
 
 ## Review Focus
 

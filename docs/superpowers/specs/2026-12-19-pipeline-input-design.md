@@ -97,6 +97,6 @@ the graph has its cycle again. The approval question reads `$topic`.
 
 ## Release
 
-Part of 0.2.1 (unpublished). Spec, design docs (`07-execution.md`, a new decision in
+Part of 0.3.0 (unpublished). Spec, design docs (`07-execution.md`, a new decision in
 `05-decisions.md`), schema descriptions, CHANGELOG and the Claude Doc copy of the spec
 change with it.

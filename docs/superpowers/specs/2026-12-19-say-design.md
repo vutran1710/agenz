@@ -59,4 +59,4 @@ steps:
 
 ## Release
 
-With the pipeline change in 0.2.1.
+With the pipeline change in 0.3.0.

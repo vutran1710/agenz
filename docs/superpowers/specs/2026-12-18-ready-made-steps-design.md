@@ -2,7 +2,7 @@
 
 Date: 2026-12-18. Ships in Agenz 0.2.0.
 
-> **Changed in 0.2.1:** classify no longer asks anyone. It decides by the model alone, and
+> **Changed in 0.3.0:** classify no longer asks anyone. It decides by the model alone, and
 > below `min_confidence` the result is the last case; `ask:` and `language:` are extract
 > only. See D-71 in `docs/design/05-decisions.md`. The classify ask below is history.
 
