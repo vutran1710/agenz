@@ -454,15 +454,23 @@ pub(crate) fn tools<'n>(
         }
         let (runner, config_src, config) = match runners.first().copied() {
             None => (ToolRunner::App, Value::Null, Value::Null),
+            // A config that does not resolve is reported; the tool stays declared, so steps
+            // using it are not reported as naming an unknown tool too.
             Some("command") => {
-                let Some((src, cfg)) = command(t, &path, opts, d) else { continue };
+                let Some((src, cfg)) = command(t, &path, opts, d) else {
+                    out.insert(name.clone(), app_tool(name));
+                    continue;
+                };
                 (ToolRunner::Command, src, cfg)
             }
             Some(kind) => {
                 let c = t.get(kind).expect("present");
                 let cpath = join(&path, kind);
                 let mut src = c.to_json();
-                let Some(mut cfg) = resolve(c, &cpath, opts, d) else { continue };
+                let Some(mut cfg) = resolve(c, &cpath, opts, d) else {
+                    out.insert(name.clone(), app_tool(name));
+                    continue;
+                };
                 if let (Value::String(s), Value::String(u)) = (&src, &cfg) {
                     let key = if kind == "http" { "url" } else { "server" };
                     (src, cfg) = (json!({ key: s }), json!({ key: u }));

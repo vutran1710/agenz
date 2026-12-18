@@ -1,12 +1,13 @@
 //! Asks put to the person at the terminal: `agenz run` answers, in the terminal, every
-//! ask that no mocked answer or `http` channel answers. When stdin is not a terminal,
+//! ask that no mocked answer or person's channel answers. When stdin is not a terminal,
 //! or the user enters an empty line, the ask defers and the run pauses.
 
 use std::io::{BufRead, IsTerminal, Write};
 
-use agenz::model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, SelectMode, StatePatch};
-use agenz::ports::{Registry, async_trait};
-use agenz::{Cx, Host, HumanReply, StateView};
+use agenz::model::program::Pick;
+use agenz::model::{AskKind, AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, PersonDecl, USER};
+use agenz::ports::{NoHost, Registry, StateView, async_trait};
+use agenz::{Cx, Host, HumanReply};
 use serde_json::{Map, Value, json};
 
 /// Terminal prompts for asks.
@@ -18,13 +19,16 @@ impl Host for Terminal {
     fn registry(&self) -> Registry {
         Registry::default()
     }
-    async fn call_tool(&self, name: &str, _: Value, _: &Cx) -> Result<Value, HostError> {
-        Err(HostError::NotRegistered { what: "tool".into(), name: name.into() })
+    async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError> {
+        NoHost.call_tool(name, input, cx).await
     }
-    async fn run_custom(&self, handler: &str, _: StateView, _: &Cx) -> Result<StatePatch, HostError> {
-        Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() })
+    async fn run_handler(&self, name: &str, input: Value, state: StateView, cx: &Cx) -> Result<Value, HostError> {
+        NoHost.run_handler(name, input, state, cx).await
     }
-    async fn ask_human(&self, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
+    async fn custom_llm(&self, gateway: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {
+        NoHost.custom_llm(gateway, request, cx).await
+    }
+    async fn ask_person(&self, _: &PersonDecl, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
         if !std::io::stdin().is_terminal() {
             return Ok(HumanReply::Defer);
         }
@@ -36,9 +40,6 @@ impl Host for Terminal {
         })
         .await
         .map_err(|e| HostError::failed(format!("terminal prompt failed: {e}")))?
-    }
-    async fn custom_llm(&self, handler: &str, _: ChatRequest, _: &Cx) -> Result<ChatResponse, GatewayError> {
-        Err(GatewayError::Config(format!("custom adapter `{handler}` is not available in the CLI")))
     }
 }
 
@@ -54,7 +55,7 @@ fn parse_scalar(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.to_string()))
 }
 
-/// Ask for the payload fields of a variant using its form schema.
+/// Ask for the fields of a choice that carries them, using its form schema.
 fn fill_form(form: &Value, input: &mut dyn BufRead, out: &mut dyn Write) -> Option<Value> {
     let props = form.get("properties").and_then(Value::as_object)?;
     let required: Vec<&str> = form
@@ -81,19 +82,36 @@ fn fill_form(form: &Value, input: &mut dyn BufRead, out: &mut dyn Write) -> Opti
     Some(Value::Object(m))
 }
 
+/// The key a choice that carries fields is answered by: `{ "<name>": { ...fields } }`.
+fn choice_name(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => agenz::model::json::compact(other),
+    }
+}
+
 /// Prompt for one ask. Exposed for tests.
 pub fn prompt(req: &AskRequest, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<HumanReply, HostError> {
-    if req.to == agenz::model::CALLER {
-        let _ = writeln!(out, "\n? {}", req.question);
+    let question = match &req.kind {
+        AskKind::Ask => req.question.clone(),
+        AskKind::Confirm { tool, input } => {
+            format!("{} (calls `{tool}` with {})", req.question, agenz::model::json::compact(input))
+        }
+    };
+    if req.to == USER {
+        let _ = writeln!(out, "\n? {question}");
     } else {
-        let _ = writeln!(out, "\n? {}  (for {})", req.question, req.to);
+        let _ = writeln!(out, "\n? {question}  (for {})", req.to);
     }
     for (i, c) in req.choices.iter().enumerate() {
         let form = if c.form.is_some() { " …" } else { "" };
-        let _ = writeln!(out, "  {}) {}{form}", i + 1, c.label);
+        let about = c.description.as_deref().map(|d| format!(": {d}")).unwrap_or_default();
+        let _ = writeln!(out, "  {}) {}{form}{about}", i + 1, c.label);
     }
-    let many = req.select == SelectMode::Many;
-    let hint = match (many, req.custom) {
+    let many = req.pick == Pick::Many;
+    let free_only = req.choices.is_empty();
+    let hint = match (many, req.allow_other || free_only) {
+        _ if free_only => "your answer",
         (true, true) => "numbers separated by commas, or your own text",
         (true, false) => "numbers separated by commas",
         (false, true) => "a number, or your own text",
@@ -107,8 +125,11 @@ pub fn prompt(req: &AskRequest, input: &mut dyn BufRead, out: &mut dyn Write) ->
             let _ = writeln!(out, "  deferred: resume later with `agenz resume`");
             return Ok(HumanReply::Defer);
         }
+        if free_only {
+            return Ok(HumanReply::Answer(Value::String(line)));
+        }
         let mut picked = vec![];
-        let mut custom: Option<String> = None;
+        let mut other: Option<String> = None;
         let mut bad = false;
         let parts: Vec<&str> = if many { line.split(',').map(str::trim).collect() } else { vec![line.as_str()] };
         for p in parts {
@@ -119,7 +140,7 @@ pub fn prompt(req: &AskRequest, input: &mut dyn BufRead, out: &mut dyn Write) ->
                         Some(form) => {
                             let _ = writeln!(out, "  {}:", c.label);
                             match fill_form(form, input, out) {
-                                Some(payload) => json!({ c.label.clone(): payload }),
+                                Some(fields) => json!({ choice_name(&c.value): fields }),
                                 None => return Ok(HumanReply::Defer),
                             }
                         }
@@ -127,7 +148,7 @@ pub fn prompt(req: &AskRequest, input: &mut dyn BufRead, out: &mut dyn Write) ->
                     };
                     picked.push(v);
                 }
-                _ if req.custom && custom.is_none() => custom = Some(p.to_string()),
+                _ if req.allow_other && other.is_none() => other = Some(p.to_string()),
                 _ => bad = true,
             }
         }
@@ -136,11 +157,16 @@ pub fn prompt(req: &AskRequest, input: &mut dyn BufRead, out: &mut dyn Write) ->
             continue;
         }
         let answer = if many {
-            if req.custom { json!({ "picked": picked, "custom": custom }) } else { Value::Array(picked) }
+            let mut o = Map::new();
+            o.insert("picked".into(), Value::Array(picked));
+            if let Some(t) = other {
+                o.insert(agenz::model::ask::OTHER.into(), Value::String(t));
+            }
+            Value::Object(o)
         } else {
-            match (picked.pop(), custom) {
+            match (picked.pop(), other) {
                 (Some(v), _) => v,
-                (None, Some(c)) => json!({ "custom": c }),
+                (None, Some(t)) => json!({ agenz::model::ask::OTHER: t }),
                 (None, None) => continue,
             }
         };

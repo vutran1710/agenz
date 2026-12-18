@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/vutran1710/agenz/main/crates/agenz/schema/agenz-v1.schema.json
+#
+# An Agenz agent. Run it:   agenz run <this file> "some text"
+# The input is one piece of text, $input. Facts your app already knows (a user id, an
+# email) come in as context: $context.<key>. The output is the last step's result.
+
+name: hello                        # lowercase letters, digits and dashes
+# version: 0.1.0                   # your agent's own version (semver); shown in traces
+# description: Says hello          # one line about the agent
+
+model: anthropic/claude-haiku-5-5  # every step's model; uses OPENROUTER_API_KEY by default
+# models:                          # several named models instead of `model`; the first is the default
+#   fast: { use: anthropic/claude-haiku-5-5 }
+#   smart: { use: anthropic/claude-sonnet-5-5, retries: 2, fallback: [fast] }
+# gateways:                        # where model calls go; OpenRouter, Anthropic and OpenAI work from their env keys
+#   cf: { type: cloudflare, account_id: $env.CF_ACCOUNT_ID, gateway_id: prod, provider: anthropic, api_key: $env.ANTHROPIC_API_KEY }
+
+# prompts: ./prompts               # a folder of <step>.md prompts and _system.md; default ./prompts if it exists
+
+# types:                           # record and choice shapes, by name, for `returns:`, tool `input:` and `choices:`
+#   Reply: { text: text, tone: one of [warm, formal] }
+
+# tools:                           # every tool the agent may call
+#   lookup_order:
+#     description: Find an order by id
+#     http: { url: "https://example.com/orders" }   # or command: [...], mcp: {...}, or {} for your app's code
+
+# ask:                             # every person the agent may ask; default: one person, `user`
+#   admin: { http: "https://example.com/asks" }     # or pause, cli, or {} for your app's code
+
+# state:                           # how repeated writes to a field combine; default: the last write wins
+#   notes: list of text            # keeps adding
+
+# limits:                          # these are the defaults
+#   max_steps: 100                 # step runs per run, loops included
+#   timeout: 10m                   # working time per run, waiting for people excluded
+#   step_timeout: 60s              # per step, retries included
+#   wait_timeout: 30d              # total time, waiting for people included
+
+# checkpoints: memory              # where paused runs are saved: memory, or sqlite (agenz.db)
+
+steps:                             # named steps, run in the order written
+  greet:
+    prompt: "Say hi to {{ $input }} in one short sentence."

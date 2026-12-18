@@ -21,6 +21,7 @@ pub use agenz_engine::{
     Engine, EngineError, EngineOptions, EnvFn, EventSink, MockReply, RunOptions, StepMocks, result_of, validate_answer,
 };
 pub use agenz_gateways as gateways;
+pub use agenz_loader as loader;
 pub use agenz_loader::{LoadOptions, Loaded, PromptsFn, load, mermaid};
 pub use agenz_model as model;
 pub use agenz_model::{

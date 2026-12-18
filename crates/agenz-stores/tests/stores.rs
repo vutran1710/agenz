@@ -1,92 +1,109 @@
 use std::sync::Arc;
 
-use agenz_model::program::SelectMode;
+use agenz_model::program::Pick;
 use agenz_model::{
-    AgentRef, AskId, AskRequest, BranchState, BranchStatus, Checkpoint, Choice, Cursor, Digest, ErrorKind, ForkState,
-    Frame, RunError, RunId, RunMeta, RunResult, RunStatus, StepId, StoreError, Usage, Write, json,
+    AgentRef, AskId, AskKind, AskRequest, Branch, Checkpoint, Choice, Digest, ErrorKind, MAIN_THREAD, RunError, RunId,
+    RunMeta, RunResult, RunStatus, StepId, StoreError, Thread, ThreadStatus, Usage, Write, json,
 };
 use agenz_ports::{CheckpointStore, RunFilter};
 use agenz_stores::{DEFAULT_SQLITE_FILE, MemoryStore, SqliteStore, open_uri};
 use indexmap::IndexMap;
 use rstest::rstest;
 
-/// A checkpoint that exercises every part of the format: a paused fork with buffered
-/// writes, a pending ask, answers, usage and a stored result.
+/// A checkpoint that exercises every part of the format: a main thread waiting on two
+/// branches (one delivered with writes, one paused on an ask with progress), answers,
+/// usage and a stored result.
 fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) -> Checkpoint {
     let run_id = RunId::new();
     let ask = AskRequest {
-        ask_id: AskId::new("review.input.decision.ask"),
-        key: "review.input.decision.ask#1".into(),
+        ask_id: AskId::new("review"),
+        key: "review".into(),
         run_id,
         step: StepId::new("review"),
-        branch: Some(1),
         to: "review_queue".into(),
+        kind: AskKind::Ask,
         question: "Approve the refund of $40?".into(),
         choices: vec![
-            Choice { value: json!("Approve"), label: "Approve".into(), description: None, form: None },
+            Choice { value: json!("approve"), label: "approve".into(), description: None, form: None },
             Choice {
-                value: json!("Partial"),
-                label: "Partial".into(),
+                value: json!("partial"),
+                label: "partial".into(),
                 description: Some("Refund part of it".into()),
                 form: Some(json!({"type": "object", "properties": {"amount": {"type": "number"}}})),
             },
         ],
-        select: SelectMode::One,
+        pick: Pick::One,
         min: 0,
         max: None,
-        custom: true,
-        answer_schema: json!({"oneOf": [{"const": "Approve"}, {"type": "object"}]}),
+        allow_other: true,
+        answer_schema: json!({"oneOf": [{"const": "approve"}, {"type": "object"}]}),
         deadline_ms: Some(1_900_000_000_000),
     };
     let mut state = IndexMap::new();
     state.insert("customer".to_string(), json!({"id": "c1", "tier": "gold", "tags": ["vip", "eu"]}));
     state.insert("attempts".to_string(), json!(2));
-    let mut visits = IndexMap::new();
-    visits.insert("classify".to_string(), 1);
-    visits.insert("review".to_string(), 3);
-    let mut locals = IndexMap::new();
-    locals.insert("item".to_string(), json!({"invoice": "inv-9", "amount": 40.5}));
-    let branches = vec![
-        BranchState {
-            index: 0,
-            status: BranchStatus::Succeeded,
-            at: None,
-            stack: vec![],
-            writes: vec![Write::new("notes", json!(["checked"]))],
-            locals: IndexMap::new(),
-            answers: IndexMap::new(),
-            last_value: Some(json!("ok")),
-            result: Some(json!({"ok": true})),
+    let mut runs = IndexMap::new();
+    runs.insert("classify".to_string(), 1);
+    runs.insert("review".to_string(), 3);
+    let branch = |index: u32, start: &str, writes: Vec<Write>| Branch {
+        parent: MAIN_THREAD,
+        fork: StepId::new("dispatch"),
+        start: StepId::new(start),
+        group: 4,
+        index,
+        join: StepId::new("finish"),
+        state: state.clone(),
+        writes,
+        may_write: vec!["notes".into()],
+        detached: index == 1,
+    };
+    let threads = vec![
+        Thread {
+            id: MAIN_THREAD,
+            status: ThreadStatus::Waiting,
+            at: Some(StepId::new("finish")),
+            last: Some(json!({"label": "refund"})),
+            branch: None,
+            progress: None,
             error: None,
+            stopped_by: None,
         },
-        BranchState {
-            index: 1,
-            status: BranchStatus::Paused,
+        Thread {
+            id: 1,
+            status: ThreadStatus::Delivered,
+            at: Some(StepId::new("finish")),
+            last: Some(json!("ok")),
+            branch: Some(branch(0, "lookup", vec![Write::new("notes", json!(["checked"]))])),
+            progress: None,
+            error: None,
+            stopped_by: None,
+        },
+        Thread {
+            id: 2,
+            status: ThreadStatus::Paused,
             at: Some(StepId::new("review")),
-            stack: vec![Frame { then: Some(StepId::new("finish")), caller: StepId::new("dispatch") }],
-            writes: vec![],
-            locals,
-            answers: IndexMap::new(),
-            last_value: None,
-            result: None,
+            last: None,
+            branch: Some(branch(1, "review", vec![])),
+            progress: Some(json!({"asks": ["review"], "messages": [{"role": "user", "text": "hi"}]})),
             error: Some(RunError::new(ErrorKind::Host, "flaky").in_step(&StepId::new("lookup"))),
+            stopped_by: Some("timeout:lookup".into()),
         },
     ];
     let mut answers = IndexMap::new();
-    answers.insert("route.on.ask".to_string(), json!({"Partial": {"amount": 40}}));
+    answers.insert("route".to_string(), json!({"partial": {"amount": 40}}));
     let mut ask_deadlines = IndexMap::new();
-    ask_deadlines.insert("review.input.decision.ask#1".to_string(), 1_900_000_000_000u64);
+    ask_deadlines.insert("review".to_string(), 1_900_000_000_000u64);
     let result = status.is_terminal().then(|| RunResult {
         run_id,
         agent: agent.to_string(),
         status,
-        output: Some(serde_json::Map::from_iter([("reply".to_string(), json!("done"))])),
+        output: Some(json!({"reply": "done"})),
         partial: None,
         pending: vec![],
         error: None,
         meta: RunMeta {
             steps: 7,
-            visits: visits.clone(),
+            runs: runs.clone(),
             active_time_ms: 1234,
             usage: Usage { input_tokens: 100, output_tokens: 50, cost_usd: Some(0.0125) },
             stopped_by: None,
@@ -102,15 +119,11 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
         run_id,
         version,
         status,
-        input: json!({"message": "refund order 123", "customer_id": "c1"}),
+        input: "refund order 123".into(),
+        context: json!({"customer_id": "c1"}).as_object().unwrap().clone(),
         state,
-        cursor: Cursor::Fork(ForkState {
-            step: StepId::new("dispatch"),
-            stack: vec![Frame { then: None, caller: StepId::new("main") }],
-            branches,
-            elapsed_ms: 321,
-        }),
-        visits,
+        threads,
+        runs,
         steps_executed: 7,
         active_time_ms: 1234,
         started_at_ms: 1_700_000_000_000,
@@ -118,8 +131,6 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
         pending: vec![ask],
         answers,
         usage: Usage { input_tokens: 100, output_tokens: 50, cost_usd: Some(0.0125) },
-        limit_jumped: true,
-        last_value: Some(json!({"label": "refund"})),
         ask_deadlines,
         result,
     }
@@ -130,7 +141,8 @@ fn bump(cp: &Checkpoint, status: RunStatus, updated_at_ms: u64) -> Checkpoint {
     next.version += 1;
     next.status = status;
     next.updated_at_ms = updated_at_ms;
-    next.cursor = Cursor::Step { step: StepId::new("finish"), stack: vec![] };
+    next.threads.truncate(1);
+    next.threads[0].status = ThreadStatus::Running;
     next
 }
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agenz::files::{agent_dir, prompt_reader};
-use agenz::model::{Caps, GatewayDecl, Ty};
+use agenz::model::{Caps, GatewayDecl, RunInput};
 use agenz::testing::{MockHost, Mocks, Outcome, StepMockTable, discover, run_all};
 use agenz::{AgentBuilder, AgentError, Checkpoints, EventEnvelope, LoadOptions, RunId, RunOptions, RunStatus};
 use serde_json::{Map, Value, json};
@@ -28,7 +28,12 @@ fn env_fn(k: &str) -> Option<String> {
 }
 
 fn caps_fn(d: &GatewayDecl, m: &str) -> Option<Caps> {
-    agenz::gateways::known_caps(d.adapter, m)
+    agenz::gateways::known_caps(d.kind, m)
+}
+
+/// An agent given as a folder is its `agent.yaml`.
+pub fn agent_file(path: &Path) -> PathBuf {
+    if path.is_dir() { path.join(agenz::loader::AGENT_FILE) } else { path.to_path_buf() }
 }
 
 /// `agenz validate <files…> [--json]`
@@ -36,6 +41,7 @@ pub fn validate(files: &[PathBuf], json_out: bool, lenient_env: bool) -> i32 {
     let mut any_error = false;
     let mut reports = vec![];
     for f in files {
+        let f = &agent_file(f);
         let name = f.display().to_string();
         let src = match read(f) {
             Ok(s) => s,
@@ -87,6 +93,7 @@ pub fn validate(files: &[PathBuf], json_out: bool, lenient_env: bool) -> i32 {
 
 /// `agenz graph <file>`
 pub fn graph(file: &Path) -> i32 {
+    let file = &agent_file(file);
     let src = match read(file) {
         Ok(s) => s,
         Err(e) => {
@@ -122,47 +129,34 @@ pub fn schema() -> i32 {
     OK
 }
 
-/// Parse `k=v` inputs. A value is JSON when it parses as JSON and the input is not a
-/// `string`; otherwise the raw text.
-pub fn parse_inputs(
-    pairs: &[String],
-    json_input: Option<&str>,
-    types: &indexmap_like::Inputs,
-) -> Result<Value, String> {
-    let mut m = match json_input {
+/// The run's `$context` from `--context k=v` pairs and `--context-json`. A value is JSON
+/// when it parses as JSON, otherwise the raw text.
+pub fn parse_context(pairs: &[String], json_context: Option<&str>) -> Result<Map<String, Value>, String> {
+    let mut m = match json_context {
         Some(s) => match serde_json::from_str::<Value>(s) {
             Ok(Value::Object(o)) => o,
-            Ok(_) => return Err("--input-json must be a JSON object".into()),
-            Err(e) => return Err(format!("--input-json: {e}")),
+            Ok(_) => return Err("--context-json must be a JSON object".into()),
+            Err(e) => return Err(format!("--context-json: {e}")),
         },
         None => Map::new(),
     };
     for p in pairs {
         let Some((k, v)) = p.split_once('=') else {
-            return Err(format!("--input `{p}`: expected key=value"));
+            return Err(format!("--context `{p}`: expected key=value"));
         };
-        let is_string = matches!(types.get(k).map(|t| t.strip_optional()), Some(Ty::String));
-        let value = if is_string {
-            Value::String(v.to_string())
-        } else {
-            serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string()))
-        };
-        m.insert(k.to_string(), value);
+        m.insert(k.to_string(), serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string())));
     }
-    Ok(Value::Object(m))
-}
-
-/// Re-exported for [`parse_inputs`].
-pub mod indexmap_like {
-    pub type Inputs = agenz::model::IndexMap<String, agenz::model::Ty>;
+    Ok(m)
 }
 
 /// Options of `agenz run`.
 #[derive(Clone, Debug, Default)]
 pub struct RunArgs {
     pub file: PathBuf,
-    pub inputs: Vec<String>,
-    pub input_json: Option<String>,
+    /// `$input`.
+    pub text: String,
+    pub context: Vec<String>,
+    pub context_json: Option<String>,
     pub mocks: Option<PathBuf>,
     pub checkpoints: Option<String>,
     pub json: bool,
@@ -214,11 +208,12 @@ fn build_cli_agent(file: &Path, mocks: Option<&Path>, checkpoints: Option<&str>)
         None => Mocks::default(),
     };
     let mocks = Arc::new(mocks);
-    // Mocked answers first, then `http` channels, then the terminal.
+    // `{}` tools and handlers come from the mocks; the file's own tools run. Asks:
+    // mocked answers first, then the person's channel, then the terminal.
     let mut b = AgentBuilder::from_file(file)
         .host(Arc::new(MockHost::new(mocks.clone())))
         .answer_first(Arc::new(MockHost::new(mocks.clone())))
-        .fallback_humans(Arc::new(Terminal))
+        .fallback_people(Arc::new(Terminal))
         .mocks(Arc::new(StepMockTable::new(mocks, false)));
     if let Some(c) = checkpoints {
         b = b.checkpoints(Checkpoints::Uri(c.to_string()));
@@ -226,7 +221,7 @@ fn build_cli_agent(file: &Path, mocks: Option<&Path>, checkpoints: Option<&str>)
     b.build().map_err(|e| {
         print_load_error(file, &e);
         if let AgentError::Registration(_) = e {
-            eprintln!("{}", dim("hint: the CLI has no host code; mock tools and handlers with --mocks <file> (see `mock:` in test files)"));
+            eprintln!("{}", dim("hint: the CLI has no app code; mock `{}` tools and handlers with --mocks <file> (the `mock:` block of a test file)"));
         }
         FAILED
     })
@@ -237,9 +232,11 @@ fn finish(r: &agenz::RunResult, json_out: bool) -> i32 {
         println!("{}", output::result_json(r));
     } else {
         match r.status {
-            RunStatus::Completed => {
-                println!("{}", serde_json::to_string_pretty(&r.output).unwrap_or_default());
-            }
+            RunStatus::Completed => match &r.output {
+                // Text prints as text; anything else as JSON.
+                Some(Value::String(t)) => println!("{t}"),
+                other => println!("{}", serde_json::to_string_pretty(other).unwrap_or_default()),
+            },
             RunStatus::Paused => {
                 eprintln!("{} run {} is waiting for:", yellow("paused:"), r.run_id);
                 for p in &r.pending {
@@ -247,7 +244,7 @@ fn finish(r: &agenz::RunResult, json_out: bool) -> i32 {
                 }
                 eprintln!(
                     "{}",
-                    dim(&format!("resume with: agenz resume {} --agent <file> --answer <key>=<json>", r.run_id))
+                    dim(&format!("resume with: agenz resume {} --agent <file> --answer <key>=<answer>", r.run_id))
                 );
             }
             RunStatus::Failed => {
@@ -276,23 +273,27 @@ async fn ctrl_c_cancels(token: agenz::CancellationToken) {
     }
 }
 
-/// `agenz run <file> --input k=v …`
+/// `agenz run <file> "<text>" [--context k=v …]`
 pub async fn run(a: RunArgs) -> i32 {
-    let agent = match build_cli_agent(&a.file, a.mocks.as_deref(), a.checkpoints.as_deref()) {
-        Ok(x) => x,
-        Err(code) => return code,
-    };
-    for w in agent.warnings() {
-        let src = std::fs::read_to_string(&a.file).unwrap_or_default();
-        eprint!("{}", render_diagnostic(&a.file.display().to_string(), &src, w));
-    }
-    let input = match parse_inputs(&a.inputs, a.input_json.as_deref(), &agent.program().inputs) {
-        Ok(v) => v,
+    let file = agent_file(&a.file);
+    let context = match parse_context(&a.context, a.context_json.as_deref()) {
+        Ok(c) => c,
         Err(e) => {
             eprintln!("{}: {e}", red("error"));
             return USAGE;
         }
     };
+    let agent = match build_cli_agent(&file, a.mocks.as_deref(), a.checkpoints.as_deref()) {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    if !a.quiet && !a.json {
+        let src = std::fs::read_to_string(&file).unwrap_or_default();
+        for w in agent.warnings() {
+            eprint!("{}", render_diagnostic(&file.display().to_string(), &src, w));
+        }
+    }
+    let input = RunInput::new(a.text).with_context(context);
     let token = agenz::CancellationToken::new();
     tokio::spawn(ctrl_c_cancels(token.clone()));
     let opts = RunOptions { events: Some(event_printer(a.quiet || a.json)), cancel: Some(token), ..Default::default() };
@@ -321,6 +322,7 @@ pub async fn resume(
             return USAGE;
         }
     };
+    let file = &agent_file(file);
     let agent = match build_cli_agent(file, mocks, checkpoints) {
         Ok(x) => x,
         Err(code) => return code,
@@ -329,7 +331,7 @@ pub async fn resume(
         && agent.program().checkpoints.as_ref().is_none_or(|c| c.store == agenz::model::StoreKind::Memory)
     {
         eprintln!(
-            "{}: this agent keeps checkpoints in memory; pass --checkpoints sqlite:///path/runs.db",
+            "{}: this agent keeps checkpoints in memory, so its paused runs are gone; run and resume it with --checkpoints sqlite",
             red("error")
         );
         return USAGE;
@@ -337,7 +339,7 @@ pub async fn resume(
     let mut m = Map::new();
     for a in answers {
         let Some((k, v)) = a.split_once('=') else {
-            eprintln!("{}: --answer `{a}`: expected <ask_id>=<json>", red("error"));
+            eprintln!("{}: --answer `{a}`: expected <key>=<answer>", red("error"));
             return USAGE;
         };
         m.insert(k.to_string(), serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string())));
@@ -365,7 +367,7 @@ pub async fn test(paths: &[PathBuf], jobs: usize, json_out: bool, filter: Option
         cases.retain(|c| c.path().display().to_string().contains(f));
     }
     if cases.is_empty() {
-        eprintln!("{}: no tests found (looking for *.agenz-test.yaml and invalid fixtures)", red("error"));
+        eprintln!("{}: no tests found (looking for *.test.yaml and invalid fixtures)", red("error"));
         return USAGE;
     }
     let started = std::time::Instant::now();
@@ -400,6 +402,7 @@ pub async fn test(paths: &[PathBuf], jobs: usize, json_out: bool, filter: Option
 
 /// `agenz codegen <file> --lang py|ts`
 pub fn codegen(file: &Path, lang: &str, out: Option<&Path>) -> i32 {
+    let file = &agent_file(file);
     let src = match read(file) {
         Ok(s) => s,
         Err(e) => {
@@ -424,7 +427,7 @@ pub fn codegen(file: &Path, lang: &str, out: Option<&Path>) -> i32 {
             return FAILED;
         }
     };
-    let file_name = file.file_name().and_then(|s| s.to_str()).unwrap_or("agent.agenz.yaml");
+    let file_name = file.file_name().and_then(|s| s.to_str()).unwrap_or(agenz::loader::AGENT_FILE);
     let code = match lang {
         "py" | "python" => crate::codegen::python::generate(&program, file_name),
         "ts" | "typescript" => crate::codegen::typescript::generate(&program, file_name),
@@ -449,6 +452,73 @@ pub fn codegen(file: &Path, lang: &str, out: Option<&Path>) -> i32 {
             OK
         }
     }
+}
+
+/// What `agenz init` writes: the Level 1 agent, every optional field commented out.
+pub const INIT_TEMPLATE: &str = include_str!("init.agent.yaml");
+
+/// `agenz init <name>`: write `<name>.agent.yaml`, or `<dir>/<name>.agent.yaml`.
+pub fn init(name: &str, dir: &Path) -> i32 {
+    let valid = !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && name.starts_with(|c: char| c.is_ascii_lowercase());
+    if !valid {
+        eprintln!("{}: `{name}` is not an agent name: use lowercase letters, digits and dashes", red("error"));
+        return USAGE;
+    }
+    let path = dir.join(format!("{name}{}", agenz::loader::AGENT_SUFFIX));
+    if path.exists() {
+        eprintln!("{}: {} already exists", red("error"), path.display());
+        return FAILED;
+    }
+    let text = INIT_TEMPLATE.replacen("name: hello", &format!("name: {name}"), 1);
+    if let Err(e) = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, text)) {
+        eprintln!("{}: cannot write {}: {e}", red("error"), path.display());
+        return FAILED;
+    }
+    eprintln!("{} {}", green("wrote"), path.display());
+    eprintln!("{}", dim(&format!("try it: agenz run {} \"hello\"", path.display())));
+    OK
+}
+
+/// `agenz migrate <files…>`: rewrite files written for an older format. There is one
+/// format so far: a file that loads is up to date, and one that does not is reported.
+pub fn migrate(files: &[PathBuf]) -> i32 {
+    let mut code = OK;
+    for f in files {
+        let f = &agent_file(f);
+        let name = f.display().to_string();
+        let src = match read(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{}: {e}", red("error"));
+                code = FAILED;
+                continue;
+            }
+        };
+        let prompts = prompt_reader(agent_dir(f));
+        let opts = LoadOptions {
+            env: &env_fn,
+            caps: None,
+            strict_env: false,
+            origin: Some(name.clone()),
+            prompts: Some(&prompts),
+        };
+        match agenz::load(&src, &opts) {
+            Ok(_) => eprintln!("{} {name}: already in the current format", green("ok")),
+            Err(e) => {
+                for d in &e.diagnostics {
+                    eprint!("{}", render_diagnostic(&name, &src, d));
+                }
+                eprintln!(
+                    "{} {name}: does not load; there is no older format to convert it from, so fix the errors above",
+                    red("invalid")
+                );
+                code = FAILED;
+            }
+        }
+    }
+    code
 }
 
 /// Environment variables as a map (for tests).
