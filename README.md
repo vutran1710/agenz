@@ -2,10 +2,13 @@
 
 Agenz runs agents written as YAML inside your application. An agent file starts at five
 lines and grows only as far as the agent needs:
+- one piece of text in (`$input`, plus facts your app passes as `$context`), the last
+  step's result out;
 - named steps run in the order written: `prompt`, `tool`, `classify`, `ask`, `run`,
-  `return`, plus `set:`, `for_each`, cases under `next:` and parallel `next: [a, b]`;
-- plain type words (`text`, `yes/no`, `list of text`, `one of [a, b]`) and state that
-  combines writes by word (`list of`, `unique list of`, `total`, `highest`);
+  `return`, with cases under `next:` and parallel `next: [a, b]`;
+- plain type words (`text`, `yes/no`, `list of text`, `one of [a, b]`), shapes named under
+  `types:`, and state that combines writes by word (`list of`, `unique list of`, `total`,
+  `highest`);
 - every loop bounded by `max_runs`, every step and run by limits and timeouts;
 - every tool the agent may call (`command`, `http`, `mcp`, or your app) and every person
   it may ask (`http`, `pause`, the terminal, your app, or a plugin such as Slack written
@@ -62,18 +65,19 @@ person's decision, plus its tests and mocks.
 ## Embedding (Rust)
 
 ```rust
-use agenz::{Agent, HumanReply};
-use serde_json::json;
+use agenz::{Agent, HumanReply, RunInput};
+use serde_json::{Map, json};
 
-let support = Agent::from_file("support.agenz.yaml")      // runs kept in memory by default
+let support = Agent::from_file("support.agent.yaml")        // runs kept in memory by default
     .tool("lookup_invoice", |input, _cx| async move { Ok(json!({"amount": 40, "status": "paid"})) })
-    // Optional: answer `ask:moderator(...)` here. Without it the run pauses on that ask.
-    .ask("moderator", |req, _cx| async move { Ok(HumanReply::Answer(json!("Approve"))) })
-    .build()?;                                     // fails listing every missing tool/handler
+    // Optional: answer the person `moderator` here. Without it the run pauses on their ask.
+    .person("moderator", |req, _cx| async move { Ok(HumanReply::Answer(json!("approve"))) })
+    .build()?;                                     // fails listing every missing tool/handler/person
 
-let result = support.run(json!({"message": "refund order 123", "customer_id": "c1"})).await?;
+let context = Map::from_iter([("customer_id".to_string(), json!("c1"))]);
+let result = support.run(RunInput::new("I was charged twice").with_context(context)).await?;
 // result.status: completed | paused | failed | stopped; result.output / pending / error / meta
-let next = support.resume(result.run_id, answers).await?;
+let next = support.resume(result.run_id, answers).await?;  // answers by step name: {"refund": "approve"}
 ```
 
 Python (`bindings/python`, PyO3 + maturin) and TypeScript (`bindings/node`, napi-rs) expose
@@ -103,7 +107,7 @@ crates/
   agenz-ports     traits the engine calls out through (LlmAdapter, Host, CheckpointStore, Clock) + Cx
   agenz-expr      `$` expressions (typed CEL subset) and templates (minijinja)
   agenz-loader    YAML -> validated Program, all validation rules, Mermaid
-  agenz-engine    execution on Tokio: steps, call/return, loops, limits, asks, forks, checkpoints
+  agenz-engine    execution on Tokio: steps, cycles, limits, asks, parallel branches, checkpoints
   agenz-gateways  OpenAI-compatible, Anthropic, OpenRouter, Cloudflare AI Gateway adapters
   agenz-tools     Host from configuration (HTTP, MCP) for server mode; asks over `http` channels
   agenz-stores    memory and sqlite checkpoint stores

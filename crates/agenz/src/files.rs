@@ -7,10 +7,14 @@ use std::path::{Path, PathBuf};
 /// relative to it (`plan.md`, `partials/tone.md`), sorted. `Ok(None)` when the folder
 /// does not exist. A relative folder is resolved against `base`, usually [`agent_dir`]
 /// of the agent file.
-pub fn prompt_reader(base: impl Into<PathBuf>) -> impl Fn(&str) -> Result<Option<Vec<(String, String)>>, String> {
+pub fn prompt_reader(base: impl Into<PathBuf>) -> impl Fn(&str) -> PromptFiles {
     let base = base.into();
     move |dir: &str| read_prompts(&base.join(dir))
 }
+
+/// What a prompt reader returns: the folder's files as `(path, text)`, or `None` when the
+/// folder does not exist.
+pub type PromptFiles = Result<Option<Vec<(String, String)>>, String>;
 
 /// The folder an agent file's relative paths resolve against: the file's own folder.
 pub fn agent_dir(file: &Path) -> PathBuf {
@@ -20,7 +24,7 @@ pub fn agent_dir(file: &Path) -> PathBuf {
     }
 }
 
-fn read_prompts(dir: &Path) -> Result<Option<Vec<(String, String)>>, String> {
+fn read_prompts(dir: &Path) -> PromptFiles {
     if !dir.exists() {
         return Ok(None);
     }
@@ -45,8 +49,7 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) -> Result<(),
         if path.is_dir() {
             walk(&path, &format!("{rel}/"), out)?;
         } else if path.is_file() {
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
             out.push((rel, text));
         }
     }

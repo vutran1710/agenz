@@ -215,7 +215,7 @@ impl CompositeHost {
     }
 
     /// Whether the tool runs from the agent file rather than the app.
-    fn from_file(&self, name: &str) -> bool {
+    fn runs_from_file(&self, name: &str) -> bool {
         matches!(self.runners.get(name), Some(r) if *r != ToolRunner::App)
     }
 }
@@ -235,7 +235,7 @@ impl Host for CompositeHost {
         r
     }
     async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError> {
-        if self.from_file(name)
+        if self.runs_from_file(name)
             && let Some(ft) = &self.file_tools
         {
             return ft.call(name, input, cx).await;
