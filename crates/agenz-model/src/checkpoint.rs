@@ -81,7 +81,8 @@ pub struct Thread {
     pub id: u32,
     pub status: ThreadStatus,
     /// The step this thread runs next, or is running (re-run on resume, with its
-    /// progress). `None` once the thread is done.
+    /// progress). For a delivered branch, its join. `None` once the main thread has
+    /// reached the end of the run (it then waits for its branches before completing).
     pub at: Option<StepId>,
     /// The result of the last step this thread ran: the run's output, for the main
     /// thread.
@@ -91,12 +92,18 @@ pub struct Thread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<Branch>,
     /// Work done inside the current step, so a resumed step does not repeat it: a
-    /// prompt step's conversation and confirmed calls, answers already used. Owned by
-    /// the engine; opaque here.
+    /// prompt step's conversation and confirmed calls, the asks it waits on. Present
+    /// from the moment the step is counted until it ends: a step with progress is
+    /// re-run, never counted again. Owned by the engine; opaque here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<Value>,
+    /// Why a branch failed (status `Failed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<RunError>,
+    /// The limit behind `error`, if any (`timeout:<step>`, `max_runs:<step>`): becomes
+    /// the run's `stopped_by` if the failure ends the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<String>,
 }
 
 /// A branch thread's place in its parallel group.
@@ -106,8 +113,11 @@ pub struct Branch {
     pub parent: u32,
     /// The step whose `next:` started the group.
     pub fork: StepId,
-    /// Counts the groups a step has started, so a fork step run again in a cycle starts
-    /// a new group.
+    /// The branch's first step (its target in `next:`).
+    pub start: StepId,
+    /// The group: the number of the fork step's run (`steps_executed` once it was
+    /// counted), unique in the run and increasing, so a fork step run again in a cycle
+    /// starts a new group and older groups merge first.
     pub group: u32,
     /// The branch's place in the group (its target's position in `next:`): the merge
     /// order.
@@ -122,8 +132,10 @@ pub struct Branch {
     /// Fields the branch may still write (computed by the loader per branch), so steps
     /// reading them know to wait.
     pub may_write: Vec<String>,
-    /// The join went ahead without this branch (`wait: first` or a list). A detached
-    /// branch still running when the run ends is cancelled; others are waited for.
+    /// A step went ahead without this branch (`wait: first` or a list). Detached
+    /// branches are never waited for again: they merge if they deliver, and are
+    /// cancelled if still running when the run (or their parent branch) ends; others
+    /// are waited for.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub detached: bool,
 }
@@ -137,9 +149,10 @@ pub enum ThreadStatus {
     Waiting,
     /// Waiting for a person.
     Paused,
-    /// A branch that reached its join; its writes are waiting to merge.
+    /// A branch that reached its join (after its own branches delivered); its writes
+    /// are waiting to merge.
     Delivered,
-    /// A branch that failed; steps waiting on it fail unless it delivered an empty
-    /// result through `on_error: skip`.
+    /// A branch that failed (`error`); a step waiting on it fails with that error, and
+    /// so does the run if nothing consumed it before the run ends.
     Failed,
 }

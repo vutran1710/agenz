@@ -1,27 +1,51 @@
-//! Agenz engine: executes a [`Program`] on Tokio.
+//! Agenz engine: executes a compiled [`Program`] on Tokio.
+//!
+//! The semantics are `docs/design/07-execution.md`: a run is a set of threads (the main
+//! flow and the branches of `next: [a, b]`), each moving through named steps; a step
+//! waits for the branches whose results it reads, merges what they delivered, checks its
+//! limits, runs its action, saves its result through the field's reducer and follows
+//! its `next:`.
 //!
 //! The engine reaches the outside world only through the ports: [`LlmAdapter`]s for
-//! model calls, the [`Host`] for tools, custom steps and asks to people, and a
-//! [`CheckpointStore`] for persistence.
+//! model calls (by gateway name; `type: custom` gateways go to [`Host::custom_llm`]),
+//! the [`Host`] for tools, handlers and people, and a [`CheckpointStore`].
+//!
+//! # API
+//!
+//! * [`Engine::new`] binds a program to its adapters, host and store.
+//! * [`Engine::start`] runs until the run completes, pauses, fails or stops;
+//!   [`Engine::stream`] does the same in a task and yields its events.
+//! * [`Engine::resume`] answers pending asks by key and continues a paused run;
+//!   [`Engine::tick`] continues it without answers (ask deadlines).
+//! * [`Engine::get`], [`Engine::wait`] and [`Engine::cancel`] read, await and stop
+//!   runs through the store.
+//! * [`EngineOptions::mocks`] replaces model calls in tests ([`StepMocks`],
+//!   [`MockReply`]); [`validate_answer`] checks an answer the way `resume` does;
+//!   [`result_of`] reads a stored checkpoint as a [`RunResult`].
 
 mod ask;
-mod exec;
-mod fork;
+mod clock;
+mod driver;
+mod flow;
 mod llm;
-mod run;
 mod scope;
+mod shared;
 mod state;
+mod step;
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agenz_expr::Compiled;
 use agenz_model::{
-    AskId, AskKey, Checkpoint, EventEnvelope, Program, RunId, RunMeta, RunResult, RunStatus, StoreError, Ty, ValueExpr,
+    Checkpoint, EventEnvelope, Next, OnError, OnMax, Program, RunId, RunInput, RunMeta, RunResult, RunStatus, StepId,
+    StoreError, Target,
 };
 use agenz_ports::{CheckpointStore, Clock, Host, LlmAdapter, SystemClock};
 use serde_json::{Map, Value};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use crate::ask::validate_answer;
@@ -32,23 +56,40 @@ pub type EventSink = Arc<dyn Fn(EventEnvelope) + Send + Sync>;
 /// Environment variable lookup for `$env.X` in expressions.
 pub type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// A mocked model result for an `llm` or `classify` step (used by tests).
+/// A mocked model answer for a `prompt` or `classify` step (used by tests).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MockReply {
-    /// The step's value, or an error message the step fails with.
+    /// The model's answer: the prompt text, the `returns:` value (or JSON text), or the
+    /// classify category (or `{"class", "confidence"}`). `Err` fails the model call
+    /// with that message.
     pub value: Result<Value, String>,
-    /// Confidence for `classify` (default 1.0).
+    /// Confidence of a mocked category (default 1.0).
     pub confidence: Option<f64>,
     /// Simulated latency, counted toward the step timeout.
     pub delay: Option<Duration>,
+    /// Tool calls the mocked model makes in its first round, before answering
+    /// (`(tool, input)`); they go through `confirm:` and the host like real ones.
+    pub calls: Vec<(String, Value)>,
+}
+
+impl MockReply {
+    /// A mocked answer.
+    pub fn value(v: Value) -> Self {
+        MockReply { value: Ok(v), confidence: None, delay: None, calls: vec![] }
+    }
+
+    /// A mocked model failure.
+    pub fn error(message: impl Into<String>) -> Self {
+        MockReply { value: Err(message.into()), confidence: None, delay: None, calls: vec![] }
+    }
 }
 
 /// Replaces model calls in tests.
 pub trait StepMocks: Send + Sync {
-    /// The mocked result for `step` at its `visit`-th execution (1-based), or `None`.
-    fn reply(&self, step: &str, visit: u32) -> Option<MockReply>;
-    /// Whether an `llm`/`classify` step without a mock is an error (rather than a real
-    /// model call).
+    /// The mocked answer for `step` at its `run`-th run (1-based), or `None`.
+    fn reply(&self, step: &str, run: u32) -> Option<MockReply>;
+    /// Whether a `prompt`/`classify` step without a mock is an error (rather than a
+    /// real model call).
     fn strict(&self) -> bool {
         true
     }
@@ -57,12 +98,13 @@ pub trait StepMocks: Send + Sync {
 /// How an engine behaves.
 #[derive(Clone)]
 pub struct EngineOptions {
-    /// Save a checkpoint after every step (on for persistent stores).
+    /// Save a checkpoint after every step (on unless the store is `memory`).
     pub persist_every_step: bool,
     pub mocks: Option<Arc<dyn StepMocks>>,
     pub env: EnvFn,
+    /// Wall clock for timestamps, ask deadlines and `wait_timeout`.
     pub clock: Arc<dyn Clock>,
-    /// How long a host callback may keep running after cancellation before it is
+    /// How long a callback may keep running after its cancellation before it is
     /// abandoned.
     pub abandon_after: Duration,
 }
@@ -95,10 +137,10 @@ pub struct RunOptions {
 /// reported in the [`RunResult`].
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum EngineError {
-    #[error("invalid input: {0}")]
-    InvalidInput(String),
     #[error("unknown run {0}")]
     UnknownRun(RunId),
+    /// The run is not paused, or another worker took it first (a compare-and-set
+    /// conflict on the checkpoint).
     #[error("run {run_id} is {status}, not paused")]
     NotPaused { run_id: RunId, status: String },
     #[error("invalid answer for `{key}`: {message}")]
@@ -111,15 +153,62 @@ pub enum EngineError {
     Store(#[from] StoreError),
 }
 
+/// Steps reachable from a branch start before its join, by `(start, join)`.
+type ReachCache = HashMap<(StepId, StepId), Arc<HashSet<StepId>>>;
+
 pub(crate) struct Inner {
     pub program: Arc<Program>,
     pub compiled: Arc<Compiled>,
+    /// Adapters by gateway name.
     pub adapters: HashMap<String, Arc<dyn LlmAdapter>>,
     pub host: Arc<dyn Host>,
     pub store: Arc<dyn CheckpointStore>,
     pub opts: EngineOptions,
-    /// Ask id -> the placeholder its answer is bound to in expressions.
-    pub placeholders: HashMap<AskId, String>,
+    /// Steps a branch can run, by (first step, join).
+    reach: Mutex<ReachCache>,
+}
+
+impl Inner {
+    /// Every step a branch starting at `start` can run before it reaches `join`.
+    pub(crate) fn reach(&self, start: &StepId, join: &StepId) -> Arc<HashSet<StepId>> {
+        let key = (start.clone(), join.clone());
+        if let Some(r) = self.reach.lock().expect("reach").get(&key) {
+            return r.clone();
+        }
+        let p = &self.program;
+        let mut seen: HashSet<StepId> = HashSet::new();
+        let mut todo = vec![start.clone()];
+        while let Some(s) = todo.pop() {
+            if &s == join || !seen.insert(s.clone()) {
+                continue;
+            }
+            let Some(step) = p.steps.get(&s) else { continue };
+            let mut push_target = |t: &Target| match t {
+                Target::Step { step } => todo.push(step.clone()),
+                Target::End => {}
+                Target::Parallel { branches, join, .. } => {
+                    todo.extend(branches.iter().cloned());
+                    todo.push(join.clone());
+                }
+            };
+            match &step.next {
+                Next::Default { to } => todo.extend(to.iter().cloned()),
+                Next::To { target } => push_target(target),
+                Next::Cases { cases } => cases.iter().for_each(|c| push_target(&c.target)),
+            }
+            if let OnError::Goto(s) = &step.on_error {
+                todo.push(s.clone());
+            }
+            if let Some(m) = &step.max_runs
+                && let OnMax::Goto(s) = &m.on_max
+            {
+                todo.push(s.clone());
+            }
+        }
+        let r = Arc::new(seen);
+        self.reach.lock().expect("reach").insert(key, r.clone());
+        r
+    }
 }
 
 /// Executes runs of one program.
@@ -134,17 +223,9 @@ impl std::fmt::Debug for Engine {
     }
 }
 
-fn collect_placeholders(v: &ValueExpr, out: &mut HashMap<AskId, String>) {
-    for e in v.exprs() {
-        for (ph, id) in &e.asks {
-            out.insert(id.clone(), ph.clone());
-        }
-    }
-}
-
 impl Engine {
-    /// `adapters` maps gateway names to adapters; `custom` gateways are served by the
-    /// host's `custom_llm`.
+    /// `adapters` maps gateway names (`Program::gateways`) to adapters; gateways of
+    /// `type: custom` are served by the host's `custom_llm` instead.
     pub fn new(
         program: Arc<Program>,
         compiled: Arc<Compiled>,
@@ -153,28 +234,15 @@ impl Engine {
         store: Arc<dyn CheckpointStore>,
         opts: EngineOptions,
     ) -> Self {
-        let mut placeholders = HashMap::new();
-        for s in program.steps.values() {
-            use agenz_model::StepKind::*;
-            match &s.kind {
-                Llm(l) => {
-                    if let Some(i) = &l.input {
-                        collect_placeholders(i, &mut placeholders);
-                    }
-                }
-                Classify(c) => collect_placeholders(&c.input, &mut placeholders),
-                Match(m) => collect_placeholders(&m.on, &mut placeholders),
-                Tool(t) => collect_placeholders(&t.input, &mut placeholders),
-                Map(m) => collect_placeholders(&m.over, &mut placeholders),
-                End(e) => e.output.values().for_each(|v| collect_placeholders(v, &mut placeholders)),
-                Custom(_) | Parallel(_) => {}
-            }
-        }
-        Engine { inner: Arc::new(Inner { program, compiled, adapters, host, store, opts, placeholders }) }
+        Engine { inner: Arc::new(Inner { program, compiled, adapters, host, store, opts, reach: Mutex::default() }) }
     }
 
     pub fn program(&self) -> &Arc<Program> {
         &self.inner.program
+    }
+
+    pub fn compiled(&self) -> &Arc<Compiled> {
+        &self.inner.compiled
     }
 
     pub fn store(&self) -> &Arc<dyn CheckpointStore> {
@@ -185,52 +253,59 @@ impl Engine {
         &self.inner.opts
     }
 
-    /// Check and normalize run input against the declared `inputs`.
-    pub fn validate_input(&self, input: Value) -> Result<Value, EngineError> {
-        let p = &self.inner.program;
-        let input = match input {
-            Value::Null => Value::Object(Map::new()),
-            v => v,
-        };
-        let ty = Ty::record(p.inputs.clone());
-        p.types.conform(&ty, input).map_err(|e| EngineError::InvalidInput(e.to_string()))
+    /// Start a run and drive it until it completes, pauses, fails or stops. Failures
+    /// during the run (a store error included) are reported in the [`RunResult`]; the
+    /// `Result` is kept for errors before a run exists.
+    pub async fn start(&self, input: RunInput, opts: RunOptions) -> Result<RunResult, EngineError> {
+        Ok(driver::start(self.inner.clone(), input, opts).await)
     }
 
-    /// Start a run and drive it until it completes, pauses, fails or stops.
-    pub async fn start(&self, input: Value, opts: RunOptions) -> Result<RunResult, EngineError> {
-        let input = self.validate_input(input)?;
-        Ok(run::start(self.inner.clone(), input, opts).await)
+    /// [`Engine::start`] in a task, yielding its events. The last event is `run_ended`.
+    pub fn stream(&self, input: RunInput, opts: RunOptions) -> RunStream {
+        let this = self.clone();
+        RunStream::spawn(opts, move |opts| async move { this.start(input, opts).await })
     }
 
     /// Answer pending asks of a paused run and continue it. Keys are ask keys
-    /// (`step.field.ask`, plus `#n` inside a branch); a bare ask id is accepted when it
-    /// names exactly one pending ask.
+    /// (`refund`, `send.with.body`, `full_refund.confirm`, `reply.confirm.2`,
+    /// `refund@admin`); a bare ask id is accepted when it names exactly one pending
+    /// request. Every answer is checked against its request before any is used; a
+    /// worker that loses the compare-and-set on the checkpoint gets `NotPaused`.
     pub async fn resume(
         &self,
         run_id: RunId,
         answers: Map<String, Value>,
         opts: RunOptions,
     ) -> Result<RunResult, EngineError> {
-        run::resume(self.inner.clone(), run_id, answers, opts).await
+        driver::resume(self.inner.clone(), run_id, answers, opts).await
+    }
+
+    /// [`Engine::resume`] in a task, yielding its events.
+    pub fn stream_resume(&self, run_id: RunId, answers: Map<String, Value>, mut opts: RunOptions) -> RunStream {
+        opts.run_id = Some(run_id);
+        let this = self.clone();
+        RunStream::spawn(opts, move |opts| async move { this.resume(run_id, answers, opts).await })
     }
 
     /// Continue a paused run without new answers, e.g. after an ask deadline passed.
     pub async fn tick(&self, run_id: RunId, opts: RunOptions) -> Result<RunResult, EngineError> {
-        run::resume(self.inner.clone(), run_id, Map::new(), opts).await
+        driver::resume(self.inner.clone(), run_id, Map::new(), opts).await
     }
 
-    /// Cancel a paused run (a running run is cancelled through its token).
+    /// Cancel a paused run in the store (a running run is cancelled through its
+    /// [`RunOptions::cancel`] token). A finished run is returned as it is.
     pub async fn cancel(&self, run_id: RunId) -> Result<Option<RunResult>, EngineError> {
-        run::cancel_paused(self.inner.clone(), run_id).await
+        driver::cancel_paused(self.inner.clone(), run_id).await
     }
 
-    /// The latest stored result of a run.
+    /// The latest stored result of a run. A paused run past `limits.wait_timeout` is
+    /// ended here (`on_limit`, `stopped_by: wait_timeout`).
     pub async fn get(&self, run_id: RunId) -> Result<Option<RunResult>, EngineError> {
-        Ok(self.inner.store.load(run_id).await?.map(|cp| result_of(&cp)))
+        driver::get(self.inner.clone(), run_id).await
     }
 
     /// Wait until a run reaches a terminal status (or `timeout` passes), polling the
-    /// store every `poll`. Returns the latest result.
+    /// store every `poll` unless it notifies changes. Returns the latest result.
     pub async fn wait(
         &self,
         run_id: RunId,
@@ -262,6 +337,56 @@ impl Engine {
     }
 }
 
+/// The events of one run, and its result once it ends.
+pub struct RunStream {
+    pub run_id: RunId,
+    events: mpsc::UnboundedReceiver<EventEnvelope>,
+    task: Option<JoinHandle<Result<RunResult, EngineError>>>,
+    cancel: CancellationToken,
+}
+
+impl RunStream {
+    fn spawn<F, Fut>(mut opts: RunOptions, f: F) -> RunStream
+    where
+        F: FnOnce(RunOptions) -> Fut,
+        Fut: std::future::Future<Output = Result<RunResult, EngineError>> + Send + 'static,
+    {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let user = opts.events.take();
+        opts.events = Some(Arc::new(move |e: EventEnvelope| {
+            if let Some(u) = &user {
+                u(e.clone());
+            }
+            let _ = tx.send(e);
+        }));
+        let run_id = *opts.run_id.get_or_insert_with(RunId::new);
+        let cancel = opts.cancel.get_or_insert_with(CancellationToken::new).clone();
+        let task = tokio::spawn(f(opts));
+        RunStream { run_id, events: rx, task: Some(task), cancel }
+    }
+
+    /// The next event; `None` after `run_ended`.
+    pub async fn next(&mut self) -> Option<EventEnvelope> {
+        self.events.recv().await
+    }
+
+    /// Stop the run (`stopped_by: cancelled`).
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    /// Wait for the run's result (events not yet read are dropped).
+    pub async fn result(mut self) -> Result<RunResult, EngineError> {
+        match self.task.take() {
+            Some(t) => match t.await {
+                Ok(r) => r,
+                Err(e) => Err(EngineError::Store(StoreError::Io(format!("run task failed: {e}")))),
+            },
+            None => Err(EngineError::Store(StoreError::Io("result already taken".into()))),
+        }
+    }
+}
+
 /// The `RunResult` a checkpoint stands for.
 pub fn result_of(cp: &Checkpoint) -> RunResult {
     if let Some(r) = &cp.result {
@@ -277,18 +402,10 @@ pub fn result_of(cp: &Checkpoint) -> RunResult {
         error: None,
         meta: RunMeta {
             steps: cp.steps_executed,
-            visits: cp.visits.clone(),
+            runs: cp.runs.clone(),
             active_time_ms: cp.active_time_ms,
             usage: cp.usage.clone(),
             stopped_by: None,
         },
     }
 }
-
-/// The ask key of an ask raised in a branch (or the main flow).
-pub fn ask_key(id: &AskId, branch: Option<u32>) -> String {
-    AskKey::new(id.clone(), branch).to_string()
-}
-
-#[cfg(test)]
-mod tests;
