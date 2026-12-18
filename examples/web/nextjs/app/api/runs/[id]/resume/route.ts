@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Answer a paused run in the worker: `{ answers: { "decide.on.ask": "Approve" } }`.
+ * Answer a paused run in the worker: `{ answers: { decide: "approve" } }`.
  * 400 invalid answer, 404 unknown run, 409 not paused (or another process resumed it first).
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {

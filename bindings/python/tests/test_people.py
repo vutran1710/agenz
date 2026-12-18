@@ -31,7 +31,6 @@ WHO = [
     (ASK_MODERATOR, {}, "moderator", "paused"),
     (ASK_MODERATOR, {"moderator": "approve"}, "moderator", "completed"),
     (ASK_MODERATOR, {"moderator": Defer()}, "moderator", "paused"),
-    (ASK_MODERATOR, {"user": "approve"}, "moderator", "paused"),
     (ASK_CUSTOMER, {"customer": "approve"}, "customer", "completed"),
     (ASK_CUSTOMER, {"customer": Defer()}, "customer", "paused"),
 ]
@@ -42,7 +41,6 @@ WHO_IDS = [
     "moderator-nobody-answers",
     "moderator-answered",
     "moderator-defers",
-    "moderator-only-user-registered",
     "app-person-answered",
     "app-person-defers",
 ]
@@ -75,14 +73,15 @@ async def test_who_answers(write, mode: str, src: str, replies: dict[str, Any], 
     assert r2.status == "completed" and r2.output == "reject"
 
 
-# (names the app registers person handlers for, the ones the check reports)
+# (names the app registers person handlers for, the ones the check reports). The agent
+# has an `ask:` block, so it has no implicit `user` either.
 UNKNOWN = [
-    (["user"], []),
+    (["user"], ["user"]),
     (["moderator"], []),
-    (["user", "moderator"], []),
+    (["user", "moderator"], ["user"]),
     (["modrator"], ["modrator"]),
     (["caller"], ["caller"]),  # the implicit person's old name
-    (["zed", "user", "modrator"], ["modrator", "zed"]),
+    (["zed", "user", "modrator"], ["modrator", "user", "zed"]),
 ]
 UNKNOWN_IDS = ["user", "declared", "user-and-declared", "typo", "old-implicit-name", "several"]
 
@@ -141,7 +140,7 @@ def test_the_person_decorator_defaults_to_the_function_name(write) -> None:
 CHANNELS = [
     ("check", {}, ["oncall (slack)"], [], None),
     ("first-run", {}, ["oncall (slack)"], [], None),
-    ("up-front", {"user": "approve"}, ["oncall (slack)"], [], None),
+    ("up-front", {"user": "approve"}, ["oncall (slack)"], ["user"], None),
     ("up-front", {"oncal": "approve"}, ["oncall (slack)"], ["oncal"], None),
     ("check", {"oncall": "approve"}, [], [], "completed"),
     ("up-front", {"oncall": "approve"}, [], [], "completed"),

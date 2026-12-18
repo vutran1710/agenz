@@ -3,9 +3,9 @@
 
 import { describe, expect, test } from "vitest";
 
-import type { Answer, AskRequest, CallContext, ChatRequest, ChatResponse, PersonFn, RunResult, StateView } from "../index.js";
+import type { Answer, AskRequest, CallContext, ChatRequest, ChatResponse, PersonFn, RunResult, StateView, ToolOptions } from "../index.js";
 import { files } from "./files.js";
-import { sdk, sleep } from "./helpers.js";
+import { sdk, sleep, writeAgent } from "./helpers.js";
 
 const { agent, Defer } = sdk;
 
@@ -457,6 +457,56 @@ describe("custom gateways", () => {
     // A prompt step without `returns:` gives text.
     expect(r.output).toBe("hello");
     expect(r.meta.usage).toEqual(usage);
+  });
+
+  // What the model is told about a tool: the file's `description:` and `input:` win, and
+  // what the app registers fills whichever the file leaves out.
+  const fileSchema = {
+    type: "object",
+    properties: { invoice_id: { type: "string" } },
+    required: ["invoice_id"],
+    additionalProperties: false,
+  };
+  const codeSchema = { type: "object", properties: { id: { type: "integer" } } };
+  const fromApp = { description: "From the app", inputSchema: codeSchema };
+  test.each<{ name: string; inFile: string; inCode?: ToolOptions; description?: string; schema: object }>([
+    { name: "neither", inFile: " {}", schema: { type: "object" } },
+    { name: "only the app", inFile: " {}", inCode: fromApp, description: "From the app", schema: codeSchema },
+    { name: "the file's description", inFile: "\n    description: Find an invoice", inCode: fromApp, description: "Find an invoice", schema: codeSchema },
+    { name: "the file's input", inFile: "\n    input: InvoiceLookup", inCode: fromApp, description: "From the app", schema: fileSchema },
+    {
+      name: "both from the file",
+      inFile: "\n    description: Find an invoice\n    input: InvoiceLookup",
+      inCode: fromApp,
+      description: "Find an invoice",
+      schema: fileSchema,
+    },
+  ])("the model sees the tool as described by $name", async ({ name, inFile, inCode, description, schema }) => {
+    const file = writeAgent(
+      `tool-spec-${name.replace(/\W+/g, "-")}`,
+      `
+name: tool-spec
+types:
+  InvoiceLookup: { invoice_id: text }
+gateways:
+  internal: { type: custom }
+models:
+  main: { use: house-model, via: internal, retries: 0 }
+tools:
+  lookup_invoice:${inFile}
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+    tools: [lookup_invoice]
+`,
+    );
+    const seen: ChatRequest["tools"] = [];
+    // Registered after loading: callbacks passed to `agent()` are checked at once.
+    const a = await agent(file);
+    a.llm("internal", (req) => (seen.push(...req.tools), "ok"));
+    a.tool("lookup_invoice", () => ({}), inCode);
+    expect(await a.run("x")).toMatchObject({ status: "completed" });
+    expect(seen).toEqual([{ name: "lookup_invoice", ...(description === undefined ? {} : { description }), inputSchema: schema }]);
   });
 
   test("the model's tool calls go to the app's tools", async () => {

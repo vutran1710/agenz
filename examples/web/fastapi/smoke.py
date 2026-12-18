@@ -35,8 +35,8 @@ import httpx
 
 HERE = Path(__file__).resolve().parent
 WORKERS = 3
-ASK = "decide.on.ask"
-APPROVE = {ASK: "Approve"}
+ASK = "decide"
+APPROVE = {ASK: "approve"}
 
 
 class CheckFailed(Exception):
@@ -256,13 +256,13 @@ class Smoke:
     async def c_reject(self) -> str:
         s = await self.start("A-2", "Refund please")
         run_id = s["result"]["run_id"]
-        code, body = await self.resume(run_id, {ASK: {"Reject": {"reason": "already shipped"}}})
+        code, body = await self.resume(run_id, {ASK: {"reject": {"reason": "already shipped"}}})
         expect(code == 200, f"resume -> {code} {body}")
         res = body["result"]
         expect(res["status"] == "completed", f"status {res['status']}: {res}")
         want = {"reply": "Sorry, no refund: already shipped", "refunded": False}
         expect(res["output"] == want, f"output {res['output']} != {want}")
-        expect(res["meta"]["visits"].get("refund", 0) == 0, f"visited refund: {res['meta']['visits']}")
+        expect(res["meta"]["runs"].get("refund", 0) == 0, f"ran refund: {res['meta']['runs']}")
         expect(not self.refunds_for(run_id), f"refund issued for a rejected run: {self.refunds_for(run_id)}")
         return f"completed with {res['output']}"
 
@@ -394,7 +394,7 @@ class Smoke:
         expect(types and types[0] == "run_started", f"first event: {types[:1]}")
         expect(types[-1] == "run_ended", f"last event: {types[-1:]}")
         started = [ev["step"] for t, ev in events if t == "step_started"]
-        expect(all(s in started for s in ("lookup", "draft", "decide")), f"step_started for {started}")
+        expect(all(s in started for s in ("order", "draft", "decide")), f"step_started for {started}")
         asks = [ev["request"]["key"] for t, ev in events if t == "ask_pending"]
         expect(asks == [ASK], f"ask_pending: {asks}")
         result = events[-1][1]["result"]
@@ -406,7 +406,7 @@ class Smoke:
     async def g_invalid_answer(self) -> str:
         s = await self.start("A-4", "Big refund")
         run_id = s["result"]["run_id"]
-        for bad in ({ASK: "Maybe"}, {ASK: {"Reject": {}}}, {"nope.ask": "Approve"}):
+        for bad in ({ASK: "maybe"}, {ASK: {"reject": {}}}, {"nope": "approve"}):
             code, body = await self.resume(run_id, bad)
             expect(code == 400 and body["error"] == "invalid_answer", f"resume {bad} -> {code} {body}")
             code, body = await self.call("GET", f"/runs/{run_id}")

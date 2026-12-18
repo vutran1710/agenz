@@ -1,4 +1,4 @@
-// The host side of refund-desk.agenz.yaml: its tools and its `custom` model, and how
+// The app side of refund-desk.agent.yaml: its tools and its `custom` model, and how
 // to open the agent on the shared sqlite store. Used by the worker process
 // (agent-worker.mjs) and by scripts/resume-run.mjs, which resumes runs from yet another
 // process. Plain Node ESM, not bundled by Next.
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { agent, AgentError } from "agenz";
 
 export const AGENT_FILE = path.resolve(
-  process.env.AGENZ_AGENT_FILE ?? fileURLToPath(new URL("../../agents/refund-desk.agenz.yaml", import.meta.url)),
+  process.env.AGENZ_AGENT_FILE ?? fileURLToPath(new URL("../../agents/refund-desk.agent.yaml", import.meta.url)),
 );
 
 /** The sqlite file every process shares (`AGENZ_RUNS_DB`, default `./runs.db`). */

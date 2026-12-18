@@ -150,36 +150,6 @@ str_id!(
     AskId
 );
 
-/// An ask raised in a specific branch of a fork. Displays as `<ask_id>` or `<ask_id>#<branch>`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AskKey {
-    pub ask: AskId,
-    pub branch: Option<u32>,
-}
-
-impl AskKey {
-    pub fn new(ask: AskId, branch: Option<u32>) -> Self {
-        AskKey { ask, branch }
-    }
-    pub fn parse(s: &str) -> Self {
-        if let Some((a, b)) = s.rsplit_once('#')
-            && let Ok(n) = b.parse::<u32>()
-        {
-            return AskKey { ask: AskId::new(a), branch: Some(n) };
-        }
-        AskKey { ask: AskId::new(s), branch: None }
-    }
-}
-
-impl fmt::Display for AskKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.branch {
-            Some(b) => write!(f, "{}#{}", self.ask, b),
-            None => write!(f, "{}", self.ask),
-        }
-    }
-}
-
 /// Digest of a compiled program: `sha256:<hex>`.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(transparent)]
@@ -224,16 +194,6 @@ mod tests {
         let back: RunId = serde_json::from_str(&s).unwrap();
         assert_eq!(id, back);
         assert_eq!(id.as_uuid().get_version_num(), 7);
-    }
-
-    #[rstest]
-    #[case::with_branch("send.input.body.ask#3", "send.input.body.ask", Some(3))]
-    #[case::without_branch("handle.on.ask", "handle.on.ask", None)]
-    fn ask_key_parse(#[case] input: &str, #[case] ask: &str, #[case] branch: Option<u32>) {
-        let k = AskKey::parse(input);
-        assert_eq!(k.ask.as_str(), ask);
-        assert_eq!(k.branch, branch);
-        assert_eq!(k.to_string(), input);
     }
 
     #[rstest]

@@ -1,7 +1,7 @@
 # Agenz in Next.js, from a worker process
 
 A smoke test for Agenz's Node binding (`bindings/node`) inside a Next.js app (App
-Router, Next 16, Node.js runtime). It runs [`refund-desk`](../agents/refund-desk.agenz.yaml):
+Router, Next 16, Node.js runtime). It runs [`refund-desk`](../agents/refund-desk.agent.yaml):
 look up an order, draft a reply with a `custom` model, then ask a person whether to
 refund. The ask defers, so every run pauses until someone answers it.
 
@@ -49,9 +49,9 @@ removes it at the end. On failure it also prints the `next start` output.
 | Check | What it proves |
 | --- | --- |
 | a | `/api/health`: the worker pid differs from the Next pid, both are alive, and the worker's parent is the Next server |
-| b | `POST /api/runs` pauses at `decide.on.ask`, executed by the worker; resuming with `Approve` completes with `refunded: true` and one refund |
+| b | `POST /api/runs` pauses at `decide`, executed by the worker; resuming with `approve` completes with `refunded: true` and one refund |
 | c | `GET /api/runs/[id]`, read in the Next process, returns the same final result as the resume (and the same via `?via=worker`); `?wait=1` on a paused run returns `paused` after 1 s |
-| d | `{ Reject: { reason } }` completes with `Sorry, no refund: <reason>` and no refund |
+| d | `{ reject: { reason } }` completes with `Sorry, no refund: <reason>` and no refund |
 | e | 4 concurrent resumes of one paused run: exactly one `200`, three `409 NotPaused`, one refund |
 | e2 | a resume through Next races one from a separate Node process: exactly one wins, and that process issued the only refund |
 | f | a separate Node process resumes a run the worker started; a `?wait=20` blocked in the Next process returns `completed` as soon as it does |
@@ -76,11 +76,11 @@ curl -s localhost:3000/api/health
 curl -s -XPOST localhost:3000/api/runs -H 'content-type: application/json' \
   -d '{"order_id":"A-1","message":"I was charged twice"}'
 curl -s -XPOST localhost:3000/api/runs/<runId>/resume -H 'content-type: application/json' \
-  -d '{"answers":{"decide.on.ask":"Approve"}}'
+  -d '{"answers":{"decide":"approve"}}'
 curl -s "localhost:3000/api/runs/<runId>?wait=5"
 curl -sN -XPOST localhost:3000/api/runs/stream -H 'content-type: application/json' \
   -d '{"order_id":"A-2","message":"Refund please"}'
-AGENZ_RUNS_DB=$PWD/runs.db node scripts/resume-run.mjs <runId> '{"decide.on.ask":{"Reject":{"reason":"no"}}}'
+AGENZ_RUNS_DB=$PWD/runs.db node scripts/resume-run.mjs <runId> '{"decide":{"reject":{"reason":"no"}}}'
 ```
 
 The fake orders are `A-1`, `A-2` and `A-3`; any other id fails the run at `lookup`.
@@ -94,7 +94,7 @@ The fake orders are `A-1`, `A-2` and `A-3`; any other id fails the run at `looku
 | `POST /api/runs/stream` | SSE: one `event: <type>` per run event; pids in `x-next-pid` and `x-worker-pid` |
 
 Environment: `AGENZ_RUNS_DB` (the sqlite file, default `./runs.db`),
-`AGENZ_AGENT_FILE` (default `../agents/refund-desk.agenz.yaml`),
+`AGENZ_AGENT_FILE` (default `../agents/refund-desk.agent.yaml`),
 `AGENZ_WORKER_SCRIPT` (default `./worker/agent-worker.mjs`).
 
 ## How it fits together

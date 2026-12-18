@@ -357,6 +357,60 @@ async def test_custom_gateway_with_tool_rounds(write, mode: str) -> None:
     assert looked_up == ["A-1"]
 
 
+# What the model is told about a tool: the file's `description:` and `input:` win, and
+# what the app registers fills whichever the file leaves out.
+TOOL_FILE_PARTS = {
+    "nothing": "",
+    "description": "\n    description: Find an order",
+    "input": "\n    input: OrderQuery",
+    "both": "\n    description: Find an order\n    input: OrderQuery",
+}
+FILE_SCHEMA = {
+    "type": "object",
+    "properties": {"order_id": {"type": "string"}},
+    "required": ["order_id"],
+    "additionalProperties": False,
+}
+CODE_SCHEMA = {"type": "object", "properties": {"id": {"type": "integer"}}}
+# With neither, the schema comes from the function's parameters (`lambda order_id: ...`).
+INFERRED = {"type": "object", "properties": {"order_id": {}}, "required": ["order_id"], "additionalProperties": False}
+
+
+@pytest.mark.parametrize(
+    ("in_file", "in_code", "description", "schema"),
+    [
+        ("nothing", {}, None, INFERRED),
+        ("nothing", {"description": "From the app", "input_schema": CODE_SCHEMA}, "From the app", CODE_SCHEMA),
+        ("description", {"description": "From the app", "input_schema": CODE_SCHEMA}, "Find an order", CODE_SCHEMA),
+        ("input", {"description": "From the app", "input_schema": CODE_SCHEMA}, "From the app", FILE_SCHEMA),
+        ("both", {"description": "From the app", "input_schema": CODE_SCHEMA}, "Find an order", FILE_SCHEMA),
+    ],
+    ids=["neither", "code-only", "file-description", "file-input", "file-both"],
+)
+async def test_the_model_sees_the_tool_described_by_the_file_then_the_app(
+    write, in_file: str, in_code: dict[str, Any], description: str | None, schema: dict[str, Any]
+) -> None:
+    src = LLM_TOOLS.replace("  lookup_order:\n    input: OrderQuery", "  lookup_order:" + TOOL_FILE_PARTS[in_file])
+    if in_file == "nothing":
+        src = src.replace("  lookup_order:", "  lookup_order: {}")
+    seen: list[dict[str, Any]] = []
+
+    def proxy(request: dict) -> str:
+        seen.extend(request["tools"])
+        return "ok"
+
+    # Registered after loading: callbacks passed to `agent()` are checked at once.
+    a = agenz.agent(write("tool-spec", src))
+    a.llm("internal")(proxy)
+    a.tool("lookup_order", **in_code)(lambda order_id: {})
+    r = await a.run("A-1")
+    assert r.status == "completed", r
+    (tool,) = seen
+    assert tool["name"] == "lookup_order"
+    assert tool.get("description") == description
+    assert tool["input_schema"] == schema
+
+
 class _Status(Exception):
     def __init__(self, status_code: int) -> None:
         super().__init__(f"HTTP {status_code}")

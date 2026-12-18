@@ -10,20 +10,25 @@ the Python package, the npm packages and the Rust crates share one version.
 The first release of Agenz v1, as specified in
 [`docs/spec/agenz-v1.md`](docs/spec/agenz-v1.md).
 
-- **Agent file format v1.** Typed state with reducers and sum types; `$` expressions and
-  templates; step kinds `llm`, `classify`, `match`, `tool`, `custom`, `parallel`, `map`
-  and `end`; call and return; bounded loops; limits and timeouts; questions for people,
-  `ask(...)` for the run's caller and `ask:<name>(...)` for people declared under
-  `humans:` (answered in code with `ask(name, fn)`, through a channel, or by pausing the
-  run); channels: `http` built in (`url` plus `requests`-style extras, retried) and
-  plugins for any other kind, written in Python, TypeScript or Rust; prompts inline or in a `prompts:` directory of
-  `<step>.md` files; checkpoints in memory (the default) or sqlite (`agenz.db` unless a
-  path is given); and every validation rule, reported together when a file is loaded.
+- **Agent file format v1.** An agent is a `*.agent.yaml` file, or a folder with
+  `agent.yaml`. A run takes text (`$input`) plus optional facts from the app
+  (`$context`) and returns its last step's result. Steps run in the order written; each
+  does one thing (`prompt`, `classify`, `tool`, `ask`, `run` for a handler in the app,
+  `return`, or a `match:` that only routes) and keeps its result under its own name, or
+  under `save:`. `next:` picks the next step, branches with `next: [a, b]`, and joins
+  with `wait:`. Shapes are named under `types:`; state fields under `state:` have
+  reducers. `$` expressions and `{{ }}` templates are checked when the file loads.
+  People are listed under `ask:` (`http` with a `url` and `requests`-style extras,
+  retried; `pause`; answered in code; or a plugin kind written in Python, TypeScript or
+  Rust); a file without `ask:` can ask its `user`. Prompts are inline or in a `prompts/`
+  folder of `<step>.md` files. Tools come from the app, a command, an HTTP endpoint or
+  an MCP server. Checkpoints are in memory by default, or sqlite (`agenz.db` unless a
+  path is given). Every validation rule is reported together when a file loads.
 - **Rust.** The engine on Tokio, the facade crate `agenz`, and model gateways for
   OpenAI-compatible APIs, Anthropic, OpenRouter and Cloudflare AI Gateway, with retries
   and fallbacks.
-- **CLI.** `agenz`, with `validate`, `graph`, `run`, `resume`, `test`, `schema`,
-  `codegen` and `serve`. Mocked tests run on a virtual clock. OpenTelemetry traces are
+- **CLI.** `agenz`, with `init`, `validate`, `graph`, `run`, `resume`, `test`, `schema`,
+  `codegen`, `migrate` and `serve`. Tests are `*.test.yaml` files. Mocked tests run on a virtual clock. OpenTelemetry traces are
   exported over OTLP.
 - **Server.** `agenz serve`: REST with server-sent events, AG-UI 1.0 and A2A v1.0.
   Also API key and JWT auth, admission control, Prometheus metrics, and tools as HTTP

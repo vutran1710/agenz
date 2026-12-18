@@ -15,7 +15,7 @@ const H: &str = "name: t\nmodel: anthropic/claude-haiku-5-5\n";
 #[case::folder_file("agent.yaml", true)]
 #[case::bare_suffix(".agent.yaml", false)]
 #[case::plain_yaml("support.yaml", false)]
-#[case::test_file("support.agenz-test.yaml", false)]
+#[case::test_file("support.test.yaml", false)]
 fn agent_file_names(#[case] name: &str, #[case] expected: bool) {
     assert_eq!(is_agent_file(name), expected);
 }

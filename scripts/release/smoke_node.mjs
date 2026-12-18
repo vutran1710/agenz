@@ -2,7 +2,7 @@
 // The release workflow runs it on every platform: against the freshly built addon,
 // then against the packed tarballs installed into an empty project.
 //
-//   node scripts/release/smoke_node.mjs path/to/refund-desk.agenz.yaml [package]
+//   node scripts/release/smoke_node.mjs path/to/refund-desk.agent.yaml [package]
 //
 // `package` defaults to `agenz`, resolved from the current directory; pass a
 // path (e.g. bindings/node) to load a package folder. Two agent instances on one sqlite
@@ -44,21 +44,21 @@ async function build() {
 try {
   const [first, second] = [await build(), await build()];
 
-  const paused = await first.run({ order_id: "A-1", message: "I was charged twice" });
+  const paused = await first.run("I was charged twice", { context: { order_id: "A-1" } });
   assert.equal(paused.status, "paused");
   const key = paused.pending[0].key;
-  assert.equal(key, "decide.on.ask");
+  assert.equal(key, "decide");
 
-  const done = await second.resume(paused.runId, { [key]: "Approve" });
+  const done = await second.resume(paused.runId, { [key]: "approve" });
   assert.equal(done.status, "completed");
   assert.deepEqual(done.output, { reply: "We are on it.", refunded: true });
   assert.deepEqual(refunds, [paused.runId]);
 
-  await assert.rejects(first.resume(paused.runId, { [key]: "Approve" }), (e) => e instanceof AgentError && e.code === "NotPaused");
+  await assert.rejects(first.resume(paused.runId, { [key]: "approve" }), (e) => e instanceof AgentError && e.code === "NotPaused");
   assert.equal((await first.get(paused.runId)).status, "completed");
 
   const events = [];
-  for await (const ev of second.stream({ order_id: "A-2", message: "hi" })) events.push(ev.type);
+  for await (const ev of second.stream("hi", { context: { order_id: "A-2" } })) events.push(ev.type);
   assert.equal(events[0], "run_started");
   assert.equal(events.at(-1), "run_ended");
 

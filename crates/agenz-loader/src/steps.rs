@@ -1080,10 +1080,7 @@ impl<'a, 's> Pass2<'a, 's> {
                     }
                     match p.as_str() {
                         Some(t) => {
-                            match self.prompts.expand(t, &join(path, "prompt"), &join(path, "prompt"), self.d, 0) {
-                                Some(t) => (t, None),
-                                None => return None,
-                            }
+                            (self.prompts.expand(t, &join(path, "prompt"), &join(path, "prompt"), self.d, 0)?, None)
                         }
                         None => {
                             self.d.at(DiagCode::Parse, &join(path, "prompt"), p, "`prompt` is the instruction text");

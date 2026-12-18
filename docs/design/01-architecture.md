@@ -59,46 +59,46 @@ Modules are listed top (may import below) to bottom. No module cycles (`cargo-mo
 `ids` (RunId v7, StepId, AskId, Digest) · `duration` (`500ms`…`7d`) · `json` (canonical JSON,
 number helpers) · `types` (`Ty`, `TypeDef`, `TypeTable`, type-checking a JSON value against a
 `Ty`) · `reducer` (`FieldType`, laws, `combine`) · `schema` (`Ty` → JSON Schema) ·
-`program` (`Program`, `Step`, `StepKind`, `Target`, `ValueExpr`, limits, gateways, models,
-tool contracts, ask declarations) · `chat` (`ChatRequest`, `ChatResponse`, `Message`, `Part`,
-`Caps`, `Usage`) · `ask` (`AskRequest`, `Choice`, `SelectMode`, answers) · `event`
+`program` (`Program`, `Step`, `Action`, `Next`, `Target`, `Wait`, `OnError`, people and
+channels, tools, gateways, models, limits) · `chat` (`ChatRequest`, `ChatResponse`, `Message`,
+`Part`, `Caps`, `Usage`) · `ask` (`AskRequest`, `AskKind`, `Choice`, `Pick`, answers) · `event`
 (`Event`, `EventEnvelope`) · `result` (`RunStatus`, `RunResult`, `RunMeta`, `StopReason`) ·
-`checkpoint` (`Checkpoint`, `Cursor`, `ForkState`, `BranchState`) · `patch` (`StatePatch`,
-`Write`) · `error` (`ErrorKind`, `RunError`, `EvalError`, `HostError`, `GatewayError`,
-`StoreError`) · `diag` (`Diagnostic`, `DiagCode`, `Level`, `Span`).
+`checkpoint` (`Checkpoint`, `Thread`, `Branch`) · `patch` (state writes) · `error`
+(`ErrorKind`, `RunError`, `EvalError`, `HostError`, `GatewayError`, `StoreError`) · `diag`
+(`Diagnostic`, `DiagCode`, `Level`, `Span`).
 
 **agenz-ports**
 `cx` (`Cx`, `TraceContext`, cancellation helpers) · `llm` (`LlmAdapter`, `TokenSink`) ·
-`host` (`Host`, `HumanReply`, `Registry`, `StateView`) · `store` (`CheckpointStore`,
-`RunSummary`) · `clock` (`Clock`, `SystemClock`).
+`host` (`Host`, `HumanReply`, `Registry`, `StateView`) · `channel` (`HumanChannel`, the
+plugin interface for people) · `store` (`CheckpointStore`, `RunSummary`) · `clock`
+(`Clock`, `SystemClock`).
 
 **agenz-expr**
-`lexer` → `ast` → `parser` (CEL subset with native `$ref` tokens) → `ask` (extracts
-`ask(...)` calls from expression text before CEL parsing) → `check` (type checker against
-`TypeEnv`, flow narrowing for sum-type payloads) → `eval` (evaluator over
-`serde_json::Value`, stdlib functions) → `template` (minijinja env, `$` rewrite, filters
-`json`/`yaml`/`bullet`, undeclared-variable check) → `compiled` (`Compiled` table:
-`ExprId` → checked AST, `TemplateId` → template).
+`lexer` → `ast` → `parser` (CEL subset with native `$ref` tokens) → `ask` (extracts inline
+`ask.<person>(...)` calls from expression text before parsing) → `check` (type checker
+against the scope's types) → `eval` (evaluator over `serde_json::Value`, built-in
+functions; a missing path is `EvalError::Missing`, D-68) → `time` (RFC 3339 timestamps) →
+`template` (minijinja environment, `$` rewrite, filters, undeclared-name check).
 
 **agenz-loader**
-`yaml` (saphyr marked tree → `Node` with path + span) → `raw` (raw document model, unknown
-key detection) → `types` (type syntax parser `list<T>`, `map<K,R>`, `T?`, sum/record
-declarations; resolution; recursion check) → `env` (`$env.X` / `??` config substitution
-through an injected env lookup) → `steps` (step parsing per kind, targets) → `graph`
-(step graph, SCCs, reachability, call/return analysis, branch regions) → `flow`
-(narrowing + map-binding dataflow) → `typing` (expressions, templates, inputs, outputs,
-tool contracts, write compatibility) → `rules` (one function per `DiagCode`) → `digest`
-→ `mermaid` → `lib` (`load(source, LoadOptions) -> Result<Loaded, LoadErrors>`).
+`yaml` (saphyr marked tree → `Node` with path + span) → `env` (`$env.X` substitution in
+config through an injected lookup) → `types` (type words `text`, `list of T`, `T?`, names
+from `types:`; the `types:` and `state:` blocks) → `decls` (gateways, models, people under
+`ask:`, tools, limits, checkpoints) → `prompts` (the `prompts:` folder or map) → `steps`
+(each step's action, result type, `save:`, asks, values and `next:`) → `graph`
+(reachability, cycles, joins, what each branch may write, how runs end) → `diags`
+(diagnostics with positions) → `mermaid` → `lib` (`load(source, LoadOptions) ->
+Result<Loaded, LoadErrors>`).
 
-**agenz-engine**
-`state` (typed state store, apply writes through reducers, branch overlays) → `scope`
-(builds the evaluation scope: state, `$input`, `$run`, `$env`, branch locals) → `limits`
-(step/run/wall deadlines, max_steps, visit counting) → `llm` (prompt assembly, tool-use
-loop, structured output parsing, retry + fallback + Retry-After) → `ask` (ask phase,
-putting each ask to whoever answers it, answer validation) → `steps/*` (one module per step kind) → `fork`
-(`parallel`/`map`: JoinSet, semaphore, snapshots, buffered writes, joins, per-branch
-pause) → `run` (main loop, cursor, call stack, checkpoints, events, spans) → `api`
-(`Engine`, `RunOptions`, `start`/`resume`/`cancel`/`get`/`wait`).
+**agenz-engine** (semantics: `07-execution.md`)
+`state` (writes through each field's reducer) → `scope` (what `$name` resolves to for one
+thread's step: state, `$input`, `$context`, `$run`, `$env`) → `llm` (prompt assembly,
+tool-use loop, structured output, classification, retries and fallback) → `ask` (building
+`AskRequest`s, checking answers) → `step` (one step's action on one thread, as a task,
+under the step's timeout) → `flow` (where a thread goes after a step: `next:` targets and
+cases) → `driver` (owns the checkpoint and moves the threads: starts branches, waits,
+merges, pauses, checkpoints, events) → `lib` (`Engine`, `RunOptions`,
+`start`/`resume`/`cancel`/`get`/`wait`).
 
 **agenz (facade)**
 `env` (process env lookup) · `files` (read agent files, globbing for the server) ·
@@ -137,55 +137,27 @@ detach/cancel), `metrics`.
    get / wait ─────────────────────────► CheckpointStore ──► RunResult
 ```
 
-### 3.1 The run loop (sequential part)
+### 3.1 Threads and steps
 
-```
-loop:
-  check run deadlines (active, wall), cancellation, max_steps
-  match cursor
-    At { step, stack }:
-      if step.loop and visits[step] == max_visits → follow loop.on_limit
-      visits[step] += 1; steps_executed += 1
-      ask phase: for each ask in the step (declaration order):
-          answered? use it : save checkpoint, ask `to` (caller or a declared person) → Answer | Defer
-          any Defer → save checkpoint (status paused, pending asks) → return Paused
-      execute step under min(step deadline, run deadline) with Cx
-          → StepOutcome { value, writes, next }
-      apply writes through reducers (type-checked), emit state_updated
-      clear this step's answers; follow `next` (step | end | return | call)
-      checkpoint (non-memory stores)
-    Fork { .. }: run/continue the fork (3.2)
-  terminal → build RunResult, save terminal checkpoint, emit run_ended
-```
+`07-execution.md` is the full description; in short:
 
-Every side effect of a step happens after its asks are answered, so re-executing a step
-on resume is safe (asks are evaluated first, from stored answers).
-
-### 3.2 Parallel and map
-
-A fork is a cursor state, not a Rust stack frame, so it can be checkpointed:
-
-```
-Fork { step, stack, kind, snapshot, branches: [BranchState { status, at, stack,
-       writes (buffered), locals (map `as` binding), answers, result, error }] }
-```
-
-* Branches run as child tasks in a `JoinSet`, bounded by a semaphore
-  (`max_concurrency`, default 4 for map, unbounded for parallel).
-* A branch reads `snapshot ⊕ own buffered writes`; it never sees siblings.
-* A branch ends on `return` with an empty branch stack or on a step without `next`.
-* Join policies (`all`, `first`, `at_least n`) and error policies (`fail_fast`,
-  `collect`) decide when to cancel siblings; cancellation is via child
-  `CancellationToken`s.
-* A branch that hits an unanswered `ask` with `Defer` becomes `Paused`; the join waits.
-  When every branch is either finished or paused (≥1 paused) the run pauses with all
-  pending asks; on resume only paused branches continue.
-* On join, buffered writes are merged into state in branch order through reducers; the
-  group's results (body/branch result values) are written to `output` in input order.
+* A run is a set of threads. Thread 0 is the main flow; `next: [a, b]` starts one thread
+  per target. A thread moves through named steps, one at a time.
+* Before a step runs, its thread waits for the branches whose results the step reads
+  (`wait: all` by default, or `first`), and merges what they delivered.
+* The step's own asks come first: answered from stored answers, by a handler, a channel
+  or a plugin, or the run pauses with every pending ask. Side effects happen only after
+  the asks are answered, so running a step again on resume is safe.
+* The action runs under `min(step timeout, run deadline)`. Its result is saved under the
+  step's name (or `save:`) through the field's reducer, and the thread follows `next:`.
+* The run ends when the main thread reaches the end; branches still running past it are
+  cancelled after a grace period. The result is the last step's result.
+* A checkpoint (`Checkpoint { threads, branches, state, answers, runs }`) is saved at
+  every pause and at the end, and after each step for durable stores.
 
 ### 3.3 Model calls
 
-`llm`/`classify` steps → model alias → ordered targets `[primary, fallback...]`. For each
+`prompt` steps (and `classify`) → model name → ordered targets `[primary, fallback...]`. For each
 target: up to `retry.attempts + 1` attempts with per-attempt timeout; retry on timeout,
 429, 5xx, connection errors; honor `Retry-After` (capped by remaining step time);
 exponential or fixed backoff. All within the step deadline. Tool calls requested by the
@@ -196,7 +168,7 @@ Usage accumulates into run meta and span attributes.
 
 Every pause and terminal status is persisted. `resume` loads the checkpoint, verifies the
 program digest (or `allow_upgrade` compatibility), validates answers against the pending
-`AskRequest`s, then re-enters the run loop at the cursor; `save` is compare-and-set on
+`AskRequest`s (keyed by step name), then moves the paused threads on; `save` is compare-and-set on
 `version`, so two workers cannot resume one run. `get` reads the stored `RunResult`;
 `wait` polls the store (500 ms default) or uses `CheckpointStore::watch` when available.
 
@@ -213,10 +185,10 @@ program digest (or `allow_upgrade` compatibility), validates answers against the
 ## 5. Error and diagnostics model
 
 * Load time: `LoadErrors { diagnostics: Vec<Diagnostic> }` — every failure at once, each
-  with `code`, `level`, `message`, YAML `path` (e.g. `steps.route.cases.tech`) and `span`
+  with `code`, `level`, `message`, YAML `path` (e.g. `steps.route.next.tech`) and `span`
   (line, column, byte offset, length).
 * Registration (facade): `RegistrationError { missing_tools, missing_handlers,
-  missing_adapters, unknown_humans, signature_conflicts }`.
+  missing_gateways, missing_people, missing_channels, unknown_people }`.
 * Run time: a failed run carries `RunError { kind, message, step }`; `kind` is one of
   `eval`, `host`, `gateway`, `timeout`, `limit`, `cancelled`, `invalid_output`,
   `invalid_answer`, `store`, `internal`.
@@ -232,7 +204,7 @@ bindings/node/             napi-rs project (agenz-node crate + TS wrapper, index
 schema/agenz-v1.schema.json   JSON Schema of the agent file format (a copy of
                                 crates/agenz/schema/, which the crate embeds)
 conformance/agents/        conformance agents
-conformance/tests/         *.agenz-test.yaml
+conformance/tests/         *.test.yaml
 examples/                  example agents
 docs/design/               this design
 docs/plan.md               implementation plan

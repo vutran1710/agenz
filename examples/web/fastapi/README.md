@@ -1,6 +1,6 @@
 # FastAPI smoke test (Python binding)
 
-A FastAPI app that hosts the `refund-desk` agent (`../agents/refund-desk.agenz.yaml`)
+A FastAPI app that hosts the `refund-desk` agent (`../agents/refund-desk.agent.yaml`)
 under `uvicorn --workers 3`, plus `smoke.py`, a script that drives it over HTTP and checks
 the deployment modes the spec promises for the `sqlite` checkpoint store:
 
@@ -63,7 +63,7 @@ To try the app by hand:
 ```bash
 AGENZ_RUNS_DB=/tmp/refund-desk/runs.db .venv/bin/uvicorn app:app --workers 3   # the db's folder must exist
 curl -s localhost:8000/runs -H 'content-type: application/json' -d '{"order_id": "A-1", "message": "Charged twice"}'
-curl -s localhost:8000/runs/<run_id>/resume -H 'content-type: application/json' -d '{"answers": {"decide.on.ask": "Approve"}}'
+curl -s localhost:8000/runs/<run_id>/resume -H 'content-type: application/json' -d '{"answers": {"decide": "approve"}}'
 ```
 
 ## Endpoints

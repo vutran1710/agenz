@@ -21,8 +21,8 @@ import { isDeepStrictEqual } from "node:util";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NEXT_BIN = path.join(HERE, "node_modules", "next", "dist", "bin", "next");
 const RESUME_SCRIPT = path.join(HERE, "scripts", "resume-run.mjs");
-const ASK = "decide.on.ask";
-const APPROVE = { [ASK]: "Approve" };
+const ASK = "decide";
+const APPROVE = { [ASK]: "approve" };
 const skipBuild = process.argv.includes("--skip-build");
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "agenz-nextjs-smoke-"));
@@ -258,7 +258,7 @@ async function main() {
     return r.body;
   });
 
-  const approved = await check("b", "a run pauses at decide.on.ask in the worker; Approve completes it with refunded: true", async () => {
+  const approved = await check("b", "a run pauses at decide in the worker; approve completes it with refunded: true", async () => {
     const s = await startRun("A-1", "I was charged twice");
     assert(s.nextPid === nextPid && s.workerPid !== nextPid, `pids: ${show({ nextPid: s.nextPid, workerPid: s.workerPid })}`);
     if (health) assert(s.workerPid === health.workerPid, `ran in ${s.workerPid}, not the worker ${health.workerPid}`);
@@ -296,10 +296,10 @@ async function main() {
     paused.push(runId);
   });
 
-  await check("d", "Reject completes with the reject reply and no refund", async () => {
+  await check("d", "reject completes with the reject reply and no refund", async () => {
     const s = await startRun("A-2", "Refund please");
     const runId = s.result.runId;
-    const r = await resume(runId, { [ASK]: { Reject: { reason: "already shipped" } } });
+    const r = await resume(runId, { [ASK]: { reject: { reason: "already shipped" } } });
     assert(r.status === 200, `resume: ${r.status} ${r.text}`);
     const { result } = r.body;
     assert(result.status === "completed", `status: ${show(result)}`);
@@ -368,7 +368,7 @@ async function main() {
     assert(lines.length === 1 && lines[0].pid === json.pid, `refunds: ${show(lines)}`);
   });
 
-  await check("g", "SSE relays the worker's events: run_started, step_started lookup/draft/decide, ask_pending, run_ended", async () => {
+  await check("g", "SSE relays the worker's events: run_started, step_started order/draft/decide, ask_pending, run_ended", async () => {
     const res = await fetch(`${base}/api/runs/stream`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -387,7 +387,7 @@ async function main() {
     assert(types.at(-1) === "run_ended", `last event ${types.at(-1)}`);
     assert(events.every((e) => e.data?.type === e.event), "an event's data.type differs from its SSE event name");
     const steps = events.filter((e) => e.event === "step_started").map((e) => e.data.step);
-    for (const step of ["lookup", "draft", "decide"]) assert(steps.includes(step), `no step_started ${step}: ${show(steps)}`);
+    for (const step of ["order", "draft", "decide"]) assert(steps.includes(step), `no step_started ${step}: ${show(steps)}`);
     const ask = events.find((e) => e.event === "ask_pending");
     assert(ask?.data.request.key === ASK, `ask_pending: ${show(ask)}`);
     const end = events.at(-1).data.result;
@@ -398,9 +398,9 @@ async function main() {
   await check("h", "an invalid answer is 400 and the run stays paused; unknown run 404; finished run 409", async () => {
     const s = await startRun("A-2", "Bad answers");
     const runId = s.result.runId;
-    const bad = await resume(runId, { [ASK]: "Maybe" });
-    assert(bad.status === 400 && bad.body.error.code === "InvalidAnswer", `"Maybe": ${bad.status} ${bad.text}`);
-    const badKey = await resume(runId, { "no.such.ask": "Approve" });
+    const bad = await resume(runId, { [ASK]: "maybe" });
+    assert(bad.status === 400 && bad.body.error.code === "InvalidAnswer", `"maybe": ${bad.status} ${bad.text}`);
+    const badKey = await resume(runId, { nope: "approve" });
     assert(badKey.status === 400 && badKey.body.error.code === "InvalidAnswer", `bad key: ${badKey.status} ${badKey.text}`);
     const g = await http("GET", `/api/runs/${runId}`);
     assert(g.body.result.status === "paused" && g.body.result.pending[0]?.key === ASK, `after: ${show(g.body.result)}`);

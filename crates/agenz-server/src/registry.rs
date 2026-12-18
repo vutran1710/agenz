@@ -328,7 +328,7 @@ mod tests {
     #[case::named("support.agent.yaml", true)]
     #[case::plain_yaml("support.yaml", false)]
     #[case::test_file("escalates.test.yaml", false)]
-    #[case::server_config("server.agenz.yaml", false)]
+    #[case::server_config("server.yaml", false)]
     #[case::agent_yml("agent.yml", false)]
     fn agent_file_names(#[case] path: &str, #[case] want: bool) {
         assert_eq!(is_agent_file(Path::new(path)), want);

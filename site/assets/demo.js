@@ -166,7 +166,8 @@
     for (const c of request.choices) {
       const branch = String(c.value).toLowerCase();
       if (!D[branch]) continue;
-      const b = el("button", `choice ${branch}`, c.label);
+      const label = c.label === c.value ? c.label.charAt(0).toUpperCase() + c.label.slice(1) : c.label;
+      const b = el("button", `choice ${branch}`, label);
       b.type = "button";
       b.setAttribute("aria-pressed", "false");
       b.addEventListener("click", () => choose(branch));
@@ -246,7 +247,7 @@
     send.disabled = true;
     reset();
     await sleep(reduce ? 0 : 500);
-    await typeMessage(D.input.message);
+    await typeMessage(D.input);
     await sleep(reduce ? 150 : 450);
 
     send.classList.add("pressed");
@@ -254,8 +255,8 @@
     send.classList.remove("pressed");
     field.classList.remove("active", "has-text");
     typed.textContent = "";
-    chat.append(el("li", "msg customer", D.input.message));
-    line("app", `desk.stream(${fmt(D.input, 21)})`, "call");
+    chat.append(el("li", "msg customer", D.input));
+    line("app", `desk.stream(${fmt(D.input, 21)}, context=${fmt(D.context)})`, "call");
     setWorking(true);
     await sleep(HOLD.call);
 
@@ -266,8 +267,8 @@
     }
     card.startCountdown();
     const branch = await card.picked;
-    const answer = D[branch].find((e) => e.type === "state_updated" && e.field === "decision")?.value;
-    card.answered(answer?.Reject ? `Rejected: ${answer.Reject.reason}.` : "Approved.");
+    const answer = D[branch].find((e) => e.type === "state_updated" && e.field === state.ask.step)?.value;
+    card.answered(answer?.reject ? `Rejected: ${answer.reject.reason}.` : "Approved.");
     stops.decide.classList.remove("waiting");
     note.classList.remove("show");
     note.textContent = NOTE;
@@ -284,7 +285,7 @@
 
   if (reduce) {
     // No autoplay: the message is ready and Send starts the run.
-    typed.textContent = D.input.message;
+    typed.textContent = D.input;
     field.classList.add("has-text");
     send.disabled = false;
     form.addEventListener("submit", () => { if (!send.disabled) play(); });

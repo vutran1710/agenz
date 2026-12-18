@@ -30,9 +30,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 import agenz
-from agenz import CallContext, InvalidAnswerError, InvalidInputError, NotPausedError, RunNotFoundError
+from agenz import CallContext, InvalidAnswerError, NotPausedError, RunNotFoundError
 
-AGENT_FILE = Path(__file__).resolve().parent.parent / "agents" / "refund-desk.agenz.yaml"
+AGENT_FILE = Path(__file__).resolve().parent.parent / "agents" / "refund-desk.agent.yaml"
 
 ORDERS: dict[str, dict[str, Any]] = {
     "A-1": {"status": "paid", "amount": 40},
@@ -66,7 +66,7 @@ _PROMPT = re.compile(
 
 
 def build_agent() -> agenz.Agent:
-    """Load the agent on the shared sqlite store and register the host callbacks."""
+    """Load the agent on the shared sqlite store and register the app's callbacks."""
     # `sqlite://` + an absolute path = `sqlite:///abs/path/runs.db`.
     a = agenz.agent(AGENT_FILE, checkpoints=f"sqlite://{db_path()}")
 
@@ -74,7 +74,7 @@ def build_agent() -> agenz.Agent:
     async def lookup_order(order_id: str, ctx: CallContext) -> dict[str, Any]:
         order = ORDERS.get(order_id)
         if order is None:
-            raise LookupError(f"no order {order_id}")  # fails the `lookup` step
+            raise LookupError(f"no order {order_id}")  # fails the `order` step
         _append("lookups.log", {"run_id": ctx.run_id, "order_id": order_id, "pid": os.getpid()})
         return dict(order)
 
@@ -119,7 +119,7 @@ def _job_main(order_id: str, message: str, conn: Any) -> None:
 async def _job(order_id: str, message: str, conn: Any) -> None:
     sent = False
     try:
-        stream = build_agent().stream(order_id=order_id, message=message)
+        stream = build_agent().stream(message, context={"order_id": order_id})
         async for _ev in stream:
             if not sent:  # the run id is known once the stream has started
                 conn.send({"run_id": stream.run_id, "pid": os.getpid(), "ppid": os.getppid()})
@@ -187,8 +187,9 @@ async def health(request: Request) -> dict[str, Any]:
 @app.post("/runs")
 async def start_run(body: RunIn, request: Request) -> Any:
     try:
-        r = await _agent(request).run(order_id=body.order_id, message=body.message)
-    except InvalidInputError as e:
+        # The customer's message is the run's text; the order id is a fact the app knows.
+        r = await _agent(request).run(body.message, context={"order_id": body.order_id})
+    except TypeError as e:
         return _error(400, "invalid_input", str(e))
     return _ok(r)
 
@@ -244,11 +245,8 @@ async def get_run(run_id: str, request: Request, wait: float | None = None) -> A
 @app.post("/runs/stream")
 async def stream_run(body: RunIn, request: Request) -> Any:
     """Server-sent events: one `event: <type>` per run event; the last is `run_ended`."""
-    stream = _agent(request).stream(order_id=body.order_id, message=body.message)
-    try:
-        first = await stream.__anext__()  # errors that prevent the start surface here
-    except InvalidInputError as e:
-        return _error(400, "invalid_input", str(e))
+    stream = _agent(request).stream(body.message, context={"order_id": body.order_id})
+    first = await stream.__anext__()
 
     def sse(ev: dict[str, Any]) -> str:
         return f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n"
@@ -287,5 +285,5 @@ async def start_job(body: RunIn, request: Request) -> Any:
     jobs.add(entry)
     entry[1].add_done_callback(lambda _t: jobs.discard(entry))
     if "error" in msg:
-        return _error(400 if "InvalidInput" in msg["error"] else 500, "job_failed", msg["error"])
+        return _error(500, "job_failed", msg["error"])
     return {"pid": os.getpid(), "run_id": msg["run_id"], "job_pid": msg["pid"], "job_ppid": msg["ppid"]}

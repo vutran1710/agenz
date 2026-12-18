@@ -34,7 +34,7 @@ pub fn bold(s: &str) -> String {
 /// Render a diagnostic with a source excerpt:
 ///
 /// ```text
-/// support.agenz.yaml:12:7: error[UnknownStep] steps.route.cases.tech: ...
+/// support.agent.yaml:12:7: error[UnknownStep] steps.route.next.tech: ...
 ///    12 |       tech: tech_support
 ///       |             ^^^^^^^^^^^^
 /// ```

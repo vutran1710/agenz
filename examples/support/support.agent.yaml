@@ -96,4 +96,4 @@ steps:
     return: { reply: We passed your message to the right team., tag: escalated }
 
   unsure:
-    return: { reply: Could you tell us a bit more?, tag: needs_info }
+    return: { reply: "Could you tell us a bit more?", tag: needs_info }

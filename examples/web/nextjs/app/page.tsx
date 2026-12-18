@@ -95,10 +95,10 @@ export default function Home() {
           {ask && (
             <div>
               <p>{ask.question}</p>
-              <button disabled={busy} onClick={() => answer("Approve")}>
+              <button disabled={busy} onClick={() => answer("approve")}>
                 Approve
               </button>{" "}
-              <button disabled={busy} onClick={() => answer({ Reject: { reason } })}>
+              <button disabled={busy} onClick={() => answer({ reject: { reason } })}>
                 Reject
               </button>{" "}
               <input value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason" />

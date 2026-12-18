@@ -1,5 +1,5 @@
 // The Agenz worker process. lib/agent-worker.ts starts it with `child_process.fork`;
-// it owns the agent and its host callbacks and serves the Next server over IPC.
+// it owns the agent and the app's callbacks and serves the Next server over IPC.
 //
 // Parent -> worker:  { id, op, args }
 //   op: ping | run | resume | get | wait | stream | cancel
@@ -35,14 +35,17 @@ function send(message) {
   }
 }
 
+/** The customer's message is the run's text; the order id is a fact the app knows. */
+const asRun = ({ order_id, message }) => [message, { context: { order_id } }];
+
 const ops = {
   ping: async (a) => ({ pid: process.pid, agent: a.name }),
-  run: (a, { input }) => a.run(input),
+  run: (a, { input }) => a.run(...asRun(input)),
   resume: (a, { runId, answers }) => a.resume(runId, answers),
   get: (a, { runId }) => a.get(runId),
-  wait: (a, { runId, timeoutMs }) => a.wait(runId, timeoutMs == null ? {} : { timeoutMs }),
+  wait: (a, { runId, timeoutMs }) => a.wait(runId, timeoutMs == null ? {} : { timeout: timeoutMs / 1000 }),
   async stream(a, { input }, id) {
-    const events = a.stream(input);
+    const events = a.stream(...asRun(input));
     streams.set(id, events);
     try {
       for await (const event of events) send({ id, type: "event", event });

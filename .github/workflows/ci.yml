@@ -43,7 +43,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p agenz-cli
       - run: target/debug/agenz test conformance/ examples/
-      - run: target/debug/agenz validate conformance/agents/*.agenz.yaml --lenient-env
+      - run: target/debug/agenz validate conformance/agents/*.agent.yaml conformance/agents/*/ --lenient-env
 
   python:
     name: Python binding
@@ -68,6 +68,8 @@ jobs:
           . .venv/bin/activate
           maturin develop
           pytest -q
+      - name: Agent files match the JSON Schema
+        run: uv run --no-project --with jsonschema --with pyyaml python scripts/check_schema.py
       - name: Website demo matches the engine
         # The landing page plays back recorded events; fail if the engine now emits others.
         run: bindings/python/.venv/bin/python site/record_demo.py --check

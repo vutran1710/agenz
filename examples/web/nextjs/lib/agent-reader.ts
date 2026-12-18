@@ -15,7 +15,7 @@ const holder = globalThis as typeof globalThis & { [KEY]?: Promise<Agent> };
 export function agentFile(): string {
   return path.resolve(
     /* turbopackIgnore: true */ process.env.AGENZ_AGENT_FILE ??
-      path.join(process.cwd(), "..", "agents", "refund-desk.agenz.yaml"),
+      path.join(process.cwd(), "..", "agents", "refund-desk.agent.yaml"),
   );
 }
 

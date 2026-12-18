@@ -353,8 +353,9 @@ def agent(
       the file's `checkpoints` block (memory if none).
     - `env`: the variables `$env.X` reads (only these; default: the process environment).
     - `tools`, `handlers`, `people`, `llms`: register callbacks up front (`people`:
-      person handlers by name, `"user"` or a name in the `ask:` block; `llms`: custom
-      gateways by name); when any is given the registration check runs immediately.
+      person handlers by name, a name in the `ask:` block, or `"user"` when the file has
+      no `ask:` block; `llms`: custom gateways by name); when any is given the
+      registration check runs immediately.
     - `channels`: channel plugins (see `Channel`), registered up front like the above.
     - `poll_interval`: how often `wait` polls the store, in seconds (default 0.5).
 

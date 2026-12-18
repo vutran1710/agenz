@@ -33,7 +33,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  AGENT_FILE: examples/web/agents/refund-desk.agenz.yaml
+  AGENT_FILE: examples/web/agents/refund-desk.agent.yaml
 
 defaults:
   run:

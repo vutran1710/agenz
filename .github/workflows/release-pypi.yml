@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AGENT_FILE: examples/web/agents/refund-desk.agenz.yaml
+  AGENT_FILE: examples/web/agents/refund-desk.agent.yaml
 
 defaults:
   run:

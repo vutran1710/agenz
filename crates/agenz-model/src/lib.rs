@@ -27,7 +27,7 @@ pub use diag::{DiagCode, Diagnostic, Level, LoadErrors, Span};
 pub use duration::Dur;
 pub use error::{ErrorKind, EvalError, GatewayError, HostError, RunError, StoreError};
 pub use event::{Event, EventEnvelope};
-pub use ids::{AskId, AskKey, Digest, RunId, StepId};
+pub use ids::{AskId, Digest, RunId, StepId};
 pub use patch::{StatePatch, Write};
 pub use program::*;
 pub use reducer::{FieldType, NumTy};

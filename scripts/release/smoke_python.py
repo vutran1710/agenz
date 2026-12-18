@@ -2,7 +2,7 @@
 source) outside the repo's test suite. The release workflow runs it on every platform,
 from a directory where only the installed package is importable.
 
-    python scripts/release/smoke_python.py path/to/refund-desk.agenz.yaml
+    python scripts/release/smoke_python.py path/to/refund-desk.agent.yaml
 
 Two agent instances on one sqlite store stand in for two processes: one runs to the
 approval ask, the other resumes; a duplicate resume is refused; the refund runs once.
@@ -44,25 +44,25 @@ async def main(agent_file: Path) -> None:
         refunds: list[str] = []
         first, second = build(agent_file, db, refunds), build(agent_file, db, refunds)
 
-        paused = await first.run(order_id="A-1", message="I was charged twice")
+        paused = await first.run("I was charged twice", context={"order_id": "A-1"})
         assert paused.status == "paused", paused
         key = paused.pending[0].key
-        assert key == "decide.on.ask", key
+        assert key == "decide", key
 
-        done = await second.resume(paused.run_id, {key: "Approve"})
+        done = await second.resume(paused.run_id, {key: "approve"})
         assert done.status == "completed", done
         assert done.output == {"reply": "We are on it.", "refunded": True}, done.output
         assert refunds == [paused.run_id], refunds
 
         try:
-            await first.resume(paused.run_id, {key: "Approve"})
+            await first.resume(paused.run_id, {key: "approve"})
         except agenz.NotPausedError:
             pass
         else:
             raise AssertionError("a second resume of a finished run must fail")
         assert (await first.get(paused.run_id)).status == "completed"
 
-        events = [e["type"] async for e in second.stream(order_id="A-2", message="hi")]
+        events = [e["type"] async for e in second.stream("hi", context={"order_id": "A-2"})]
         assert events[0] == "run_started" and events[-1] == "run_ended", events
 
     print(f"agenz {getattr(agenz, '__version__', '?')} ok on {sys.platform}")

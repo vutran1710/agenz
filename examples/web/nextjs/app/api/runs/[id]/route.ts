@@ -34,7 +34,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     }
 
     const agent = await reader();
-    const result = timeoutMs === null ? await agent.get(id) : await agent.wait(id, { timeoutMs });
+    const result = timeoutMs === null ? await agent.get(id) : await agent.wait(id, { timeout: timeoutMs / 1000 });
     if (!result) return json({ error: { code: "UnknownRun", message: `no run ${id}` }, nextPid: process.pid }, 404);
     return json({ nextPid: process.pid, readBy: "next", result });
   } catch (e) {
