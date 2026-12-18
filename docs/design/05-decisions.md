@@ -494,3 +494,11 @@ into a list field adds each item, so per-item work is one step that returns a li
 `choices:` take a type word or a type name; every record and choice shape is defined
 once under `types:`. `choices:` is a type name or `yes/no`; the inline
 `ask.<person>("q", $list)` still takes its choices from a `$` expression.
+
+**D-68. A missing path is a step error.** As the spec says: reading a key a value does
+not have (`$invoice.amount` on a tool result without `amount`) fails the step with an
+`eval` error naming the path, and `on_error` decides. An unset field and a missing
+`$context` key read as empty; `has()` and `first_of()` probe without failing; a choice
+not picked reads as false; a missing value in `check:` fails the check; in templates an
+`{% if %}` test of a missing path is false and printing one fails. The user agreed
+(2026-12-18); it replaces the "reads as null" rule first written in 07-execution.md.

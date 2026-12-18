@@ -16,10 +16,18 @@ Names an expression or template can read:
 | --- | --- |
 | `$input` | The run's input text |
 | `$context.k` | `context["k"]`; a missing key reads as null |
-| `$field`, `$field.a.b` | A state field as this thread sees it; a missing field or path reads as null |
+| `$field`, `$field.a.b` | A state field as this thread sees it; an unset field reads as null, a missing path is a step error (below) |
 | `$run.id`, `$run.steps`, `$run.runs.<step>` | Run id, step runs so far, runs of one step |
 | `$env.X` | Environment variable (also resolved at load when a config value is exactly `$env.X`) |
 | `$_` | Inside a `check:` rule: the value checked |
+
+**Missing paths.** Reading a key that a value does not have (`$invoice.amount` when
+the tool returned `{"id": "inv_1"}`), or a key of null or of a non-object, is a step
+error of kind `eval` that names the step and the path; the step's `on_error` decides.
+Three things never fail: `has(...)` (false), `first_of(...)` (skips it), and a choice
+that was not picked (`$refund.partial` is false/null). In `check:` a missing value fails
+the check (kind `check`). In templates, printing a missing path is the same step error,
+while testing one in `{% if %}` is false; an unset field prints as empty text.
 
 A choice value is `"approve"` (a choice without fields) or `{"partial": {"amount": 40}}`.
 `$refund.partial` is the choice's fields when that choice was picked (`true` for a
