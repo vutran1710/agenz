@@ -16,12 +16,16 @@ the Python package, the npm packages and the Rust crates share one version.
     `$run.input` (in its prompt, `with:`, question or prompt file), and a ready-made step
     there needs `from: $run.input`. `agenz validate` catches the cases where the types
     differ; read the others.
-  - A `tool` step with no `with:` sends `$input` when the tool declares `input:`.
+  - A `tool` step with no `with:` sends `$input` when the tool's `input:` has a required
+    field; a tool whose input has no required field is still sent `{}`.
   - `type: reply` takes `from:` (default `$input`).
-  - A step where parallel branches meet cannot read `$input`: new load error `JoinInput`.
+  - A step where parallel branches meet, and any step it passes its empty input on to,
+    cannot read `$input`: new load error `JoinInput`.
+  - Runs paused by 0.2 resume with `$input` as what the user typed, as before.
 - **`say:` tells a person something without waiting**: `say: <person>` and a `message:`
   template. The result is the message; the step passes on what it received. The run's
-  stream gets a `said` event (AG-UI: a `CUSTOM` event `agenz.said`); `http` people get a
+  stream gets a `said` event once the message is delivered (AG-UI: a `CUSTOM` event
+  `agenz.said`); `http` people get a
   POST of `{"type": "say", ...}`; a channel plugin may implement `say(person, request)`
   (Rust `HumanChannel::say`, Python and Node plugins). Mocked runs reach no channel.
 - **`type: classify` never asks.** Classification is the model's own decision: one model

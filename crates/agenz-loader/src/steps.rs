@@ -1178,7 +1178,11 @@ impl<'a, 's> Pass2<'a, 's> {
                     return None;
                 };
                 let known = self.tool_ref(&name, t, &join(path, "tool"));
-                let declared = known && self.tools.get(&name).is_some_and(|t| t.input.is_some());
+                // A tool whose input has no required fields is sent `{}` without `with:`.
+                let declared = known
+                    && self.tools.get(&name).and_then(|t| t.input.as_ref()).is_some_and(|input| {
+                        !misfits(self.types, &Ty::record(Vec::<(String, Ty)>::new()), input).is_empty()
+                    });
                 let with = match n.get("with") {
                     Some(w) => match self.value(w, &join(path, "with"), id, "with") {
                         Some((v, ty)) => Some((v, ty, w)),
@@ -1187,7 +1191,7 @@ impl<'a, 's> Pass2<'a, 's> {
                             None
                         }
                     },
-                    // No `with:`: a tool that takes input is sent what the step received.
+                    // No `with:`: a tool that needs input is sent what the step received.
                     None if declared => self
                         .expr("$input", n, &join(path, "with"))
                         .map(|e| (ValueExpr::Expr(e), self.env.input.clone(), n)),

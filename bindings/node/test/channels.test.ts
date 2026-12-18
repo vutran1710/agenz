@@ -273,6 +273,10 @@ describe("channel registration", () => {
       name: "a check that is not a function",
       act: async () => (await agent(files.tools)).channel({ kind: "slack", ask: () => 1, check: "yes" } as never),
     },
+    {
+      name: "a say that is not a function",
+      act: async () => (await agent(files.tools)).channel({ kind: "slack", ask: () => 1, say: "hi" } as never),
+    },
     { name: "a kind without ask", act: async () => (await agent(files.tools)).channel("slack", undefined as never) },
     { name: "a plugin that is not an object", act: async () => (await agent(files.tools)).channel(null as never) },
     { name: "a channels option that is not a list", act: () => agent(files.tools, { channels: { kind: "slack" } as never }) },

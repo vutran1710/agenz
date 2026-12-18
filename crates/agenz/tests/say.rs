@@ -120,15 +120,17 @@ async fn a_say_step_passes_its_input_on() {
     assert_eq!(r.output, Some(json!({"got": "A-1", "said": "Order A-1 is refunded."})), "{r:?}");
 }
 
-/// `http`: one POST of the message; a status that is not 2xx fails the step.
+/// `http`: one POST of the message; a status that is not 2xx fails the step, and the
+/// run shows no `said` event for a message that was not delivered.
 #[rstest]
-#[case::delivered(200, RunStatus::Completed)]
-#[case::refused(404, RunStatus::Failed)]
+#[case::delivered(200, RunStatus::Completed, 1)]
+#[case::refused(404, RunStatus::Failed, 0)]
 #[tokio::test]
-async fn http_people_get_a_post(#[case] status: u16, #[case] expect: RunStatus) {
+async fn http_people_get_a_post(#[case] status: u16, #[case] expect: RunStatus, #[case] events: usize) {
     let (seen, url) = lead(status).await;
-    let (_, r) = said(builder(&source("lead", ""), &url, Arc::default())).await;
+    let (said_events, r) = said(builder(&source("lead", ""), &url, Arc::default())).await;
     assert_eq!(r.status, expect, "{r:?}");
+    assert_eq!(said_events.len(), events, "{said_events:?}");
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     let b = &seen[0];

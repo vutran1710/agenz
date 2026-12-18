@@ -77,6 +77,18 @@ steps:
     with: { got: $input }
 "#;
 
+/// A first step skipped by `on_error: skip` passes on what the user typed.
+const SKIP_FIRST: &str = r#"
+steps:
+  broken:
+    tool: lookup
+    with: { order_id: bad }
+    on_error: skip
+  show:
+    tool: echo
+    with: { got: $input }
+"#;
+
 fn host(head: &str, steps: &str, calls: Calls, store: Option<Checkpoints>) -> agenz::Agent {
     let src = format!("{head}{steps}");
     let mut b = AgentBuilder::from_source(&src, None).env_map(std::iter::empty());
@@ -111,6 +123,7 @@ fn calls_to(calls: &Calls, tool: &str) -> Vec<Value> {
 #[case::branch_a_gets_the_fork_output(BRANCHES, "echo", json!({ "got": { "order_id": "A-1" } }))]
 #[case::branch_b_gets_the_fork_output(BRANCHES, "echo2", json!({ "got": { "order_id": "A-1" } }))]
 #[case::skipped_step_passes_its_input_on(SKIP, "echo", json!({ "got": { "order_id": "A-1" } }))]
+#[case::skipped_first_step_passes_the_text_on(SKIP_FIRST, "echo", json!({ "got": "refund A-1" }))]
 #[tokio::test]
 async fn steps_receive_what_the_step_before_passed_on(
     #[case] steps: &str,
@@ -146,4 +159,48 @@ async fn a_resumed_step_receives_the_same_input() {
     let done = host(&head, TOOL_DEFAULT, calls.clone(), store()).resume(paused.run_id, answer).await.unwrap();
     assert_eq!(done.status, RunStatus::Completed, "{done:?}");
     assert_eq!(calls_to(&calls, "lookup"), vec![json!({ "order_id": "A-1" })]);
+}
+
+/// A run paused by an older version has no `input` on its threads: a resumed step reads
+/// `$input` as it did then, as what the user typed.
+#[tokio::test]
+async fn a_run_paused_before_pipelines_resumes_with_the_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let uri = format!("sqlite://{}", dir.path().join("runs.db").display());
+    let open = || agenz::stores::open_uri(&uri).unwrap();
+    let head = MAKE.replace("echo: {}", "echo: { confirm: user }");
+    let steps = "\nsteps:\n  first:\n    tool: make\n  second:\n    tool: echo\n    with: { got: $input }\n";
+    let calls: Calls = Arc::default();
+    let paused = host(&head, steps, calls.clone(), Some(Checkpoints::Store(open()))).run("refund A-1").await.unwrap();
+    assert_eq!(paused.status, RunStatus::Paused, "{paused:?}");
+    // What an older version saved: threads without `input`.
+    let store = open();
+    let mut cp = store.load(paused.run_id).await.unwrap().unwrap();
+    let was = cp.version;
+    for t in &mut cp.threads {
+        t.input = None;
+    }
+    cp.version += 1;
+    store.save(&cp, Some(was)).await.unwrap();
+    let answer: Map<String, Value> = [(paused.pending[0].key.clone(), json!(true))].into_iter().collect();
+    let done = host(&head, steps, calls.clone(), Some(Checkpoints::Store(open())))
+        .resume(paused.run_id, answer)
+        .await
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Completed, "{done:?}");
+    assert_eq!(calls_to(&calls, "echo"), vec![json!({ "got": "refund A-1" })]);
+}
+
+/// A tool whose input has no required fields, with no `with:`, is sent `{}` as before
+/// pipelines: what the step received would rarely fit it.
+#[tokio::test]
+async fn a_tool_that_needs_nothing_gets_an_empty_record() {
+    let head = MAKE
+        .replace("Lookup: { order_id: text }", "Lookup: { order_id: text }\n  Opts: { limit: number? }")
+        .replace("echo: {}", "echo: { input: Opts }");
+    let steps = "\nsteps:\n  first:\n    tool: make\n  list:\n    tool: echo\n";
+    let calls: Calls = Arc::default();
+    let done = host(&head, steps, calls.clone(), None).run("refund A-1").await.unwrap();
+    assert_eq!(done.status, RunStatus::Completed, "{done:?}");
+    assert_eq!(calls_to(&calls, "echo"), vec![json!({})]);
 }

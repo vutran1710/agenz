@@ -43,10 +43,8 @@ fn block(out: &mut String, heading: &str, text: &str) {
 fn ready(p: &Program, s: &Step, r: &ReadyAction, out: &mut String) {
     let kind = r.kind.kind();
     let _ = writeln!(out, "step {}: type {}", s.id, kind.as_str());
-    if !matches!(r.kind, Ready::Reply { .. }) {
-        let from = src(&r.from);
-        setting(out, "from", &from, from == "$input");
-    }
+    let from = src(&r.from);
+    setting(out, "from", &from, from == "$input");
     let model_default = p.models.keys().next().is_some_and(|m| *m == r.model);
     setting(out, "model", &r.model, model_default);
     let mut asks: Vec<&AskId> = vec![];

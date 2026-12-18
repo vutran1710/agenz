@@ -37,7 +37,9 @@ value). The main thread starts with the run's text. When a step completes, the t
 `guard` and `say`; the text for an own-words answer (`{"other": "..."}`) to an `ask`
 with `allow_other`; its result for every other step. `on_error: skip` and an
 `on_error:`/`on_max:` target keep the step's input. A fork hands its output to every
-branch; a join reads no `$input` (`JoinInput`, checked at load). The loader types
+branch; a join receives `null`, so neither it nor a step it passes that on to reads
+`$input` (`JoinInput`, checked at load). The main thread starts with the run's text; a
+thread saved before 0.3.0 has no `input` and reads the run's text. The loader types
 `$input` per step from the steps that lead into it (`flow_in.rs`): the type they pass on
 when they agree, otherwise untyped.
 

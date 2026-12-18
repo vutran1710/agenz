@@ -164,7 +164,7 @@ function toChannel(plugin: unknown, ask: unknown): Api.Channel {
     throw new TypeError("channel(plugin) takes the plugin alone; channel(kind, ask) takes the kind first");
   }
   if (typeof plugin !== "object" || plugin === null) {
-    throw new TypeError("a channel is a plugin object { kind, ask, check? }, or channel(kind, ask)");
+    throw new TypeError("a channel is a plugin object { kind, ask, check?, say? }, or channel(kind, ask)");
   }
   const p = plugin as Partial<Api.Channel>;
   if (typeof p.kind !== "string" || !KIND.test(p.kind)) {
@@ -174,6 +174,9 @@ function toChannel(plugin: unknown, ask: unknown): Api.Channel {
   if (typeof p.ask !== "function") throw new TypeError(`channel \`${p.kind}\`: ask must be a function`);
   if (p.check !== undefined && typeof p.check !== "function") {
     throw new TypeError(`channel \`${p.kind}\`: check must be a function`);
+  }
+  if (p.say !== undefined && typeof p.say !== "function") {
+    throw new TypeError(`channel \`${p.kind}\`: say must be a function`);
   }
   return p as Api.Channel;
 }

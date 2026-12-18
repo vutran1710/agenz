@@ -19,8 +19,8 @@ pub mod yaml;
 
 use agenz_expr::{Compiled, Compiler, TypeEnv};
 use agenz_model::{
-    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, ModelDecl, Next,
-    Program, ReadyKind, Requirements, Step, StepId, Target, ToolRunner, Ty, channel_kind,
+    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, MaxRuns, ModelDecl,
+    Next, OnError, OnMax, Program, ReadyKind, Requirements, Step, StepId, Target, ToolRunner, Ty, channel_kind,
 };
 use indexmap::{IndexMap, IndexSet};
 
@@ -416,35 +416,86 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
 /// A step where parallel branches join has no single previous step, so it cannot read
 /// `$input` (`JoinInput`).
 fn join_input(steps: &IndexMap<StepId, Step>, reads: &[Reads], srcs: &[StepSrc], d: &mut Diags) {
-    let mut joins: Vec<&StepId> = vec![];
+    // Where parallel branches meet, a step has no single previous step: it receives
+    // nothing. So does every step it hands its input on to (a routing step, `say`,
+    // `classify`, `guard`, `on_error: skip`, `on_error:` and `on_max:` steps): `from[i]`
+    // names the join step `i` gets its nothing from.
+    let mut from: Vec<Option<StepId>> = vec![None; steps.len()];
+    let mut work: Vec<usize> = vec![];
     for s in steps.values() {
-        let targets: Vec<&Target> = match &s.next {
-            Next::To { target } => vec![target],
-            Next::Cases { cases } => cases.iter().map(|c| &c.target).collect(),
-            Next::Default { .. } => vec![],
-        };
-        for t in targets {
+        for t in next_targets(&s.next) {
             if let Target::Parallel { join, .. } = t
-                && !joins.contains(&join)
+                && let Some(j) = steps.get_index_of(join)
+                && from[j].is_none()
             {
-                joins.push(join);
+                from[j] = Some(join.clone());
+                work.push(j);
             }
         }
     }
-    for j in joins {
-        let Some(i) = steps.get_index_of(j) else { continue };
-        if reads.get(i).is_some_and(|r| r.input) {
-            let src = &srcs[i];
-            d.push(
-                DiagCode::JoinInput,
-                &src.path,
-                Some(src.span),
-                format!(
-                    "parallel branches meet at `{j}`, so it has no single previous step to receive `$input` from; \
-                     read the branches' results by name instead (`$a`, `$b`), or give a ready-made step `from:`"
-                ),
-            );
+    while let Some(i) = work.pop() {
+        let s = &steps[i];
+        let mut to: Vec<&StepId> = vec![];
+        let passes_input = matches!(s.action, Action::Route | Action::Say(_))
+            || matches!(&s.action, Action::Ready(r) if matches!(r.kind.kind(), ReadyKind::Classify | ReadyKind::Guard));
+        if passes_input || s.on_error == OnError::Skip {
+            if let Next::Default { to: Some(t) } = &s.next {
+                to.push(t);
+            }
+            for t in next_targets(&s.next) {
+                match t {
+                    Target::Step { step } => to.push(step),
+                    Target::Parallel { branches, .. } => to.extend(branches),
+                    Target::End => {}
+                }
+            }
         }
+        if let OnError::Goto(t) = &s.on_error {
+            to.push(t);
+        }
+        if let Some(MaxRuns { on_max: OnMax::Goto(t), .. }) = &s.max_runs {
+            to.push(t);
+        }
+        for t in to {
+            if let Some(k) = steps.get_index_of(t)
+                && from[k].is_none()
+            {
+                from[k] = from[i].clone();
+                work.push(k);
+            }
+        }
+    }
+    for (i, (id, _)) in steps.iter().enumerate() {
+        let Some(j) = &from[i] else { continue };
+        if !reads.get(i).is_some_and(|r| r.input) {
+            continue;
+        }
+        let why = if j == id {
+            format!("parallel branches meet at `{j}`, so it has no single previous step to receive `$input` from")
+        } else {
+            format!(
+                "parallel branches meet at `{j}`, which receives nothing, and the steps from there to `{id}` \
+                 pass that on, so `{id}` has no `$input`"
+            )
+        };
+        let src = &srcs[i];
+        d.push(
+            DiagCode::JoinInput,
+            &src.path,
+            Some(src.span),
+            format!(
+                "{why}; read the branches' results by name instead (`$a`, `$b`), or give a ready-made step `from:`"
+            ),
+        );
+    }
+}
+
+/// The places a `next:` can send a run, other than the step written after.
+fn next_targets(next: &Next) -> Vec<&Target> {
+    match next {
+        Next::To { target } => vec![target],
+        Next::Cases { cases } => cases.iter().map(|c| &c.target).collect(),
+        Next::Default { .. } => vec![],
     }
 }
 

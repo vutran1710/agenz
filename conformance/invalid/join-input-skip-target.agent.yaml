@@ -1,0 +1,22 @@
+# expect: JoinInput @ steps.after
+# A join skipped by `on_error: skip` passes on what it received, which is nothing.
+name: join-input
+model: anthropic/claude-haiku-5-5
+tools:
+  merge: {}
+steps:
+  start:
+    prompt: "Plan research on {{ $input }}"
+    next: [one, two]
+  one:
+    prompt: "Search the web for {{ $input }}"
+    next: meet
+  two:
+    prompt: "Search the docs for {{ $input }}"
+    next: meet
+  meet:
+    tool: merge
+    with: { a: $one, b: $two }
+    on_error: skip
+  after:
+    prompt: "Summarize {{ $input }}"

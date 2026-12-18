@@ -672,12 +672,6 @@ impl StepRun {
     /// person's channel. The result is the message.
     async fn say(&self, sa: &SayAction, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
         let message = self.sh.inner.compiled.render(sa.message.id, &self.scope(locals)).map_err(RunError::from)?;
-        self.sh.emitter.emit(Event::Said {
-            step: self.step.id.clone(),
-            branch: self.job.branch,
-            to: sa.to.clone(),
-            message: message.clone(),
-        });
         let runs = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
         let key = match self.job.branch {
             Some(b) => format!("{}#{runs}.{b}", self.step.id),
@@ -694,6 +688,13 @@ impl StepRun {
             }
             err
         })?;
+        // Only once it is delivered: a failed `say` shows as the step's error.
+        self.sh.emitter.emit(Event::Said {
+            step: self.step.id.clone(),
+            branch: self.job.branch,
+            to: sa.to.clone(),
+            message: req.message.clone(),
+        });
         Ok(Value::String(req.message))
     }
 

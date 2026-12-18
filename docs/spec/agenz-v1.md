@@ -196,8 +196,8 @@ Steps form a pipeline: each step receives one value, `$input`, and passes one va
 - An `ask` step passes on the answer; an answer in the person's own words (`allow_other`) is passed on as the text itself, while `$<step>` keeps `{other: …}`.
 - Every other step passes on its result.
 - A step skipped by `on_error: skip` passes on what it received; an `on_error:` or `on_max:` step receives what the failing step received.
-- Each branch of `next: [a, b]` receives what the forking step passed on. A join has no single previous step, so reading `$input` there is a load error (`JoinInput`): read the branches by name (`$a`, `$b`).
-- Defaults use it: a ready-made step works on `$input` unless `from:` says otherwise, and a `tool` step with no `with:` sends `$input` when the tool declares `input:`.
+- Each branch of `next: [a, b]` receives what the forking step passed on. A join has no single previous step, so it receives nothing, and so does every step it passes that on to (a routing step, `say`, `classify`, `guard`, `on_error: skip`, an `on_error:` or `on_max:` step). Reading `$input` in any of them is a load error (`JoinInput`): read the branches by name (`$a`, `$b`).
+- Defaults use it: a ready-made step works on `$input` unless `from:` says otherwise, and a `tool` step with no `with:` sends `$input` when the tool's `input:` has a required field. A tool whose input has no required field is sent `{}`.
 - `$input` is typed: after `type: extract` it is the record, so `$input.order_id` is checked at load. When the steps that lead into a step pass on different types, `$input` there is untyped.
 ```yaml
 steps:
@@ -209,6 +209,7 @@ steps:
     returns: Order
   lookup:
     tool: find_order                  # no `with:`: sent the Order
+    next: end
   refuse:
     say: user
     message: I can't help with that.
@@ -478,7 +479,7 @@ steps:
 ```
 - `message` is required: a template, rendered when the step runs.
 - The result is the message, so a run that ends on a `say` step has the message as its output. A run may end on one or not. The step passes on what it received.
-- Delivery: always a `said` event in the run's stream. Then the person's channel: `http` POSTs `{ "type": "say", "key", "run_id", "step", "to", "message" }` with the channel's extras and retries (`Idempotency-Key: <run_id>/<key>`), and a status that is not 2xx fails the step; a channel plugin's optional `say(person, request)` gets the person and the request, and an error fails the step. For `pause`, `{}`, `cli` and the implicit `user` the event is the delivery: `agenz run` prints it, and an app shows it from the stream.
+- Delivery: the person's channel, then a `said` event in the run's stream once the message is delivered. `http` POSTs `{ "type": "say", "key", "run_id", "step", "to", "message" }` with the channel's extras and retries (`Idempotency-Key: <run_id>/<key>`), and a status that is not 2xx fails the step; a channel plugin's optional `say(person, request)` gets the person and the request, and an error fails the step. A step that fails to deliver emits no `said` event. For `pause`, `{}`, `cli` and the implicit `user` the event is the delivery: `agenz run` prints it, and an app shows it from the stream.
 - `key` is `<step>#<n>` (`<step>#<n>.<branch>` in a branch): the same on every retry of one message, different for the next message of a cycle.
 - Mocked runs (`agenz test`) reach no channel; the `said` event is still emitted.
 ## Limits and timeouts
@@ -809,7 +810,7 @@ Loading runs every check below and reports all failures at once. Each message is
 | `NestingTooDeep` | error | Parallel groups nest at most one level |
 | `ParallelOverwrite` | error | Branches never both write a field that keeps only the latest value |
 | `UnjoinedBranches` | error | The branches of `next: [a, b]` meet at a step (the join) before the run can end; a nested group meets before the outer join |
-| `JoinInput` | error | A step where parallel branches meet does not read `$input` (written, or as a ready-made step's default `from:` or a tool's default `with:`) |
+| `JoinInput` | error | A step where parallel branches meet, or a step it passes its (empty) input on to, does not read `$input` (written, or as a ready-made step's default `from:` or a tool's default `with:`) |
 | `TypeMismatch` | error | `returns`, `types`, tool `input` shapes and match patterns type-check where types are known |
 | `AskOptions` | error | `min`/`max` only with `pick: many`; `default` is a valid answer |
 | `MissingCapability` | error | `returns:` and `tools:` only on models that support them |

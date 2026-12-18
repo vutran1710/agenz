@@ -1,0 +1,22 @@
+# expect: JoinInput @ steps.out
+# `meet`, where the branches join, receives nothing, and a `say` step passes on what it
+# received: so `out`, after it, has no `$input` either.
+name: join-input
+model: anthropic/claude-haiku-5-5
+ask:
+  lead: pause
+steps:
+  start:
+    prompt: "Plan research on {{ $input }}"
+    next: [one, two]
+  one:
+    prompt: "Search the web for {{ $input }}"
+    next: meet
+  two:
+    prompt: "Search the docs for {{ $input }}"
+    next: meet
+  meet:
+    say: lead
+    message: "{{ $one }} {{ $two }}"
+  out:
+    return: { got: $input }

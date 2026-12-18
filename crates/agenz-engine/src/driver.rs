@@ -125,14 +125,11 @@ impl Driver {
         self.cp.threads.iter().find(|t| t.id == id)
     }
 
-    /// What the thread's next step receives: what the step before it passed on, or the
-    /// run's text before the main thread's first step.
+    /// What the thread's next step receives: what the step before it passed on (the
+    /// main thread starts with the run's text). A thread saved by a version before
+    /// pipelines has none: its steps read `$input` as they did then, as the run's text.
     fn input_of(&self, id: u32) -> Value {
-        match self.thread(id).and_then(|t| t.input.clone()) {
-            Some(v) => v,
-            None if id == MAIN_THREAD && self.thread(id).is_some_and(|t| t.last.is_none()) => self.sh.input.clone(),
-            None => Value::Null,
-        }
+        self.thread(id).and_then(|t| t.input.clone()).unwrap_or_else(|| self.sh.input.clone())
     }
 
     fn thread_mut(&mut self, id: u32) -> &mut Thread {
@@ -730,8 +727,8 @@ impl Driver {
     ) {
         let snapshot = self.view(id).clone();
         // Each branch receives what the forking step passed on; the join has no single
-        // previous step, so it receives nothing.
-        let passed = self.thread_mut(id).input.take();
+        // previous step, so it receives nothing (null).
+        let passed = self.thread_mut(id).input.replace(Value::Null);
         let first = self.cp.threads.iter().map(|t| t.id).max().unwrap_or(0) + 1;
         for (index, start) in branches.into_iter().enumerate() {
             let next_id = first + index as u32;
@@ -965,6 +962,7 @@ pub(crate) async fn start(inner: Arc<Inner>, input: RunInput, opts: RunOptions) 
     let p = inner.program.clone();
     let now = inner.opts.clock.now_ms();
     let run_id = opts.run_id.unwrap_or_default();
+    let text = Value::String(input.input.clone());
     let cp = Checkpoint {
         schema_version: CHECKPOINT_SCHEMA_VERSION,
         agent: AgentRef { name: p.name.clone(), version: p.version.clone(), digest: p.digest.clone() },
@@ -979,7 +977,7 @@ pub(crate) async fn start(inner: Arc<Inner>, input: RunInput, opts: RunOptions) 
             status: ThreadStatus::Running,
             at: p.steps.keys().next().cloned(),
             last: None,
-            input: None,
+            input: Some(text),
             branch: None,
             progress: None,
             error: None,
