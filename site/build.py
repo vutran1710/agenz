@@ -34,6 +34,7 @@ DOCS = [
     ("web-fastapi", "FastAPI app", "examples/web/fastapi/README.md", "Use it"),
     ("web-nextjs", "Next.js app", "examples/web/nextjs/README.md", "Use it"),
     ("web-axum", "axum app", "examples/web/axum/README.md", "Use it"),
+    ("web-chat", "Chat demo", "examples/web/chat/README.md", "Use it"),
     ("protocols", "Server and protocols", "docs/design/04-protocols.md", "Use it"),
     ("architecture", "Architecture", "docs/design/01-architecture.md", "Project"),
     ("decisions", "Design decisions", "docs/design/05-decisions.md", "Project"),

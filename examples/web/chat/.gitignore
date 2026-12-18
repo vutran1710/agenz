@@ -1,0 +1,7 @@
+/node_modules/
+/.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Written by `next dev`; not part of the demo.
+AGENTS.md

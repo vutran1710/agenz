@@ -1,0 +1,80 @@
+@import "tailwindcss";
+@plugin "daisyui" {
+  themes: false;
+}
+
+/* Agenz's tokens: white, black and one dark red; flat, no borders, no shadows. */
+@plugin "daisyui/theme" {
+  name: "agenz";
+  default: true;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f4f4f4;
+  --color-base-300: #e7e7e7;
+  --color-base-content: #000000;
+  --color-primary: #861316;
+  --color-primary-content: #ffffff;
+  --color-secondary: #5c0b0f;
+  --color-secondary-content: #ffffff;
+  --color-accent: #f6e6e7;
+  --color-accent-content: #861316;
+  --color-neutral: #000000;
+  --color-neutral-content: #ffffff;
+  --color-info: #000000;
+  --color-info-content: #ffffff;
+  --color-success: #000000;
+  --color-success-content: #ffffff;
+  --color-warning: #861316;
+  --color-warning-content: #ffffff;
+  --color-error: #5c0b0f;
+  --color-error-content: #ffffff;
+  --radius-selector: 1rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 0px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme inline {
+  --font-sans: var(--sans), sans-serif;
+  --font-mono: var(--mono), monospace;
+}
+
+/* The graph: idle steps white, the running step red, a step waiting for a person pale red. */
+.flow .node rect { fill: var(--color-base-100); transition: fill 0.35s; }
+.flow .node .name { font: 600 13px var(--font-mono); fill: var(--color-base-content); }
+.flow .node .kind { font: 10.5px var(--font-mono); fill: #6b6b6b; }
+.flow .node.done rect { fill: var(--color-base-content); }
+.flow .node.done text { fill: var(--color-base-100); }
+.flow .node.active rect { fill: var(--color-primary); animation: beat 1s infinite; }
+.flow .node.active text { fill: var(--color-primary-content); }
+.flow .node.waiting rect { fill: var(--color-accent); animation: beat 1.6s infinite; }
+.flow .node.waiting text { fill: var(--color-primary); }
+.flow .node.failed rect { fill: var(--color-secondary); }
+.flow .node.failed text { fill: #fff; }
+.flow .edge path { fill: none; stroke: #c4c4c4; stroke-width: 1.5; transition: stroke 0.35s; }
+.flow .edge.dashed path { stroke-dasharray: 4 4; }
+.flow .edge.taken path { stroke: var(--color-base-content); stroke-width: 2; }
+.flow .edge.flowing path { stroke: var(--color-primary); stroke-width: 2.5; stroke-dasharray: 7 5; animation: flow 0.6s linear infinite; }
+.flow .edge text { font: 10.5px var(--font-mono); fill: #6b6b6b; paint-order: stroke; stroke: var(--color-base-200); stroke-width: 5px; }
+.flow .edge.taken text, .flow .edge.flowing text { fill: var(--color-base-content); }
+.flow .arrow.idle { fill: #c4c4c4; }
+.flow .arrow.taken { fill: var(--color-base-content); }
+.flow .arrow.flowing { fill: var(--color-primary); }
+
+/* The agent file: the lines of each step, in the step's state. */
+.line { display: block; padding: 0 0.5rem; border-radius: 3px; transition: background 0.35s, color 0.35s; }
+.line.active { background: var(--color-primary); color: var(--color-primary-content); animation: beat 1s infinite; }
+.line.waiting { background: var(--color-accent); color: var(--color-primary); animation: beat 1.6s infinite; }
+.line.done { background: var(--color-base-200); }
+.line.failed { background: var(--color-secondary); color: #fff; }
+.event { padding: 0.1rem 0; }
+.event.token { color: var(--color-primary); }
+.event.run_ended { font-weight: 600; }
+
+@keyframes beat { 50% { opacity: 0.6; } }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

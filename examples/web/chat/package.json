@@ -1,0 +1,29 @@
+{
+  "name": "agenz-chat-demo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A chat on an Agenz agent, with its steps traced live: Next.js and the AI SDK",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@ai-sdk/react": "^4.0.210",
+    "@tailwindcss/postcss": "^4.3.5",
+    "agenz": "*",
+    "ai": "^7.1.14",
+    "daisyui": "^5.8.3",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "^4.3.5",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5"
+  }
+}

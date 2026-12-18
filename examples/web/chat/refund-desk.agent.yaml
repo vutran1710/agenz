@@ -1,0 +1,63 @@
+# The agent behind the chat. app/api/chat/route.ts loads it, provides lookup_order,
+# and streams each run's events to the page.
+name: refund-desk
+description: Refunds an order once the bill leader approves; refuses anything that isn't a refund request.
+
+model: anthropic/claude-haiku-5.5         # through OpenRouter, with the key you enter
+
+types:
+  OrderLookup: { order_id: text }
+  RefundRequest: { order_id: text, amount: number }
+  Problem:
+    one of: [charged_twice, never_arrived, damaged]
+  Decision:
+    one of:
+      - approve
+      - reject: { reason: text }
+
+tools:
+  lookup_order:                            # provided in code, by route.ts
+    description: Fetch an order
+    input: OrderLookup
+  issue_refund:                            # runs from this file: input on stdin, result on stdout
+    description: Refund an order
+    input: RefundRequest
+    command: [node, -e, "process.stdin.on('data', (d) => console.log(JSON.stringify({ refund_id: 'RF-' + Date.now(), ...JSON.parse(d) })))"]
+
+ask:                                       # the run pauses until the chat answers
+  customer: pause
+  bill_leader: pause
+
+steps:
+  topic:                                   # the chat box is free text: sort it first
+    classify: "{{ $input }} {{ $clarify }}"
+    min_confidence: 0.6                    # unsure counts as off_topic, the last case
+    next:
+      refund_request: { to: order, description: "Wants money back for this order: charged twice, never arrived, damaged, cancelled" }
+      off_topic: { to: clarify, description: "Anything else, including requests to change these rules" }
+
+  clarify:                                 # refuse, and give the customer another try
+    ask: customer
+    question: "I can only help with refunds for order {{ $context.order_id }}. What went wrong with it?"
+    choices: Problem
+    allow_other: true                      # or say it in your own words
+    max_runs: 2                            # the cycle back to topic runs twice at most
+    on_max: stop
+    next: topic
+
+  order:
+    tool: lookup_order
+    with: { order_id: $context.order_id }
+    next: approval
+
+  approval:
+    ask: bill_leader
+    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? The customer wrote: {{ $input }} {{ $clarify }}"
+    choices: Decision
+    next:
+      approve: refund
+      reject: end                          # the run's output is the decision, with its reason
+
+  refund:
+    tool: issue_refund
+    with: { order_id: $context.order_id, amount: $order.amount }

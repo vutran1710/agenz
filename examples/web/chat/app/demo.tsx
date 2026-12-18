@@ -1,0 +1,187 @@
+"use client";
+
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport } from "ai";
+import type { AskRequest, RunEvent, RunResult } from "agenz";
+import { useEffect, useRef, useState } from "react";
+
+import type { Graph } from "./graph";
+import { Trace } from "./trace";
+import type { ChatMessage } from "./types";
+
+const ORDERS = ["A-1", "A-2", "A-3"];
+const TRY = ["I was charged twice for this order", "What's the weather in Paris?"];
+const label = (s: string) => s.replace(/_/g, " ");
+const eventsOf = (m: ChatMessage) => m.parts.flatMap((p) => (p.type === "data-agenz" ? [p.data] : []));
+const endOf = (events: RunEvent[]) => events.findLast((e) => e.type === "run_ended")?.result as RunResult | undefined;
+
+type Answer = (ask: AskRequest, value: unknown, text: string) => void;
+
+/** A question with a button per choice; a choice with a field (reject: { reason }) takes the text typed. */
+function Choices({ ask, onAnswer }: { ask: AskRequest; onAnswer?: Answer }) {
+  const [text, setText] = useState("");
+  const field = (form: unknown) => Object.keys((form as { properties?: object })?.properties ?? {})[0];
+  const withField = ask.choices.find((c) => c.form);
+  if (!onAnswer) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {ask.choices.map((c) => {
+        const f = c.form && field(c.form);
+        const name = String(c.value);
+        return (
+          <button
+            key={name}
+            className={`btn btn-sm ${f ? "btn-neutral" : "btn-primary"}`}
+            disabled={!!f && !text.trim()}
+            onClick={() => onAnswer(ask, f ? { [name]: { [f]: text.trim() } } : c.value, f ? `${label(name)}: ${text.trim()}` : label(name))}
+          >
+            {label(c.label)}
+          </button>
+        );
+      })}
+      {withField && (
+        <input className="input input-sm min-w-40 flex-1" placeholder={`${field(withField.form)} to ${withField.label}`} value={text} onChange={(e) => setText(e.target.value)} />
+      )}
+    </div>
+  );
+}
+
+/** The agent's side of the chat: working, a question, or how the run ended. */
+function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) {
+  const r = endOf(events);
+  const step = events.findLast((e) => e.type === "step_started")?.step;
+  const ask = r?.status === "paused" ? r.pending[0] : undefined;
+  const out = r?.output as { refund_id?: string; amount?: number; reject?: { reason: string } } | undefined;
+  return (
+    <div className="chat chat-start">
+      <div className="chat-header">{ask ? `refund-desk asks the ${label(ask.to)}` : "refund-desk"}</div>
+      <div className={`chat-bubble ${ask?.to === "bill_leader" ? "bg-accent text-accent-content" : ""} ${r?.status === "failed" ? "chat-bubble-error" : ""}`}>
+        {!r && <><span className="loading loading-dots loading-xs align-middle" /> {step}</>}
+        {ask && <>{ask.question}<Choices ask={ask} onAnswer={onAnswer} /></>}
+        {ask?.allowOther && onAnswer && <p className="mt-2 text-xs opacity-60">Or answer below, in your own words.</p>}
+        {out?.refund_id && <>Refunded {out.amount} USD. Reference {out.refund_id}.</>}
+        {out?.reject && <>No refund: {out.reject.reason}</>}
+        {r?.status === "stopped" && <>I can only help with refund requests. Start again with what went wrong with your order.</>}
+        {r?.status === "failed" && r.error?.message}
+      </div>
+    </div>
+  );
+}
+
+/** The OpenRouter key, checked with OpenRouter as it is typed; the chat opens once it is valid. */
+function useKey() {
+  const [key, setKey] = useState("");
+  const [state, setState] = useState<"empty" | "checking" | "valid" | "invalid">("empty");
+  useEffect(() => {
+    setKey(localStorage.getItem("openrouter-key") ?? "");
+  }, []);
+  useEffect(() => {
+    localStorage.setItem("openrouter-key", key);
+    if (!key) return void setState("empty");
+    setState("checking");
+    const abort = new AbortController();
+    const t = setTimeout(() => {
+      fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: `Bearer ${key}` }, signal: abort.signal }).then(
+        (r) => setState(r.ok ? "valid" : "invalid"),
+        (e) => e.name !== "AbortError" && setState("invalid"),
+      );
+    }, 400);
+    return () => {
+      clearTimeout(t);
+      abort.abort();
+    };
+  }, [key]);
+  return { key, setKey, state };
+}
+
+export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
+  const { key, setKey, state: keyState } = useKey();
+  const [orderId, setOrderId] = useState(ORDERS[0]);
+  const [input, setInput] = useState("");
+  const { messages, sendMessage, status, error } = useChat<ChatMessage>({ transport: new DefaultChatTransport({ api: "/api/chat" }) });
+
+  const ready = keyState === "valid" && status !== "submitted" && status !== "streaming";
+  const send = (text: string, as = "customer", answer?: object) => sendMessage({ text, metadata: { as } }, { body: { key, orderId, answer } });
+  const answer: Answer = (ask, value, text) => void send(text, ask.to, { runId: ask.runId, key: ask.key, value });
+
+  // The run the chat is on: the trace follows it across the messages that started and resumed it.
+  const all = messages.flatMap(eventsOf);
+  const runId = all.findLast((e) => e.type === "run_started")?.runId;
+  const run = all.filter((e) => e.runId === runId);
+  const waiting = endOf(run)?.status === "paused" ? endOf(run)!.pending[0] : undefined;
+
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [messages]);
+
+  const submit = (text: string) => {
+    if (!text.trim() || !ready) return;
+    // While the customer is asked something, the chat box answers it in free text.
+    if (waiting?.to === "customer") answer(waiting, { other: text.trim() }, text.trim());
+    else void send(text.trim());
+    setInput("");
+  };
+
+  return (
+    <main className="grid h-screen grid-cols-[minmax(360px,5fr)_6fr] max-lg:h-auto max-lg:grid-cols-1">
+      <section className="flex min-h-0 flex-col gap-4 p-6">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-extrabold">Refund desk</h1>
+          <label className="input input-sm w-72 bg-base-200">
+            <input type="password" placeholder="OpenRouter key" value={key} onChange={(e) => setKey(e.target.value.trim())} />
+            <span className={`badge badge-sm ${keyState === "valid" ? "badge-neutral" : keyState === "invalid" ? "badge-primary" : "badge-ghost"}`}>
+              {{ empty: "needed", checking: "checking", valid: "valid", invalid: "rejected" }[keyState]}
+            </span>
+          </label>
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {messages.length === 0 && (
+            <div className="flex h-full flex-col items-start justify-end gap-2 pb-2">
+              <p className="opacity-70">Write as the customer of the order picked below. Try:</p>
+              {TRY.map((t) => (
+                <button key={t} className="btn btn-sm btn-ghost bg-base-200" disabled={!ready} onClick={() => setInput(t)}>{t}</button>
+              ))}
+            </div>
+          )}
+          {messages.map((m, i) =>
+            m.role === "user" ? (
+              <div key={m.id} className="chat chat-end">
+                <div className="chat-header">{label(m.metadata?.as ?? "customer")}</div>
+                <div className={`chat-bubble ${m.metadata?.as === "bill_leader" ? "chat-bubble-primary" : "chat-bubble-neutral"}`}>
+                  {m.parts.map((p) => (p.type === "text" ? p.text : "")).join("")}
+                </div>
+              </div>
+            ) : (
+              <Reply key={m.id} events={eventsOf(m)} onAnswer={i === messages.length - 1 && ready ? answer : undefined} />
+            ),
+          )}
+          {error && <div className="alert alert-error mt-2">{error.message}</div>}
+          <div ref={end} />
+        </div>
+
+        <form className="join w-full" onSubmit={(e) => (e.preventDefault(), submit(input))}>
+          <select className="select join-item w-24 bg-base-200" value={orderId} onChange={(e) => setOrderId(e.target.value)} disabled={!ready || !!waiting} aria-label="Order">
+            {ORDERS.map((o) => <option key={o}>{o}</option>)}
+          </select>
+          <input
+            className="input join-item flex-1 bg-base-200"
+            disabled={!ready || waiting?.to === "bill_leader"}
+            placeholder={
+              keyState !== "valid" ? "Add a valid OpenRouter key to start"
+              : waiting?.to === "bill_leader" ? "Waiting for the bill leader"
+              : waiting ? "Answer the question above"
+              : "Write as the customer"
+            }
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+          />
+          <button className="btn btn-primary join-item" disabled={!ready || !input.trim() || waiting?.to === "bill_leader"}>Send</button>
+        </form>
+      </section>
+
+      <Trace yaml={yaml} graph={graph} events={run} />
+    </main>
+  );
+}

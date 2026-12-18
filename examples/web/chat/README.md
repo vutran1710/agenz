@@ -1,0 +1,37 @@
+# Agenz chat demo
+
+A chat on one agent file, [`refund-desk.agent.yaml`](refund-desk.agent.yaml), with its
+run drawn live beside it. Built with Next.js, the AI SDK's `useChat`, daisyUI, and
+`agenz` from npm.
+
+The agent has five steps:
+
+| Step | Does |
+| --- | --- |
+| `topic` | Classifies the customer's free-text message: a refund request, or off topic |
+| `clarify` | Refuses an off-topic message and asks the **customer** what went wrong, then goes back to `topic`. This cycle runs twice at most, then the run stops. |
+| `order` | `lookup_order`, a tool provided in code by `app/api/chat/route.ts` |
+| `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason |
+| `refund` | `issue_refund`, a tool the agent file runs itself (an inline `node -e` command) |
+
+Each question pauses the run until it is answered in the chat. The right column draws
+the agent's graph from the file: the step running is red, a step waiting for a person
+is pale red, and the edges the run took turn black. Below it are the file itself, with
+the same step lit, and the run's raw events.
+
+```sh
+npm install
+npm run build && npm start      # http://localhost:3000
+```
+
+Paste an OpenRouter key at the top. The page checks it with OpenRouter, and the chat
+opens once it is valid. `topic`'s classification goes through OpenRouter with that
+key (`model:` in the agent file). The key stays in your browser and is sent with each
+request.
+
+| File | What it does |
+| --- | --- |
+| `refund-desk.agent.yaml` | The agent: steps, tools, people, model |
+| `app/api/chat/route.ts` | Loads the agent, provides `lookup_order`, streams each run's events to the chat |
+| `app/demo.tsx` | The chat: messages, questions and their answers |
+| `app/trace.tsx`, `app/graph.ts` | The graph drawn from the agent file, lit from the run's events |
