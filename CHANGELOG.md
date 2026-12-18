@@ -5,6 +5,8 @@ the Python package, the npm packages and the Rust crates share one version.
 
 ## Unreleased
 
+## 0.2.0
+
 - **Ready-made steps:** `type: classify`, `extract`, `guard`, `reply` and `summarize` do a
   common job with a prompt fixed inside Agenz; the file names the job, never the
   instructions. `classify` sorts free text into its `next:` cases and, when unsure, asks
