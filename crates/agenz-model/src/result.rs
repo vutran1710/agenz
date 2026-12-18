@@ -2,7 +2,7 @@
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::ask::AskRequest;
 use crate::chat::Usage;
@@ -41,12 +41,13 @@ pub struct RunResult {
     pub run_id: RunId,
     pub agent: String,
     pub status: RunStatus,
-    /// `completed` only: exactly the declared outputs, type-checked.
+    /// `completed` only: the result of the last step that ran, or a `return` step's
+    /// value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<Map<String, Value>>,
-    /// `stopped` only: the declared outputs computable from current state.
+    pub output: Option<Value>,
+    /// `stopped` only: the current result when a limit stopped the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub partial: Option<Map<String, Value>>,
+    pub partial: Option<Value>,
     /// `paused` only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<AskRequest>,
@@ -58,11 +59,14 @@ pub struct RunResult {
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct RunMeta {
+    /// Step runs, all loops and `for_each` items included.
     pub steps: u32,
-    pub visits: IndexMap<String, u32>,
+    /// Runs per step (`$run.runs.<step>`).
+    pub runs: IndexMap<String, u32>,
+    /// Working time; waiting for people excluded.
     pub active_time_ms: u64,
     pub usage: Usage,
-    /// `max_steps`, `loop:<step>`, `timeout:<step>`, `timeout:run`, `timeout:wall`,
+    /// `max_steps`, `max_runs:<step>`, `timeout:<step>`, `timeout`, `wait_timeout`,
     /// `cancelled`, or null.
     pub stopped_by: Option<String>,
 }

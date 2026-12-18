@@ -1,4 +1,4 @@
-use agenz_model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, Map, RunId, StatePatch, Value};
+use agenz_model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, Map, PersonDecl, RunId, Value};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -13,39 +13,39 @@ pub enum HumanReply {
     Defer,
 }
 
-/// The read-only view a `custom` handler receives.
+/// The read-only view of a run that a `run:` handler receives beside its input.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct StateView {
-    /// Set state fields.
+    /// Set state fields (as the calling step sees them: a branch sees its own).
     pub state: Map<String, Value>,
-    /// Run inputs.
-    pub input: Map<String, Value>,
+    /// `$input`.
+    pub input: String,
+    /// `$context`.
+    pub context: Map<String, Value>,
     pub run_id: Option<RunId>,
 }
 
 impl StateView {
-    /// Look up a state field, then an input of the same name.
+    /// Look up a state field.
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.state.get(name).or_else(|| self.input.get(name))
-    }
-
-    /// State and inputs merged into one object (state wins).
-    pub fn merged(&self) -> Map<String, Value> {
-        let mut m = self.input.clone();
-        for (k, v) in &self.state {
-            m.insert(k.clone(), v.clone());
-        }
-        m
+        self.state.get(name)
     }
 }
 
-/// A registered tool, with its introspected signature when the binding can provide it.
+/// A registered tool, with what the app said about it. The agent file's own
+/// `description` and `input` come first; these fill in what the file leaves out.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct ToolSignature {
     pub name: String,
     /// Parameter names, when known (Python `inspect.signature`).
     #[serde(default)]
     pub params: Option<Vec<String>>,
+    /// From the docstring or the registration call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// JSON Schema of the arguments, from type hints or the registration call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<Value>,
 }
 
 /// What a host provides, for the registration check.
@@ -53,8 +53,8 @@ pub struct ToolSignature {
 pub struct Registry {
     pub tools: Vec<ToolSignature>,
     pub handlers: Vec<String>,
-    /// Humans the host answers for (names from `humans:`, or `caller`).
-    pub humans: Vec<String>,
+    /// People the host answers for (names from `ask:`, or `user`).
+    pub people: Vec<String>,
     pub adapters: Vec<String>,
 }
 
@@ -65,8 +65,11 @@ impl Registry {
     pub fn has_handler(&self, n: &str) -> bool {
         self.handlers.iter().any(|t| t == n)
     }
-    pub fn has_human(&self, n: &str) -> bool {
-        self.humans.iter().any(|t| t == n)
+    pub fn has_person(&self, n: &str) -> bool {
+        self.people.iter().any(|t| t == n)
+    }
+    pub fn tool(&self, n: &str) -> Option<&ToolSignature> {
+        self.tools.iter().find(|t| t.name == n)
     }
     pub fn has_adapter(&self, n: &str) -> bool {
         self.adapters.iter().any(|t| t == n)
@@ -75,7 +78,7 @@ impl Registry {
     pub fn merge(mut self, other: Registry) -> Registry {
         self.tools.extend(other.tools);
         self.handlers.extend(other.handlers);
-        self.humans.extend(other.humans);
+        self.people.extend(other.people);
         self.adapters.extend(other.adapters);
         self
     }
@@ -88,19 +91,20 @@ pub trait Host: Send + Sync {
     /// The names this host provides.
     fn registry(&self) -> Registry;
 
-    /// `tool` steps and tool calls inside `llm` steps. Must return JSON matching the
-    /// tool's output contract (checked by the engine).
+    /// `tool` steps and tool calls a model makes. `input` has been checked against the
+    /// tool's `input:` shape, when it has one.
     async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError>;
 
-    /// `custom` steps: return field writes.
-    async fn run_custom(&self, handler: &str, view: StateView, cx: &Cx) -> Result<StatePatch, HostError>;
+    /// `run:` steps: the handler gets the step's `with:` value and a view of the run,
+    /// and returns the step's result.
+    async fn run_handler(&self, name: &str, input: Value, state: StateView, cx: &Cx) -> Result<Value, HostError>;
 
-    /// `ask(...)` and `ask:<name>(...)`: answer now, or defer (pause the run until the
-    /// answer comes through `resume`). `request.to` says who is asked.
-    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
+    /// Put a question to `person` (a name in the agent's `ask:` block, or `user`): answer
+    /// now, or defer (pause until the answer comes through `resume`).
+    async fn ask_person(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
 
-    /// `adapter: custom` gateways.
-    async fn custom_llm(&self, handler: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError>;
+    /// `type: custom` gateways.
+    async fn custom_llm(&self, gateway: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError>;
 }
 
 /// A host that provides nothing.
@@ -115,14 +119,14 @@ impl Host for NoHost {
     async fn call_tool(&self, name: &str, _input: Value, _cx: &Cx) -> Result<Value, HostError> {
         Err(HostError::NotRegistered { what: "tool".into(), name: name.into() })
     }
-    async fn run_custom(&self, handler: &str, _view: StateView, _cx: &Cx) -> Result<StatePatch, HostError> {
-        Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() })
+    async fn run_handler(&self, name: &str, _input: Value, _state: StateView, _cx: &Cx) -> Result<Value, HostError> {
+        Err(HostError::NotRegistered { what: "handler".into(), name: name.into() })
     }
     /// Nobody answers here: every ask pauses the run.
-    async fn ask_human(&self, _request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
+    async fn ask_person(&self, _person: &PersonDecl, _request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
         Ok(HumanReply::Defer)
     }
-    async fn custom_llm(&self, handler: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
-        Err(GatewayError::Config(format!("custom adapter `{handler}` is not registered")))
+    async fn custom_llm(&self, gateway: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
+        Err(GatewayError::Config(format!("custom gateway `{gateway}` is not registered")))
     }
 }

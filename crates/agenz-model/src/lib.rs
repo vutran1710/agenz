@@ -20,9 +20,9 @@ pub mod result;
 pub mod schema;
 pub mod types;
 
-pub use ask::{AskRequest, Choice};
+pub use ask::{AskKind, AskRequest, Choice};
 pub use chat::{Caps, ChatRequest, ChatResponse, Finish, Message, Part, ResponseFormat, Role, ToolSpec, Usage};
-pub use checkpoint::{AgentRef, BranchState, BranchStatus, Checkpoint, Cursor, ForkState, Frame};
+pub use checkpoint::{AgentRef, Branch, Checkpoint, MAIN_THREAD, Thread, ThreadStatus};
 pub use diag::{DiagCode, Diagnostic, Level, LoadErrors, Span};
 pub use duration::Dur;
 pub use error::{ErrorKind, EvalError, GatewayError, HostError, RunError, StoreError};
@@ -41,7 +41,15 @@ pub use serde_json::{Map, Value, json};
 pub use indexmap::{IndexMap, IndexSet};
 
 /// Reserved names a state field may not use.
-pub const RESERVED_NAMES: &[&str] = &["input", "run", "env"];
+pub const RESERVED_NAMES: &[&str] = &["input", "context", "run", "env", "result", "end"];
 
 /// The spec version this model implements.
 pub const SPEC_VERSION: u32 = 1;
+
+/// What a run is started with: the text `$input` and the app's facts, `$context`.
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct RunInput {
+    pub input: String,
+    #[serde(default)]
+    pub context: Map<String, Value>,
+}

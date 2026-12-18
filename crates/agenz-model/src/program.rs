@@ -1,8 +1,14 @@
 //! The validated, compiled form of an agent file.
+//!
+//! An agent file is a flat graph of named steps (spec "Steps" and "Flow"). The loader
+//! resolves everything the engine needs ahead of time: each step's action and result
+//! type, its default `next` (the step written after it), every parallel group with the
+//! step where its branches meet, every ask, and the type and reducer of every state
+//! field. The engine never re-reads YAML.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::diag::Span;
@@ -21,6 +27,9 @@ pub struct ExprId(pub u32);
 #[serde(transparent)]
 pub struct TemplateId(pub u32);
 
+/// The implicit person when an agent has no `ask:` block.
+pub const USER: &str = "user";
+
 /// A program: everything the engine needs, as plain data. Compiled expressions live
 /// beside it in `agenz_expr::Compiled`, indexed by [`ExprId`] / [`TemplateId`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -30,43 +39,52 @@ pub struct Program {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub digest: Digest,
-    pub inputs: IndexMap<String, Ty>,
-    /// Declared outputs. `None` when the file declares none: the output is then
-    /// `{ result: <step value of the last executed step> }`.
-    pub outputs: Option<IndexMap<String, Ty>>,
+    /// `types:`, plus the synthetic types the loader makes: classify categories
+    /// (`<step>.categories`) and inline `choices:` (`<step>.choices`).
     pub types: TypeTable,
+    /// Every state field: step results under their `save` name, `set:` targets, and
+    /// `state:` entries. Undeclared fields keep the latest value written.
     pub state: IndexMap<String, FieldType>,
     pub gateways: IndexMap<String, GatewayDecl>,
+    /// Named models. `model: x` gives one model named [`DEFAULT_MODEL`]. Steps without
+    /// `model:` use the first.
     pub models: IndexMap<String, ModelDecl>,
     pub limits: Limits,
     pub checkpoints: Option<CheckpointConfig>,
-    /// The people an agent can ask by name (`ask:<name>(...)`). A plain `ask(...)`
-    /// asks the run's caller, who needs no declaration.
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
-    pub humans: IndexMap<String, HumanDecl>,
-    pub tools: IndexMap<String, ToolContract>,
-    pub entry: StepId,
+    /// Everyone the agent may ask (`ask:` block). Without one: the implicit [`USER`].
+    pub people: IndexMap<String, PersonDecl>,
+    pub tools: IndexMap<String, ToolDecl>,
+    /// `run:` handler names, in order of first use.
+    pub handlers: Vec<String>,
+    /// Steps in the order written. The first is where a run starts.
     pub steps: IndexMap<StepId, Step>,
+    /// Every ask: `ask:` steps, inline `ask.<person>(...)` calls and tool confirmations.
     pub asks: IndexMap<AskId, AskDecl>,
     pub trace_content: bool,
     pub requirements: Requirements,
 }
+
+/// The name `model: x` gives its one model.
+pub const DEFAULT_MODEL: &str = "default";
 
 impl Program {
     pub fn step(&self, id: &str) -> Option<&Step> {
         self.steps.get(id)
     }
 
-    /// The effective output types: declared outputs, or `{ result: json }`.
-    pub fn output_types(&self) -> IndexMap<String, Ty> {
-        match &self.outputs {
-            Some(o) => o.clone(),
-            None => [("result".to_string(), Ty::Json)].into_iter().collect(),
-        }
+    /// Where every run starts: the first step written.
+    pub fn first_step(&self) -> &StepId {
+        self.steps.keys().next().expect("a program has at least one step")
+    }
+
+    /// The model a step uses when it names none.
+    pub fn default_model(&self) -> Option<&str> {
+        self.models.keys().next().map(String::as_str)
     }
 
     /// Compute the digest: SHA-256 over the canonical JSON of the program with spans
-    /// and the digest field excluded.
+    /// and the digest field excluded. Prompt file text is inside the compiled
+    /// templates, so editing a prompt file changes the digest.
     pub fn compute_digest(&self) -> Digest {
         let mut copy = self.clone();
         copy.digest = Digest::default();
@@ -85,261 +103,313 @@ impl Program {
         Digest(hex)
     }
 
-    /// Whether any `ask` in the program can defer (i.e. the program can pause).
+    /// Whether a run can pause: some ask can wait for a person.
     pub fn can_pause(&self) -> bool {
         !self.asks.is_empty()
     }
 }
 
-/// Names the host must provide, collected from their uses.
+/// Names the host must provide, collected from the file.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Requirements {
+    /// Tools declared `{}` (provided by the app), in file order.
     pub tools: Vec<String>,
+    /// `run:` handlers.
     pub handlers: Vec<String>,
+    /// People declared `{}` (the app delivers their questions).
+    pub people: Vec<String>,
+    /// Gateways of `type: custom`.
     pub adapters: Vec<String>,
 }
 
-/// One step.
+// ---------------------------------------------------------------------------------
+// Steps
+
+/// One named step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     pub id: StepId,
-    pub kind: StepKind,
+    pub action: Action,
+    /// The field the step's result is saved under: `save:`, default the step name.
+    /// `None` for steps without a result (routing steps, `return`).
+    pub save: Option<String>,
+    /// `set:`: state writes after the action. `$result` is this step's result (on a
+    /// `for_each` step: one item's result, applied per item in input order).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set: Vec<SetWrite>,
+    pub next: Next,
+    /// `match:`: what the `next:` cases are matched against. `None`: the step's own
+    /// result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_on: Option<MatchOn>,
+    /// `wait:` for results of parallel branches still running.
+    pub wait: Wait,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_each: Option<ForEach>,
+    /// `max_runs` / `on_max`: required on some step of every cycle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runs: Option<MaxRuns>,
+    /// `check:`: validated before the step runs, in the order written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Check>,
+    /// The step's own `timeout`; `None`: `limits.step_timeout`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<Dur>,
-    pub on_timeout: Option<OnLimit>,
-    #[serde(rename = "loop")]
-    pub loop_spec: Option<LoopSpec>,
-    pub next: Option<Target>,
-    /// Asks evaluated in this step's ask phase, in source order.
-    pub asks: Vec<AskId>,
+    pub on_error: OnError,
+    /// State fields this step reads anywhere (action, `with`, prompts, `match`, `set`,
+    /// `check`, case `set`s), for waiting on parallel branches. Computed by the loader.
+    pub reads: Vec<String>,
+    /// The static type of this step's result (one item's, for `for_each`).
+    pub result_ty: Ty,
     #[serde(skip, default)]
     pub span: Span,
 }
 
 impl Step {
-    pub fn type_name(&self) -> &'static str {
-        self.kind.type_name()
+    /// The kind word shown in graphs and traces.
+    pub fn kind_name(&self) -> &'static str {
+        self.action.kind_name()
     }
 }
 
-/// Where control goes.
+/// What a step does: at most one action per step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    /// `prompt:`, or no action with the text found in `prompts:` by the step name.
+    Prompt(PromptAction),
+    Tool(ToolAction),
+    Classify(ClassifyAction),
+    Ask(AskAction),
+    Run(RunAction),
+    /// `return:`: ends the run with this value as its output.
+    Return { value: ValueExpr },
+    /// No action and a `match:`: only decides where to go.
+    Route,
+}
+
+impl Action {
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Action::Prompt(_) => "prompt",
+            Action::Tool(_) => "tool",
+            Action::Classify(_) => "classify",
+            Action::Ask(_) => "ask",
+            Action::Run(_) => "run",
+            Action::Return { .. } => "return",
+            Action::Route => "route",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PromptAction {
+    pub prompt: TemplateRef,
+    /// The step's `system:` (inline or `prompts/<step>.system.md`), else
+    /// `prompts/_system.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<TemplateRef>,
+    /// The model's name in `Program::models`.
+    pub model: String,
+    /// Tools the model may call itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    pub max_tool_rounds: u32,
+    /// `returns:`; `None`: plain text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns: Option<Ty>,
+}
+
+/// Default `max_tool_rounds` of a prompt step.
+pub const DEFAULT_MAX_TOOL_ROUNDS: u32 = 8;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolAction {
+    pub tool: String,
+    /// `with:`; `None`: the tool gets `{}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<ValueExpr>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClassifyAction {
+    /// What to classify (`classify: $input`).
+    pub value: ValueExpr,
+    /// The categories (the `next:` case names, `_` excluded) with their descriptions.
+    pub categories: IndexMap<String, Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_confidence: Option<f64>,
+    /// The category picked below `min_confidence`: `unsure:`, default the last case.
+    pub unsure: String,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AskAction {
+    /// The ask's declaration in `Program::asks` (its id is the step name).
+    pub ask: AskId,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunAction {
+    pub handler: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<ValueExpr>,
+}
+
+/// One `set:` entry: a state field and the value written to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SetWrite {
+    pub field: String,
+    pub value: ValueExpr,
+}
+
+/// `match:`: one value, or a list matched by `"a, b"` patterns.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "m", content = "of", rename_all = "snake_case")]
+pub enum MatchOn {
+    One(ValueExpr),
+    Tuple(Vec<ValueExpr>),
+}
+
+/// `wait:`, for results of parallel branches that are still running.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "w", content = "steps", rename_all = "snake_case")]
+pub enum Wait {
+    /// Until every result the step reads exists.
+    #[default]
+    All,
+    /// Until any one of them exists; the others read as empty.
+    First,
+    /// Until the results of these steps exist.
+    Steps(Vec<StepId>),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ForEach {
+    /// The list (`for_each: $open_questions`).
+    pub items: ExprRef,
+    /// `as:` (without `$`); default `item`.
+    pub binding: String,
+    /// `max_parallel`, default [`DEFAULT_MAX_PARALLEL`].
+    pub max_parallel: u32,
+}
+
+pub const DEFAULT_MAX_PARALLEL: u32 = 4;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaxRuns {
+    pub max: u32,
+    pub on_max: OnMax,
+}
+
+/// Where a run goes when a step would run more than `max_runs` times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "to", content = "step", rename_all = "snake_case")]
+pub enum OnMax {
+    Goto(StepId),
+    /// End the run as stopped (`stopped_by: max_runs:<step>`), with the current result
+    /// as `partial`.
+    Stop,
+    Fail,
+}
+
+/// `on_error:` of a step.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "do", content = "step", rename_all = "snake_case")]
+pub enum OnError {
+    #[default]
+    Fail,
+    /// Continue to `next` with an empty (`null`) result.
+    Skip,
+    Goto(StepId),
+}
+
+/// One `check:` entry: `$invoice.amount: number > 0`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Check {
+    /// The value checked (`$invoice.amount`).
+    pub value: ExprRef,
+    /// The type it must have (`number`).
+    pub ty: Ty,
+    /// The rest of the rule (`> 0`), compiled with the value bound as `$_`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cond: Option<ExprRef>,
+    /// The rule as written (`number > 0`), for the error message.
+    pub rule: String,
+}
+
+// ---------------------------------------------------------------------------------
+// Flow
+
+/// Where the run goes after a step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "n", rename_all = "snake_case")]
+pub enum Next {
+    /// No `next:`: the step written after this one, or the end of the run after the
+    /// last step.
+    Default { to: Option<StepId> },
+    /// `next: x`, `next: end` or `next: [a, b]`.
+    To { target: Target },
+    /// `next:` with cases, matched against `match:` (or the step's result).
+    Cases { cases: Vec<Case> },
+}
+
+/// A place the run goes to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "to", rename_all = "snake_case")]
 pub enum Target {
     Step { step: StepId },
+    /// End the run; the output is the result of the last step that ran.
     End,
-    Return,
-    Call { target: StepId, then: Option<StepId> },
+    /// Run each branch in parallel, from its first step until it reaches `join`, the
+    /// first step every branch reaches. `join` runs once, when its `wait:` is met.
+    /// `may_write[i]`: the state fields branch `i` may write before the join.
+    Parallel { branches: Vec<StepId>, join: StepId, may_write: Vec<Vec<String>> },
 }
 
 impl Target {
     pub fn step(id: impl Into<StepId>) -> Self {
         Target::Step { step: id.into() }
     }
-    /// The step ids this target mentions.
-    pub fn step_ids(&self) -> Vec<&StepId> {
-        match self {
-            Target::Step { step } => vec![step],
-            Target::Call { target, then } => {
-                let mut v = vec![target];
-                if let Some(t) = then {
-                    v.push(t);
-                }
-                v
-            }
-            _ => vec![],
-        }
-    }
 }
 
-impl std::fmt::Display for Target {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Target::Step { step } => write!(f, "{step}"),
-            Target::End => f.write_str("end"),
-            Target::Return => f.write_str("return"),
-            Target::Call { target, then: Some(t) } => write!(f, "call {target} then {t}"),
-            Target::Call { target, then: None } => write!(f, "call {target}"),
-        }
-    }
-}
-
-/// What happens when a limit is hit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OnLimit {
-    Fail,
-    End,
-    Goto(StepId),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LoopSpec {
-    pub max_visits: u32,
-    pub on_limit: OnLimit,
-}
-
-/// The kind-specific part of a step.
+/// One `next:` case.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum StepKind {
-    Llm(LlmStep),
-    Classify(ClassifyStep),
-    Match(MatchStep),
-    Tool(ToolStep),
-    Custom(CustomStep),
-    Parallel(ParallelStep),
-    Map(MapStep),
-    End(EndStep),
+pub struct Case {
+    pub pattern: Pattern,
+    /// The case key as written (`"no, _"`), for graphs and messages.
+    pub label: String,
+    pub target: Target,
+    /// `{ to: x, set: { ... } }`: writes made on the way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set: Vec<SetWrite>,
+    /// A classify category's `description`, shown to the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
-impl StepKind {
-    pub fn type_name(&self) -> &'static str {
-        match self {
-            StepKind::Llm(_) => "llm",
-            StepKind::Classify(_) => "classify",
-            StepKind::Match(_) => "match",
-            StepKind::Tool(_) => "tool",
-            StepKind::Custom(_) => "custom",
-            StepKind::Parallel(_) => "parallel",
-            StepKind::Map(_) => "map",
-            StepKind::End(_) => "end",
-        }
-    }
-
-    /// The field this step writes through `output:`, if any.
-    pub fn output(&self) -> Option<&OutputRef> {
-        match self {
-            StepKind::Llm(s) => s.output.as_ref(),
-            StepKind::Classify(s) => s.output.as_ref(),
-            StepKind::Match(s) => s.output.as_ref(),
-            StepKind::Tool(s) => s.output.as_ref(),
-            StepKind::Parallel(s) => s.output.as_ref(),
-            StepKind::Map(s) => s.output.as_ref(),
-            StepKind::Custom(_) | StepKind::End(_) => None,
-        }
-    }
-
-    /// The cases of a branching step.
-    pub fn cases(&self) -> Option<&Cases> {
-        match self {
-            StepKind::Classify(s) => Some(&s.cases),
-            StepKind::Match(s) => Some(&s.cases),
-            _ => None,
-        }
-    }
-}
-
+/// A `next:` case pattern, resolved against the matched value's type.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LlmStep {
-    pub model: String,
-    pub system: Option<TemplateRef>,
-    pub prompt: Option<TemplateRef>,
-    pub input: Option<ValueExpr>,
-    pub tools: Vec<String>,
-    pub max_tool_rounds: u32,
-    pub response: Option<Ty>,
-    pub output: Option<OutputRef>,
+#[serde(tag = "p", content = "v", rename_all = "snake_case")]
+pub enum Pattern {
+    /// `_`: anything.
+    Any,
+    /// A choice of a `one of` value or a classify category: the string itself, or an
+    /// object whose one key is the choice.
+    Choice(String),
+    /// `other`: a free-text answer (`{ "other": "..." }`) of an ask with `allow_other`.
+    Other,
+    /// An exact value: `yes`/`no` on a yes/no value, `"gold"`, `3`.
+    Value(Value),
+    /// `"a, b"` against a list `match:`.
+    Tuple(Vec<Pattern>),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ClassifyStep {
-    pub model: String,
-    pub input: ValueExpr,
-    pub classes: String,
-    pub descriptions: IndexMap<String, String>,
-    pub min_confidence: Option<f64>,
-    pub on_low_confidence: Option<Target>,
-    pub output: Option<OutputRef>,
-    pub cases: Cases,
-}
+// ---------------------------------------------------------------------------------
+// Values
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MatchStep {
-    pub on: ValueExpr,
-    pub cases: Cases,
-    pub output: Option<OutputRef>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ToolStep {
-    pub tool: String,
-    pub input: ValueExpr,
-    pub output: Option<OutputRef>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CustomStep {
-    pub handler: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ParallelStep {
-    pub branches: Vec<Target>,
-    pub join: Join,
-    pub on_error: OnError,
-    pub output: Option<OutputRef>,
-    /// Static type of each branch's result (for `output`).
-    pub result_ty: Ty,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MapStep {
-    pub over: ValueExpr,
-    /// The branch-local binding name (without `$`).
-    pub binding: String,
-    pub body: Target,
-    pub max_concurrency: u32,
-    pub on_error: OnError,
-    pub output: Option<OutputRef>,
-    /// Static type of one body result.
-    pub result_ty: Ty,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EndStep {
-    /// Output name -> value. Empty with `implicit` means "from state fields".
-    pub output: IndexMap<String, ValueExpr>,
-    pub implicit: bool,
-}
-
-/// Cases of a `match` or `classify`: keys are variant names, `true`/`false` or `custom`.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-pub struct Cases {
-    pub arms: IndexMap<String, Target>,
-    pub wildcard: Option<Target>,
-}
-
-impl Cases {
-    pub fn target_for(&self, key: &str) -> Option<&Target> {
-        self.arms.get(key).or(self.wildcard.as_ref())
-    }
-    pub fn targets(&self) -> impl Iterator<Item = &Target> {
-        self.arms.values().chain(self.wildcard.iter())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Join {
-    All,
-    First,
-    AtLeast(u32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OnError {
-    FailFast,
-    Collect,
-}
-
-/// The state field an `output:` writes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OutputRef {
-    pub field: String,
-}
-
-/// A value position: literal JSON, a CEL expression, a template, or a structure of them.
+/// A value position: literal JSON, an expression, a template, or a structure of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "v", rename_all = "snake_case")]
 pub enum ValueExpr {
@@ -362,6 +432,17 @@ impl ValueExpr {
         out
     }
 
+    /// Every template in this value, depth first.
+    pub fn templates(&self) -> Vec<&TemplateRef> {
+        let mut out = vec![];
+        self.walk(&mut |v| {
+            if let ValueExpr::Template(t) = v {
+                out.push(t);
+            }
+        });
+        out
+    }
+
     fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a ValueExpr)) {
         f(self);
         match self {
@@ -372,100 +453,74 @@ impl ValueExpr {
     }
 }
 
-/// A compiled expression reference. `asks` binds `__askN` identifiers in the
-/// expression to the asks whose answers they stand for.
+/// A compiled expression. `asks` binds `__askN` identifiers in the expression to the
+/// inline `ask.<person>(...)` calls whose answers they stand for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExprRef {
     pub id: ExprId,
     pub src: String,
     pub ty: Ty,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<(String, AskId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TemplateRef {
     pub id: TemplateId,
+    /// The text, with `{% include %}`s expanded.
     pub src: String,
-}
-
-/// Human input selection mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SelectMode {
-    One,
-    Many,
-}
-
-/// Where an ask's choices come from.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "from", rename_all = "snake_case")]
-pub enum ChoiceSource {
-    /// The variants of a declared sum type.
-    Type { name: String },
-    /// A list from state.
-    Expr { expr: ExprRef },
-}
-
-/// One `ask(...)` site.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AskDecl {
-    pub id: AskId,
-    pub step: StepId,
-    pub question: TemplateRef,
-    pub choices: ChoiceSource,
-    pub select: SelectMode,
-    pub min: u32,
-    pub max: Option<u32>,
-    pub custom: bool,
-    /// Who is asked: [`CALLER`] for a plain `ask(...)`, else a name from `humans:`.
-    pub to: String,
-    pub timeout: Option<Dur>,
-    pub default: Option<Value>,
-    /// The type of one choice.
-    pub choice_ty: Ty,
-    /// The type of a valid answer.
-    pub answer_ty: Ty,
-}
-
-/// Who a plain `ask(...)` asks: the caller of the run (whoever started or resumes it).
-pub const CALLER: &str = "caller";
-
-/// A person (or team, or system acting for people) declared under `humans:`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct HumanDecl {
-    pub name: String,
-    /// How questions reach them: the one key under `humans.<name>`. `None`: the host
-    /// answers through a registered handler, or the run pauses until `resume` brings
-    /// the answer.
+    /// Where the text came from: `prompts/<step>.md`, or `None` when inline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel: Option<Channel>,
+    pub file: Option<String>,
 }
 
-impl HumanDecl {
-    /// The channel kind (`http`, `slack`, ...), if the person has a channel.
-    pub fn channel_kind(&self) -> Option<&str> {
-        self.channel.as_ref().map(|c| c.kind.as_str())
-    }
+// ---------------------------------------------------------------------------------
+// People and asks
 
+/// Everyone (or every group) a step can ask, from the `ask:` block.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PersonDecl {
+    pub name: String,
+    pub channel: Channel,
+    /// The implicit [`USER`] of an agent without an `ask:` block.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub implicit: bool,
+}
+
+impl PersonDecl {
     /// The person as a channel plugin written in another language sees them:
     /// `{"name", "channel", "config"}`, with the config resolved (`$env` filled in).
     /// Only for the host's own plugins: the resolved config may hold secrets.
-    pub fn plugin_view(&self) -> serde_json::Value {
+    pub fn plugin_view(&self) -> Value {
         serde_json::json!({
             "name": self.name,
-            "channel": self.channel_kind(),
-            "config": self.channel.as_ref().map(|c| c.config.clone()).unwrap_or(serde_json::Value::Null),
+            "channel": self.channel.kind,
+            "config": self.channel.config,
         })
     }
 }
 
-/// How questions reach a person: `humans.<name>.<kind>: <config>`.
+/// Channel kinds built into the engine and facade. Any other kind is a plugin the host
+/// registers (Slack, e-mail, Telegram, ...).
+pub mod channel_kind {
+    /// `{}`: the app delivers the question (a registered person handler).
+    pub const APP: &str = "app";
+    /// `pause`: nothing is sent; the run pauses until `resume`.
+    pub const PAUSE: &str = "pause";
+    /// `cli`: a terminal prompt.
+    pub const CLI: &str = "cli";
+    /// `http`: POST the question, wait for the answer (retried).
+    pub const HTTP: &str = "http";
+}
+
+/// How questions reach a person: `ask.<name>.<kind>: <config>`, `{}` (`app`), `pause`
+/// or `cli`.
 ///
 /// The config is opaque to the file format: the channel serving `kind` reads it and
-/// checks it when the agent is built. `http` is built in (its config holds the request
-/// options, named like Python requests' keyword arguments: `url`, `method`, `params`,
-/// `headers`, `timeout`, ...); any other kind (`slack`, `telegram`, `whatsapp`,
-/// `email`, ...) is a plugin the host registers, in Rust or through a binding.
+/// checks it when the agent is built. `http` takes `url` plus options named like Python
+/// requests' keyword arguments (`method`, `params`, `headers`, `timeout`, ...) and
+/// `retry`; any other kind (`slack`, `email`, `telegram`, ...) is a plugin the host
+/// registers, in Rust or through a binding.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Channel {
     pub kind: String,
@@ -483,88 +538,234 @@ impl std::fmt::Debug for Channel {
     }
 }
 
-/// A built-in or custom gateway adapter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// `pick:` of an ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AdapterKind {
-    OpenaiCompatible,
-    Anthropic,
+pub enum Pick {
+    #[default]
+    One,
+    Many,
+}
+
+/// `need:` when several people are asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Need {
+    /// The first answer wins.
+    #[default]
+    Any,
+    /// Everyone answers; the result is a record keyed by person.
+    All,
+}
+
+/// Where an ask's choices come from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum ChoiceSource {
+    /// The choices of a `one of` type: declared, or inline (`<step>.choices`).
+    Type { name: String },
+    /// A literal list: `choices: [yes, no]`.
+    Values { values: Vec<Value> },
+    /// A list read from state: `ask.customer("Which draft?", $drafts)`.
+    Expr { expr: ExprRef },
+}
+
+/// What kind of site an ask is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "site", rename_all = "snake_case")]
+pub enum AskSite {
+    /// An `ask:` step; the id is the step name.
+    Step,
+    /// `ask.<person>(...)` inside a value; the id is `<step>.<path>`.
+    Inline,
+    /// A tool's `confirm:`, asked before every call; the id is `confirm:<tool>`.
+    Confirm { tool: String },
+}
+
+/// One ask: an `ask:` step, an inline `ask.<person>(...)`, or a tool's `confirm:`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AskDecl {
+    pub id: AskId,
+    pub site: AskSite,
+    /// Who is asked: names from `Program::people`.
+    pub people: Vec<String>,
+    pub need: Need,
+    /// For a confirmation, the bindings are the tool's input fields (`$amount`).
+    pub question: TemplateRef,
+    pub choices: ChoiceSource,
+    pub pick: Pick,
+    pub min: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    pub allow_other: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<Dur>,
+    /// Used when the ask times out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
+    /// The type of one choice.
+    pub choice_ty: Ty,
+    /// The type of one person's answer.
+    pub answer_ty: Ty,
+    /// The type of the ask's result: `answer_ty`, or with `need: all` a record keyed by
+    /// person.
+    pub result_ty: Ty,
+}
+
+// ---------------------------------------------------------------------------------
+// Tools
+
+/// How a declared tool runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolRunner {
+    /// `{}`: the app provides it (or the server config's `provide:`).
+    App,
+    /// `command: [...]`: a program, input as JSON on stdin, result on stdout.
+    Command,
+    /// `http: {...}`: the input as a JSON body; a 2xx body is the result.
+    Http,
+    /// `mcp: {...}`: a tool on an MCP server, over HTTP or started with `command`.
+    Mcp,
+}
+
+/// One entry of `tools:`.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolDecl {
+    pub name: String,
+    /// Shown to the model. `None`: from the app's registration, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `input:`: validates arguments. `None`: from the app's registration, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Ty>,
+    pub runner: ToolRunner,
+    /// The runner's settings as written (`{command, cwd, env}` / the `http` or `mcp`
+    /// map); covered by the digest. `Null` for `App`.
+    pub config_src: Value,
+    /// The same with `$env` resolved. Never serialized.
+    #[serde(skip, default)]
+    pub config: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<Dur>,
+    /// `retries:`; tools are not retried by default.
+    pub retries: u32,
+    /// `confirm:`: the ask made before every call (`confirm:<tool>` in `Program::asks`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<AskId>,
+}
+
+impl std::fmt::Debug for ToolDecl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolDecl")
+            .field("name", &self.name)
+            .field("runner", &self.runner)
+            .field("config", &self.config_src)
+            .field("timeout", &self.timeout)
+            .field("retries", &self.retries)
+            .field("confirm", &self.confirm)
+            .finish()
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// Models and gateways
+
+/// The `type:` of a gateway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayKind {
+    /// OpenAI-compatible preset for OpenRouter.
     Openrouter,
-    CloudflareAiGateway,
+    /// Anthropic Messages.
+    Anthropic,
+    /// OpenAI Chat Completions, or any compatible server (`url`).
+    Openai,
+    /// Cloudflare AI Gateway in front of a provider.
+    Cloudflare,
+    /// An app-provided function registered under the gateway's name.
     Custom,
 }
 
-impl AdapterKind {
+impl GatewayKind {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
-            "openai_compatible" => AdapterKind::OpenaiCompatible,
-            "anthropic" => AdapterKind::Anthropic,
-            "openrouter" => AdapterKind::Openrouter,
-            "cloudflare_ai_gateway" => AdapterKind::CloudflareAiGateway,
-            "custom" => AdapterKind::Custom,
+            "openrouter" => GatewayKind::Openrouter,
+            "anthropic" => GatewayKind::Anthropic,
+            "openai" => GatewayKind::Openai,
+            "cloudflare" => GatewayKind::Cloudflare,
+            "custom" => GatewayKind::Custom,
             _ => return None,
         })
     }
     pub fn as_str(&self) -> &'static str {
         match self {
-            AdapterKind::OpenaiCompatible => "openai_compatible",
-            AdapterKind::Anthropic => "anthropic",
-            AdapterKind::Openrouter => "openrouter",
-            AdapterKind::CloudflareAiGateway => "cloudflare_ai_gateway",
-            AdapterKind::Custom => "custom",
+            GatewayKind::Openrouter => "openrouter",
+            GatewayKind::Anthropic => "anthropic",
+            GatewayKind::Openai => "openai",
+            GatewayKind::Cloudflare => "cloudflare",
+            GatewayKind::Custom => "custom",
         }
     }
+    pub const ALL: [GatewayKind; 5] = [
+        GatewayKind::Openrouter,
+        GatewayKind::Anthropic,
+        GatewayKind::Openai,
+        GatewayKind::Cloudflare,
+        GatewayKind::Custom,
+    ];
 }
 
-/// A gateway declaration.
+/// One gateway: `gateways.<name>`, or one of the defaults (`openrouter`, `anthropic`,
+/// `openai`) that exist without a `gateways:` block.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct GatewayDecl {
     pub name: String,
-    pub adapter: AdapterKind,
-    /// Config as written (`$env.X` unresolved). This is what the digest covers, so
-    /// rotating a key does not invalidate checkpoints.
-    pub config_src: Map<String, Value>,
-    /// Config with `$env` resolved. Never serialized (it may hold secrets).
+    pub kind: GatewayKind,
+    /// The settings as written, `type` excluded; covered by the digest.
+    pub config_src: serde_json::Map<String, Value>,
+    /// The same with `$env` resolved and defaults filled in (`api_key`). Never
+    /// serialized.
     #[serde(skip, default)]
-    pub config: Map<String, Value>,
-    pub handler: Option<String>,
+    pub config: serde_json::Map<String, Value>,
 }
 
 impl std::fmt::Debug for GatewayDecl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GatewayDecl")
             .field("name", &self.name)
-            .field("adapter", &self.adapter)
+            .field("kind", &self.kind)
             .field("config", &self.config_src)
-            .field("handler", &self.handler)
             .finish()
     }
 }
 
-/// A model alias.
+/// One named model (`models.<name>`, or [`DEFAULT_MODEL`] for `model: x`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelDecl {
-    pub alias: String,
-    pub primary: ModelTarget,
-    pub params: Map<String, Value>,
-    pub timeout: Option<Dur>,
-    pub retry: RetryPolicy,
-    pub fallback: Vec<ModelTarget>,
-}
-
-impl ModelDecl {
-    /// Primary then fallbacks.
-    pub fn targets(&self) -> impl Iterator<Item = &ModelTarget> {
-        std::iter::once(&self.primary).chain(self.fallback.iter())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelTarget {
-    pub gateway: String,
+    pub name: String,
+    /// `use:`: the provider's model id.
     pub model: String,
+    /// `via:`: a gateway name; default `openrouter`.
+    pub gateway: String,
+    /// `temperature`, `max_tokens` and other settings passed to the gateway.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub params: serde_json::Map<String, Value>,
+    /// Per attempt; default 60s.
+    pub timeout: Dur,
+    /// Default 2.
+    pub retries: u32,
+    /// Other named models, tried in order when this one fails.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback: Vec<String>,
 }
 
+/// Default per-attempt model timeout.
+pub const DEFAULT_MODEL_TIMEOUT_SECS: u64 = 60;
+/// Default model retries.
+pub const DEFAULT_MODEL_RETRIES: u32 = 2;
+
+/// Retry policy of a channel or adapter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetryPolicy {
     pub attempts: u32,
@@ -584,28 +785,44 @@ pub enum Backoff {
     Fixed,
 }
 
-/// Run limits.
+// ---------------------------------------------------------------------------------
+// Limits and checkpoints
+
+/// `limits:`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
+    /// Step runs per run, all loops included.
     pub max_steps: u32,
+    /// Working time per run; waiting for people excluded.
+    pub timeout: Dur,
+    /// Per step, retries included.
+    pub step_timeout: Dur,
+    /// Total time including waiting for people.
+    pub wait_timeout: Dur,
     pub on_limit: OnLimit,
-    pub run: Dur,
-    pub step: Dur,
-    pub wall: Dur,
-    pub on_timeout: OnLimit,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             max_steps: 100,
+            timeout: Dur::from_secs(600),
+            step_timeout: Dur::from_secs(60),
+            wait_timeout: Dur::from_secs(30 * 86_400),
             on_limit: OnLimit::Fail,
-            run: Dur::from_secs(600),
-            step: Dur::from_secs(60),
-            wall: Dur::from_secs(30 * 86_400),
-            on_timeout: OnLimit::Fail,
         }
     }
+}
+
+/// What a run limit does: `limits.on_limit`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnLimit {
+    /// End the run as failed.
+    #[default]
+    Fail,
+    /// End the run as stopped, with the current result as `partial`.
+    Stop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -616,21 +833,14 @@ pub enum StoreKind {
     Host,
 }
 
+/// `checkpoints:`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CheckpointConfig {
     pub store: StoreKind,
+    /// sqlite file; default `./agenz.db`.
     pub path: Option<String>,
-    pub retention: Option<Dur>,
-}
-
-/// A tool contract from `requires.tools`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ToolContract {
-    pub name: String,
-    pub description: Option<String>,
-    pub input: Ty,
-    pub output: Ty,
-    pub side_effects: bool,
+    /// `keep:`: delete finished runs after this long.
+    pub keep: Option<Dur>,
 }
 
 #[cfg(test)]
@@ -640,25 +850,53 @@ mod tests {
 
     use super::*;
 
-    fn person(channel: Option<(&str, Value)>) -> HumanDecl {
-        HumanDecl {
+    fn person(kind: &str, config: Value) -> PersonDecl {
+        PersonDecl {
             name: "oncall".into(),
-            channel: channel.map(|(kind, config)| Channel {
-                kind: kind.into(),
-                config_src: json!({"token": "$env.SLACK_TOKEN"}),
-                config,
-            }),
+            channel: Channel { kind: kind.into(), config_src: json!({"token": "$env.SLACK_TOKEN"}), config },
+            implicit: false,
         }
     }
 
     /// A binding plugin sees the resolved config, never the source.
     #[rstest]
-    #[case::with_channel(
-        Some(("slack", json!({"token": "xoxb-1"}))),
+    #[case::plugin(
+        "slack",
+        json!({"token": "xoxb-1"}),
         json!({"name": "oncall", "channel": "slack", "config": {"token": "xoxb-1"}})
     )]
-    #[case::without_channel(None, json!({"name": "oncall", "channel": null, "config": null}))]
-    fn plugin_view(#[case] channel: Option<(&str, Value)>, #[case] want: Value) {
-        assert_eq!(person(channel).plugin_view(), want);
+    #[case::app("app", Value::Null, json!({"name": "oncall", "channel": "app", "config": null}))]
+    fn plugin_view(#[case] kind: &str, #[case] config: Value, #[case] want: Value) {
+        assert_eq!(person(kind, config).plugin_view(), want);
+    }
+
+    #[rstest]
+    #[case::openrouter("openrouter", Some(GatewayKind::Openrouter))]
+    #[case::cloudflare("cloudflare", Some(GatewayKind::Cloudflare))]
+    #[case::old_name("openai_compatible", None)]
+    fn gateway_kinds(#[case] s: &str, #[case] want: Option<GatewayKind>) {
+        assert_eq!(GatewayKind::parse(s), want);
+        if let Some(k) = want {
+            assert_eq!(k.as_str(), s);
+        }
+    }
+
+    /// Secrets in resolved configs never reach the digest or serialized form.
+    #[test]
+    fn resolved_configs_are_not_serialized() {
+        let t = ToolDecl {
+            name: "issue_refund".into(),
+            description: None,
+            input: None,
+            runner: ToolRunner::Http,
+            config_src: json!({"url": "https://x", "headers": {"A": "{{ $env.T }}"}}),
+            config: json!({"url": "https://x", "headers": {"A": "secret"}}),
+            timeout: None,
+            retries: 0,
+            confirm: None,
+        };
+        let s = serde_json::to_string(&t).unwrap();
+        assert!(!s.contains("secret"), "{s}");
+        assert!(!format!("{t:?}").contains("secret"));
     }
 }

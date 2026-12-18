@@ -12,7 +12,7 @@ use crate::ast::{BinOp, Expr, Kind, MacroKind, UnOp};
 /// Built-in opaque types, spelled as reserved names.
 pub(crate) const DURATION: &str = "$duration";
 pub(crate) const TIMESTAMP: &str = "$timestamp";
-pub(crate) const VISITS: &str = "$visits";
+pub(crate) const RUNS: &str = "$runs";
 pub(crate) const ENV: &str = "$env";
 
 pub(crate) fn duration_ty() -> Ty {
@@ -28,8 +28,7 @@ pub struct TypeEnv<'a> {
     pub types: &'a TypeTable,
     /// State field name -> the type `$field` reads as.
     pub state: &'a IndexMap<String, Ty>,
-    pub inputs: &'a IndexMap<String, Ty>,
-    /// Step ids, for `$run.visits.<step>`.
+    /// Step ids, for `$run.runs.<step>`.
     pub steps: &'a IndexSet<String>,
     /// Branch-local bindings (`map` `as`) and ask placeholders, by name without `$`.
     pub locals: IndexMap<String, Ty>,
@@ -41,10 +40,9 @@ impl<'a> TypeEnv<'a> {
     pub fn new(
         types: &'a TypeTable,
         state: &'a IndexMap<String, Ty>,
-        inputs: &'a IndexMap<String, Ty>,
         steps: &'a IndexSet<String>,
     ) -> Self {
-        TypeEnv { types, state, inputs, steps, locals: IndexMap::new(), narrowed: IndexMap::new() }
+        TypeEnv { types, state, steps, locals: IndexMap::new(), narrowed: IndexMap::new() }
     }
 
     /// The type of a root reference `$name`, if it resolves.
@@ -53,12 +51,13 @@ impl<'a> TypeEnv<'a> {
             return Some(t.clone());
         }
         match name {
-            "input" => Some(Ty::Record(Arc::new(RecordTy { fields: self.inputs.clone() }))),
+            "input" => Some(Ty::String),
+            // App facts: untyped; a missing key reads as null.
+            "context" => Some(Ty::Json),
             "run" => Some(Ty::record([
                 ("id".to_string(), Ty::String),
                 ("steps".to_string(), Ty::Int),
-                ("caller".to_string(), Ty::optional(Ty::String)),
-                ("visits".to_string(), Ty::Named(VISITS.into())),
+                ("runs".to_string(), Ty::Named(RUNS.into())),
             ])),
             "env" => Some(Ty::Named(ENV.into())),
             n => self.state.get(n).cloned(),
@@ -71,7 +70,7 @@ pub fn ty_name(t: &Ty) -> String {
     match t {
         Ty::Named(n) if n == DURATION => "duration".into(),
         Ty::Named(n) if n == TIMESTAMP => "timestamp".into(),
-        Ty::Named(n) if n == VISITS => "map<string, int>".into(),
+        Ty::Named(n) if n == RUNS => "map<string, int>".into(),
         Ty::Named(n) if n == ENV => "map<string, string>".into(),
         t => t.to_string(),
     }
@@ -171,7 +170,7 @@ impl<'e, 'a> Checker<'e, 'a> {
                         (**v).clone()
                     }
                     Ty::Json => Ty::Json,
-                    t if is_named(t, VISITS) => Ty::Int,
+                    t if is_named(t, RUNS) => Ty::Int,
                     t if is_named(t, ENV) => Ty::String,
                     t => {
                         if let Some(r) = self.types().record_of(t) {
@@ -364,9 +363,9 @@ impl<'e, 'a> Checker<'e, 'a> {
     ) -> Result<SelectResult, ExprDiag> {
         let mismatch = |msg: String| Err(ExprDiag::new(msg, start, end).with_code(DiagKind::TypeMismatch));
         let base = t.strip_optional();
-        if is_named(base, VISITS) {
+        if is_named(base, RUNS) {
             if !self.env.steps.contains(field) {
-                return Err(ExprDiag::new(format!("`$run.visits.{field}`: no step named `{field}`"), start, end)
+                return Err(ExprDiag::new(format!("`$run.runs.{field}`: no step named `{field}`"), start, end)
                     .with_code(DiagKind::UnknownStep));
             }
             return Ok(SelectResult::Plain(Ty::Int));
@@ -545,7 +544,7 @@ impl<'e, 'a> Checker<'e, 'a> {
     fn sized(&self, e: &Expr, t: &Ty) -> Result<(), ExprDiag> {
         match t.strip_optional() {
             Ty::String | Ty::List(_) | Ty::Map(..) | Ty::Json => Ok(()),
-            t if is_named(t, VISITS) || is_named(t, ENV) => Ok(()),
+            t if is_named(t, RUNS) || is_named(t, ENV) => Ok(()),
             other => Err(ExprDiag::new(
                 format!("`size` needs a string, list or map, found {}", ty_name(other)),
                 e.start,
@@ -716,7 +715,7 @@ impl<'e, 'a> Checker<'e, 'a> {
                         fail()
                     }
                 }
-                t if is_named(t, VISITS) || is_named(t, ENV) => Ok(Ty::Bool),
+                t if is_named(t, RUNS) || is_named(t, ENV) => Ok(Ty::Bool),
                 _ => fail(),
             },
         }

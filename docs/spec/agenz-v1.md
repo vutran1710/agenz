@@ -1,19 +1,20 @@
 # Agenz v1 specification
 2026-12-17 · @Vu
 ## Overview
-Agenz is an in-process agent runtime: one Rust core executes agents declared in YAML, and thin bindings expose it to host languages. Every possible path of an agent is readable in its file; the LLM decides only inside declared bounds.
+Agenz is the simplest declarative agent builder: one YAML file, readable top to bottom, that starts at five lines and grows only as far as the agent needs. Underneath, one Rust engine runs every agent identically, embedded in an app or as a server, and every possible path is visible in the file. The product name is a placeholder until a final name is chosen.
 ### Goals for v1
-- One agent file format, identical behavior in every host language.
-- Bounded by construction: every loop, step and run has a limit; unbounded cycles fail to load.
-- Typed state with algebraic reducers, so merges and parallel writes are checked at load time.
-- Pluggable LLM gateways (Cloudflare AI Gateway, OpenRouter, OpenAI-compatible, Anthropic, host-defined).
-- Human input as a first-class, typed, pausable operation.
-- Testable without real LLM calls.
+- Simplest first: a working agent in five lines; every other field optional, with a default.
+- Plain words for users: no type theory; named steps run in the order written unless a step says where to go next.
+- Bounded by construction: every loop, step and run has a limit; unbounded loops fail to load.
+- Safe by declaration: the file lists every tool the agent can call and every person it can ask.
+- One engine, identical behavior in every language and in server mode.
+- Testable without real model calls.
 ### In scope
-- Rust crates for the core, CLI `agenz`, and standalone server `agenz serve` (REST, AG-UI and A2A over SSE).
-- Bindings: Python (`agenz` on PyPI, PyO3) and TypeScript (`agenz` on npm, napi-rs).
-- Step kinds: `llm`, `classify`, `match`, `tool`, `custom`, `parallel`, `map`, `end`, plus implicit `ask(...)`.
-- Checkpoint stores: `memory` and `sqlite` built in; others through the host.
+- Rust crates for the engine, the CLI `agenz`, and the standalone server `agenz serve` (REST, AG-UI and A2A over SSE).
+- Bindings: Python (PyO3) and TypeScript (napi-rs).
+- Steps as a flat graph of named steps: `prompt`, `tool`, `classify`, `ask`, `run`, `return`, plus `set`, `for_each`, matching `next:` and parallel `next: [a, b]`.
+- Tools by `command`, `http`, `mcp` or the app; people by `http`, `pause`, `cli` or the app, and by channel plugins (Slack, e-mail, chat apps) the app registers.
+- Checkpoint stores: `memory` and `sqlite` built in; others through the app.
 ### Out of scope for v1
 - `agent_swarm` (the name is reserved in the API).
 - Agent registry, sealed or remote steps, marketplace.
@@ -21,321 +22,300 @@ Agenz is an in-process agent runtime: one Rust core executes agents declared in 
 - Nested `parallel` beyond one level; `vector_search` step.
 ### Terms
 | Term | Meaning |
-| Agent file | A YAML document with `kind: agent` |
+| Agent file | A YAML document describing one agent: `name`, a model and `steps` |
 | Program | The validated, compiled form of an agent file |
-| Host | The application embedding Agenz; supplies tools and custom steps, and may answer for the people an agent asks |
+| Host | The application embedding Agenz; provides the tools, handlers and people declared as {} |
 | Run | One execution of a program, identified by a `RunId` (UUID v7) |
 | Checkpoint | Serialized run state sufficient to resume in another process |
-## File format
-An agent is one YAML 1.2 document, conventionally named `<name>.agenz.yaml`. Unknown top-level keys are a load error.
+## Agent file
+An agent is one YAML file, plus an optional `prompts/` folder beside it. Only `name` and one model call are required; every other field is optional and has a default.
+### Smallest valid agent
 ```yaml
-agenz: 1                 # spec version, required
-kind: agent                # default: agent
-name: support-answer       # required, [a-z0-9-]+
-version: 1.0.0             # optional, semver
-
-inputs:  { message: string, customer_id: string }
-outputs: { reply: string }
-
-types: { ... }             # sum types and records
-state: { ... }             # typed fields with reducers
-
-gateways: { ... }
-models: { ... }
-
-limits: { ... }
-checkpoints: { ... }       # optional; memory by default; host may override
-prompts: ./prompts         # optional; <step>.md files instead of inline prompts
-humans: { ... }            # people asked by name with ask:<name>(...); optional
-
-requires:
-  tools: { ... }           # tool contracts the host must satisfy
-
-entry: route               # optional if steps has exactly one step
-steps: { ... }             # ordered map, step id -> step
-```
-### Rules
-- `agenz` must equal `1`. Any other value fails with a clear version message.
-- Identifiers (step ids, field names, type names, aliases) match `[A-Za-z_][A-Za-z0-9_]*`. Type names and variant names start uppercase by convention; this is not enforced.
-- `entry` may be omitted only when `steps` has exactly one entry.
-- A step with no `next` and no `cases` continues to `end`.
-- Defaults keep small agents small: a single `llm` step with one model alias needs no `entry`, `next`, `limits` or `state`.
-### Minimal valid agent
-```yaml
-agenz: 1
 name: hello
-models:
-  default: { gateway: openrouter, model: anthropic/claude-haiku-5-5 }
+model: anthropic/claude-haiku-5-5
 steps:
   greet:
-    type: llm
-    prompt: "Say hi to {{ $input.name }}"
+    prompt: "Say hi to {{ $input }}"
 ```
-With no `gateways` block, the gateway names `openrouter`, `anthropic` and `openai` resolve to built-in defaults that read `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`.
-## Type system and state
-State is a record of typed fields. Each field’s declared type fixes both its value shape and its reducer, the lawful operation that combines writes. There is no untyped state.
-### Value types
-| Syntax | Meaning |
-| `bool`, `int`, `number`, `string`, `json` | Scalars; `json` is any JSON value, unchecked |
-| `T?` | Optional |
-| `{ a: T, b: U }` | Inline record |
-| `Name` | A declared record or sum type |
-### Declared types
+### Top-level fields
+| Field | Required | Default | Purpose |
+| `name` | yes |  | Lowercase letters, digits, dashes |
+| `version` | no | none | The agent’s own version (semver); shown in traces |
+| `description` | no | none | One line about the agent |
+| `prompts` | no | `./prompts` if it exists | Prompt folder, or a map of prompt texts by step name |
+| `model` / `models` | one of them |  | One model for all steps, or named models |
+| `gateways` | no | OpenRouter, Anthropic, OpenAI from env keys | Where model calls go |
+| `state` | no | inferred from step names, `save:` and `set:` | How repeated writes to a field combine |
+| `types` | no | none | Reusable shapes for `returns:` and `choices:` |
+| `tools` | no | none | Every tool the agent may call |
+| `ask` | no | one person, `user` | Every person or group the agent may ask |
+| `limits` | no | see Limits | Step, time and wait limits |
+| `checkpoints` | no | `memory` | Where paused runs are saved |
+| `steps` | yes |  | Named steps: a graph, run in the order written by default |
+### Rules
+- There is no format-version field. A file is read as the current format; `agenz migrate` rewrites older files when the format changes. Editors can get completion from a `# yaml-language-server: $schema=...` comment.
+- There is no `inputs` field. The input is always one piece of text, `$input`. Facts the app already knows (user id, email) are passed as context and read as `$context.<key>`.
+- There is no `outputs` field. A run’s output is the result of the last step that ran; end with `return:` to shape it.
+- There is no `entry` field. A run always starts at the first step.
+- Unknown keys are a load error, with a “did you mean” suggestion.
+### Four levels
+Users meet features only when they need them. Docs and `agenz init` follow this order.
+| Level | Adds | Example |
+| 1. Prompt | `model`, one prompt step | A summarizer |
+| 2. Steps and tools | several named steps, `tools`, `$` references | Look up an invoice, then reply |
+| 3. Decisions | `classify`, `ask`, matching in `next:` | Route a ticket, get approval |
+| 4. Advanced | parallel `next: [a, b]`, `for_each`, cycles with `max_runs`, `state`, `types`, custom gateways | A research pipeline |
+### Simplicity budget
+A new feature may not change the Level 1 example or add a required field anywhere. A proposal that breaks this rule needs an explicit decision to break it.
+### agenz init
+`agenz init <name>` writes a Level 1 agent with every optional field present but commented out, each with a one-line explanation. The full reference file in the repository lists every field with its default.
+## Values and state
+Users write plain type words; the engine maps them to algebraic types and lawful reducers internally. Nobody needs to know the algebra to use it, and the engine still enforces it.
+### Type words
+| Write | Meaning | Engine type |
+| `text` | Any string | `string` |
+| `number` | Integer or decimal | `number` |
+| `yes/no` | Boolean | `bool` |
+| `{ a: text, b: number }` | A record | record |
+| `list of T` | Ordered list | `list<T>` |
+| `one of [a, b, c]` | One of fixed choices | sum type, unit variants |
+| `one of:` with `- name: { fields }` items | A choice that can carry fields | sum type with payloads |
+| `T?` | May be missing | optional |
+| A name from `types:` | That shape | named type |
+### State fields
+Every step’s result is saved under the step’s name (`$invoice`), or under `save: x` when a step sets it. `set:` writes other fields. By default a field keeps the latest value written. Declare it under `state:` only to combine writes differently:
+| Write | Repeated writes | Engine reducer | Parallel writes |
+| `text`, `number`, any type (default) | Latest value replaces | `last` | not allowed |
+| `list of T` | Each value is appended | `append` | allowed; merged in input order |
+| `unique list of T` | New values added, duplicates ignored | `union` | allowed |
+| `total` | Numbers are added | `sum` | allowed |
+| `highest` / `lowest` | Keeps the max / min | `max` / `min` | allowed |
+- Parallel branches buffer their writes and merge them at the join, in branch or input order, so results are the same on every run.
+- A field that keeps only the latest value cannot be written by two parallel branches. The load fails with a plain message: “`answer` is written by two parallel steps and would keep only one. Use `list of text` to keep both.”
+- Values written with `set:` go through the same rules, so `set: { findings: $x }` appends when `findings` is a list.
+### Types
 ```yaml
 types:
-  Message: { role: string, text: string }    # record
-  Route: billing | tech | other              # sum type, unit variants
-  Decision:                                  # sum type with payloads
-    | Approve
-    | Reject   { reason: string }
-    | Escalate { to: string }
+  Review: { ok: yes/no, notes: text }
+  Refund:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
 ```
-Sum-type values serialize as `"Approve"` for unit variants and `{"Reject": {"reason": "..."}}` for payload variants. Records serialize as JSON objects.
-### State fields and reducers
-A state field’s type is a reducer type wrapping a value type. A bare value type `T` means `last<T>`.
-| Field type | Value | Combine | Identity | Commutative | Idempotent |
-| `list<T>` | array | append | `[]` | no | no |
-| `set<T>` | array, unique, canonical order | union | `[]` | yes | yes |
-| `sum<N>` | `int` or `number` | `+` | `0` | yes | no |
-| `max<N>` | `int` or `number` | max | unset | yes | yes |
-| `min<N>` | `int` or `number` | min | unset | yes | yes |
-| `last<T>` | `T` | right wins | unset | no | yes |
-| `map<K, R>` | object | per key with `R` | `{}` | as `R` | as `R` |
-- `K` in `map<K, R>` must be `string` or a unit-only sum type. `R` must be a reducer type.
-- Fields with an identity start at it. Fields without one start unset; reading an unset field is an `EvalError::Missing` unless the field type is optional.
-- A step’s `output: $field` writes through the field’s reducer. A write is never a raw assignment except for `last<T>`, whose reducer is assignment.
-- `set<T>` equality uses canonical JSON (sorted keys, normalized numbers).
-### Laws are enforced, not documented
-- Parallel writes: two branches of one `parallel` or `map` may write the same field only if its reducer is commutative. Otherwise the load fails with `NonCommutativeParallel`.
-- Retries: a step whose model or tool is retried after a partial write may re-apply that write only to idempotent fields. Non-idempotent writes are buffered and applied once, after the step succeeds.
+A choice value is written `approve` or `{ partial: { amount: 40 } }`. In `next:` cases, `approve` and `partial` match those choices, and the picked choice’s fields are then available as `$refund.partial.amount`. In expressions, `$refund.partial` is true when that choice was picked.
 ### Reserved names
-State fields may not be named `input`, `run` or `env`.
-## Expressions and templates
-One reference syntax, `$name`, works everywhere a value is read: conditions, step inputs, outputs and prompt templates.
+State fields and steps may not be named `input`, `context`, `run`, `env`, `result` or `end`.
+## Expressions, templates and prompts
+One reference syntax, `$name`, works everywhere a value is read: conditions, `with:`, `set:`, `check:` and prompts.
 ### References
 | Reference | Resolves to |
-| `$field` | State field `field` |
-| `$field.a.b` | Nested access into a record or sum-type payload |
-| `$input.x` | Run input `x` |
-| `$run.visits.<step>`, `$run.steps`, `$run.caller`, `$run.id` | Run metadata |
-| `$env.X` | Environment variable `X`, resolved at load for config, at run for expressions |
-Expressions (CEL)
-- Expression positions (`when:`, `on:`, `over:`, step `input:` values that are not literals) are CEL.
-- Before compiling, the loader rewrites each `$name` to a CEL identifier. `$input`, `$run` and `$env` become CEL variables of the same name; every state field becomes a top-level variable.
-- Expressions compile once at load and are type-checked against the `TypeEnv`. A reference to an unknown field, or a type mismatch, fails `validate`.
-- Sum-type tests use the built-in `is(value, "Variant")`. Payload fields are reachable as `$decision.reason` only inside a `match` case for that variant.
-- No user-defined functions in v1. CEL standard functions (`size`, `contains`, `startsWith`, `matches`, `has`, timestamps, durations) are available.
+| `$input` | The run’s input text |
+| `$context.key` | A fact passed by the app or server; missing keys read as empty |
+| `$field`, `$field.a.b` | A state field, and paths into it |
+| `$run.id`, `$run.steps`, `$run.runs.<step>` | Run metadata |
+| `$env.X` | An environment variable |
+### Conditions
+- `match:`, `check:` and values in `with:` and `set:` use CEL underneath, with `$` references rewritten before compiling.
+- Plain-word operators are accepted and preferred: `not`, `and`, `or`. They avoid YAML quoting problems (`!$x` at the start of a value is a YAML error).
+- Helpers: `has($context.email)` (value present), `first_of($a, $b)` (the first value present), `size($list)`, `contains`, `startsWith`, `matches`.
+- `$result` is the current step’s result, inside its own `set:`.
+- Expressions compile at load. A `$` reference to a name that is neither a step, a saved field nor declared state fails `validate`. Paths inside untyped values (tool results) are checked when the step runs.
+### Templates
+Prompt text and string values use minijinja: `{{ $x }}`, `{% if $x %}…{% endif %}`, `{% for x in $list %}…{% endfor %}`, filters such as `truncate(2000)`. Non-text values render as compact JSON.
+### Prompts
+A step’s own `prompt:` is always the instruction text itself, never a file path. A step with no action and no `match:` is a prompt step whose text is found by its name:
 ```yaml
-when: $critique.pass && $run.visits.check < 3
-when: $order.total > 100 && $customer.tier in ["gold", "vip"]
-```
-Templates (minijinja)
-- String values in `prompt:`, `system:`, `ask(...)` questions and config strings are minijinja templates when they contain `{{`.
-- Inside templates the same `$name` references are available.
-- Templates are compiled at load; unknown references fail `validate`.
-- Non-string values render as compact JSON unless a filter is applied (`| yaml`, `| bullet`, `| json`).
-```yaml
-prompt: "Answer {{ $question }} using:\n{{ $docs | bullet }}"
-base_url: "https://{{ $env.LLM_HOST }}/v1"
-```
-### Config values
-A config value that is exactly `$env.X` is replaced by the variable’s value at load. A missing variable is a load error unless a default is given: `$env.X ?? "fallback"`.
-## Steps
-Every step has a `type` and the common fields below; the rest depends on the type. Eight step types exist in v1.
-### Common fields
-| Field | Type | Default | Notes |
-| `type` | step type | required |  |
-| `timeout` | duration | `limits.timeout.step` | Covers retries |
-| `on_timeout` | `fail` | `end` | step id | `limits.on_timeout` |  |
-| `loop` | `{ max_visits, on_limit }` | none | Required on at least one step of every cycle |
-| `next` | see Control flow | `end` | Not on `match`, `classify` or `end` |
-### Step types
-| Type | Purpose | Key fields |
-| `llm` | One model call, optional tool use and structured output | `model`, `system`, `prompt`, `input`, `tools`, `response`, `output` |
-| `classify` | Pick one variant of a sum type | `model`, `input`, `classes`, `min_confidence`, `on_low_confidence`, `output`, `cases` |
-| `match` | Branch exhaustively on a value | `on`, `cases` |
-| `tool` | Call one host tool directly | `tool`, `input`, `output` |
-| `custom` | Run a host handler that returns state writes | `handler` |
-| `parallel` | Run fixed branches concurrently | `branches`, `join`, `on_error` |
-| `map` | Run one body per list item concurrently | `over`, `as`, `do`, `max_concurrency`, `on_error`, `output` |
-| `end` | Finish the run and produce outputs | `output` |
-#### `llm`
-```yaml
-answer:
-  type: llm
-  model: smart                 # alias from models:
-  system: "Answer only from the documents."
-  prompt: "{{ $question }}\n\n{{ $docs | bullet }}"
-  tools: [lookup_order]        # optional; host tools the model may call
-  max_tool_rounds: 5           # default 5
-  response: { pass: bool, notes: string }   # optional structured output
-  output: $answer
-  next: critique
-```
-- With `response`, the adapter must report `json_schema` capability; the reply is parsed and type-checked against `response`.
-- Without `response`, the output is the final assistant text, typed `string`.
-#### Prompt files
-Long prompts can live next to the agent instead of inside it:
-```yaml
-prompts: ./prompts          # relative to this file
-steps:
-  answer: { type: llm, model: smart, output: $answer, next: critique }   # prompts/answer.md
-```
-```
-prompts/
-  answer.md                 # the prompt of step `answer`
-  answer.system.md          # its system prompt (optional)
-  critique.md
-```
-- `<step>.md` is the `prompt` of the `llm` step with that id, and `<step>.system.md` its `system`. Step ids are unique, so files never collide between steps.
-- A step takes each of `prompt` and `system` either inline or from its file, never both (`PromptConflict`). Steps may mix: an inline `prompt` with a `system` file is fine.
-- The files are templates like inline prompts, type-checked when the agent loads; an error names the file. Their text is part of the agent's digest, so editing a prompt is a new agent version.
-- A `.md` file that matches no `llm` step is reported (`UnusedPromptFile`, a warning). `README.md` is ignored, and so are files that do not end in `.md`.
-- Agents loaded from a string resolve `prompts:` against the working directory.
-- Tool calls inside an `llm` step run through the host and count toward the step’s `timeout`, not toward `max_steps`.
-#### `classify`
-```yaml
-route:
-  type: classify
-  model: fast
-  input: $message
-  classes: Route                # sum type with unit variants
-  descriptions:
-    billing: "Charges, refunds, invoices"
-    tech:    "Bugs, errors, how-to"
-    other:   "Anything else"
-  min_confidence: 0.7
-  on_low_confidence: clarify
-  output: $route
-  cases:
-    billing: billing_flow
-    tech:    tech_flow
-    other:   fallback
-```
-- `classes` must name a sum type whose variants are all unit variants. Every variant needs a description and a case.
-- Confidence comes from the model’s structured reply (`{ class, confidence }`). Below `min_confidence`, control goes to `on_low_confidence` and `output` is not written.
-#### `match`
-```yaml
-decide:
-  type: match
-  on: $decision
-  cases:
-    Approve:  issue_refund
-    Reject:   reply_rejection      # $decision.reason in scope
-    Escalate: { call: notify_human, then: done }
-```
-- `on` may be a sum type, `bool` (cases `true` and `false`), a unit-only sum type, or an `ask(...)` with `select: one`.
-- Cases must be exhaustive. A `_` case is allowed and covers all remaining variants; `validate` warns when `_` hides variants added later.
-- There is no separate `branch` step: boolean conditions use `match` on a `bool` expression.
-#### `tool`
-```yaml
-refund:
-  type: tool
-  tool: issue_refund
-  input: { invoice_id: $invoice.id, amount: $invoice.amount }
-  output: $refund
-```
-The tool must appear in `requires.tools`; its input and output are checked against the declared contract.
-#### `custom`
-```yaml
-enrich:
-  type: custom
-  handler: load_customer
-  next: route
-```
-The host handler receives a read-only state view and returns a list of field writes, each applied through its reducer and type-checked.
-parallel and map are specified under Control flow.
-#### `end`
-```yaml
-done:
-  type: end
-  output: { reply: $answer }
-```
-`output` must produce exactly the agent’s declared `outputs`. With a single declared output whose name matches a state field, `output` may be omitted.
-## Control flow
-Control moves along `next` edges and `match` or `classify` cases. Every cycle is bounded, and every subroutine returns.
-### Targets
-A `next` value or a case value is one of:
-| Form | Meaning |
-| `step_id` | Go to that step |
-| `end` | Finish the run (implicit `end` step with default output) |
-| `return` | Return to the innermost caller’s `then` |
-| `{ call: target, then: step_id }` | Push `then`, go to `target` |
-### Call and return
-- `call` pushes the `then` step onto the run’s call stack; `return` pops it. `$run.caller` is the step that issued the call.
-- Every path from a call target must reach `return` or `end`. A call target that can fall into `end` is allowed: the run ends.
-- `return` with an empty call stack is a load error when it is statically reachable from `entry` without a call.
-- Call depth is limited to 16.
-### Loops
-```yaml
-check:
-  type: match
-  on: $critique.pass
-  cases:
-    true:  done
-    false: answer
-  loop:
-    max_visits: 3
-    on_limit: escalate
-```
-- `$run.visits.<step>` counts executions of a step in the run, including the current one.
-- When a step with `loop` would run for the `max_visits + 1`th time, control goes to its `on_limit` instead.
-- At load, every strongly connected component of the step graph must contain at least one step with `loop.max_visits`. Otherwise `UnboundedCycle`.
-- `limits.max_steps` caps all step executions in a run, as a backstop.
-### Parallel
-```yaml
-enrich:
-  type: parallel
-  branches: [customer_lookup, order_lookup, { call: sentiment }]
-  join: all                # all | first | { at_least: n }
-  on_error: fail_fast      # fail_fast | collect
-  timeout: 20s
-  next: answer
-```
-- Each branch runs from its target until it reaches `return` or a step with no `next`. Branch targets must not reach `end`.
-- Each branch reads a snapshot of state taken at the fork. Writes are buffered per branch and merged at the join with each field’s reducer, in branch order.
-- `join: all` waits for every branch. `first` continues after the first success and cancels the rest. `at_least: n` continues after `n` successes and cancels the rest.
-- `fail_fast` cancels the others on the first failure and fails the step. `collect` waits for all and writes `list<Result<T, Error>>` to the step’s `output`.
-- Nested `parallel` or `map` inside a branch is a load error in v1.
-### Map
-```yaml
-summarize_docs:
-  type: map
-  over: $docs                  # list<Doc>
-  as: $doc                     # branch-local binding
-  do: { call: summarize_one }
-  max_concurrency: 5           # default 4
-  output: $summaries           # list<Summary>, input order
-  next: answer
-```
-- Each body produces one result value; how the body declares it is an open question (see Implementation plan).
-- Results are collected by index, so `output` keeps input order regardless of completion order.
-- Other state writes from bodies follow the same reducer rules as `parallel`.
-- An empty list completes immediately with `[]`.
-### Counting
-Each step execution inside a branch counts toward `max_steps` and that step’s `loop` limit. Timeouts apply per step; the `parallel` or `map` step’s own `timeout` caps the whole group.
-## Human input
-Asking a person is an expression, `ask(...)`, usable wherever a value is expected. The engine compiles each `ask` into an implicit pause point.
+prompts: ./prompts          # a folder (default: ./prompts if it exists), or…
+# prompts:                  # …inline texts keyed by step name; not both
+#   draft: "Write a report on {{ $input }}"
 
-A plain `ask(...)` asks the run's **caller**: whoever started the run, or resumes it. It needs no setup: the run pauses, the question comes back to the caller with the paused result (and as an `ask_pending` event on a stream), and the caller answers with `resume`. Other people are declared under `humans:` and asked by name, `ask:<name>(...)`.
-### People
-```yaml
-humans:
-  admin:
-    http: https://ops.example.com/agenz/asks     # a URL is enough
-  finance:
-    http:                                         # or the URL plus extras
-      url: https://finance.example.com/asks
-      headers: { Authorization: "Bearer {{ $env.FIN_TOKEN }}" }
-      timeout: 30                                 # seconds, per attempt
-      retry: { attempts: 3, backoff: exponential }
-  oncall:
-    slack: { channel: "#ops", token: $env.SLACK_TOKEN }   # a channel plugin
-  moderator:                                      # no channel: answered in code, or the run pauses
+steps:
+  plan:                     # text from prompts/plan.md
+    returns: { questions: list of text }
+  review:
+    prompt: "Review: {{ $plan }}"   # inline instruction
 ```
-- `humans.<name>` is an identifier; `caller` is reserved. A person has at most one channel: the single key under their name names its kind, and what follows is its config.
-- The config is the channel's own business: the file format only resolves `$env` in it (resolved values stay out of the digest, checkpoints and every API) and requires `http` to have a `url`. The channel checks the rest when the agent is created.
-- `http` is built in. Other kinds (`slack`, `telegram`, `whatsapp`, `email`, a ticket queue, ...) are channel plugins the host registers, written in Python, TypeScript or Rust. An agent that declares a kind nobody registered fails its registration check (`missing channels`), unless something else answers that person: a handler in code, mocked answers, or the CLI’s terminal.
+| File | Used for |
+| `prompts/_system.md` | System prompt for every prompt step |
+| `prompts/<step>.md` | Prompt for the step with that name |
+| `prompts/<step>.system.md` | System prompt for that step only |
+| `prompts/partials/*.md` | Shared text, pulled in with `{% include "partials/x.md" %}` |
+- A step with no action, no `match:` and no prompt found is a load error naming both fixes.
+- Prompt files contain text only; model, `returns` and other settings stay in the YAML.
+- Prompt files are part of the agent: they count toward its digest, so editing one makes stale checkpoints incompatible, as editing the YAML does.
+### Config values
+A config value that is exactly `$env.X` is replaced at load; a missing variable is a load error. Inside strings use `{{ $env.X }}`.
+## Steps
+`steps` is a map from step name to step: a graph written as an adjacency list. There is no nesting. Each step does one thing, then names where the run goes next.
+```yaml
+steps:
+  topic:
+    classify: $input
+    next:                            # the cases are the categories
+      billing: { to: [invoice, history], description: Charges and refunds }   # parallel
+      tech: { to: reply, description: Bugs and how-to }
+      other: reply
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    next: decide
+  history:
+    tool: search_docs
+    with: { query: "refunds for {{ $context.customer_id }}" }
+    next: decide
+  decide:                            # reads both results, so it waits for both
+    ask: billing_lead
+    question: "Refund {{ $invoice.amount }}?"
+    choices: [yes, no]
+    next: reply
+  reply:
+    prompt: "Answer: {{ $input }}"
+```
+### Step names
+- The key is the step’s name. Names are unique within the agent; duplicate keys are a load error, never silently merged.
+- Step order is the order written. The loader preserves it; the first step is where a run starts.
+- The name is used everywhere: as the default `save:` field (`$invoice`), for prompt files (`prompts/invoice.md`), in `next:`, in tests, traces, ask ids and `agenz graph`.
+### Actions: one per step
+| Key | Does | Key fields |
+| `prompt` | Calls the model with this instruction | `system`, `model`, `tools`, `max_tool_rounds`, `returns` |
+| none | Calls the model with the step’s text from `prompts:` | as `prompt` |
+| `tool` | Calls a declared tool | `with` |
+| `classify` | Picks one category for a value | `next` cases (the categories), `min_confidence`, `unsure`, `model` |
+| `ask` | Asks a declared person or group | `question`, `choices`, `pick`, `allow_other`, `timeout`, `default` |
+| `run` | Calls a handler in the app, or an HTTP endpoint in server mode | `with` |
+| `return` | Ends the run with this value as output | a value or record |
+A step with no action and a `match:` is a routing step: it only decides where to go. A step with no action, no `match:` and no prompt found is a load error.
+### Fields any step may have
+| Field | Default | Purpose |
+| `next` | the next step written | Where to go after this step; see Flow |
+| `match` | the step’s own result | The value `next:` cases are matched against |
+| `save` | the step name | Field that receives the result |
+| `set` | none | Writes state after the step; `$result` is this step’s result |
+| `wait` | `all` | For results from parallel branches: `all`, `first`, or a list of step names to wait for |
+| `for_each`, `as`, `max_parallel` | none, 4 | Runs this step once per item, in parallel |
+| `max_runs`, `on_max` | none | Required on steps in a cycle; `on_max` is a step, `stop` or `fail` |
+| `check` | none | Validates values before the step runs, e.g. `$invoice.amount: number > 0` |
+| `timeout` | `limits.step_timeout` | Time limit, retries included |
+| `on_error` | `fail` | `fail`, `skip` (continue to `next` with an empty result), or a step name |
+### Prompt steps
+```yaml
+review:
+  prompt: "Is this reply correct and polite? {{ $reply }}"
+  system: Be strict.
+  model: fast                     # with named models
+  tools: [lookup_invoice]         # the model may call these itself
+  returns: { ok: yes/no, notes: text }   # structured output, validated; default text
+```
+Tool results are untyped. They are saved as returned. Data is validated where it is used: by the next tool’s declared `input`, by `check:`, or by `returns:`. Reading a missing path is a step error with a clear message.
+### set
+```yaml
+plan:
+  returns: { questions: list of text }
+  set: { open_questions: $result.questions }
+```
+`set` runs after the action. Writes follow each field’s rules (Values and state), so a list field appends and a `total` adds. Writing a list into a list field adds each item. On a `for_each` step, `set` runs once per item, in input order, with `$result` bound to that item’s result.
+### Output
+The run’s output is the result of the last step that ran. A `return` step ends the run with exactly its value. `validate` warns when different ends produce results of different shapes, and when a run can end right after a tool with `confirm:`.
+## Flow
+After a step, the run follows its `next:`. Without `next:`, it goes to the next step in the order written, and after the last step the run ends. Simple agents therefore need no `next:` at all.
+### Forms of next
+| Form | Means |
+| `next: reply` | Go to one step |
+| `next: [a, b]` | Run `a` and `b` in parallel |
+| `next: end` | End the run; the output is this step’s result |
+| `next:` a map of cases | Match a value and go where its case says |
+### Matching
+```yaml
+editor:
+  ask: editor
+  choices: { one of: [approve, revise: { notes: text }, reject: { reason: text }] }
+  next:                         # matches the step's own result
+    approve: publish
+    revise: draft               # $editor.revise.notes is available in draft
+    reject: rejected
+
+review:                         # routing step: no action
+  match: [$fact_check.ok, $style_check.ok]
+  next:
+    "no, _": { to: research, set: { open_questions: $fact_check.gaps } }
+    "yes, no": draft
+    "yes, yes": editor
+```
+| Pattern | Matches |
+| A choice name (`approve`) | That choice of a `one of` result, or that `classify` category |
+| `other` | A free-text answer, when the ask has `allow_other` |
+| `yes` / `no` | A yes/no value; `true` / `false` are accepted too |
+| A literal (`"gold"`, `3`) | That exact value |
+| `_` | Anything; the fallback |
+| `"a, b"` | Several values at once, when `match:` is a list |
+- Cases are tried top to bottom; the first match wins.
+- Matching must be exhaustive: every possible value is covered, or there is a `_`. A missing case fails `validate` and names it.
+- A case’s target is a step, `end`, a parallel list `[a, b]`, or `{ to: step, set: { … } }` to update state on the way. On a classify step the cases are the categories, and a case may add a description for the model.
+- `match:` defaults to the step’s own result. Set it to match anything else: `match: $review.ok`, `match: has($context.email)`.
+- YAML 1.1 parsers read `yes:` and `no:` keys as booleans. The engine uses a YAML 1.2 parser, and accepts either form.
+### Parallel branches
+- `next: [a, b]` (or a case target list) starts parallel branches. Each branch runs its own chain of steps with a snapshot of state, and delivers its results when it finishes. Nothing is cancelled because another branch finished first.
+- The consumer decides how long to wait. A step that reads results from parallel branches waits according to its own `wait:`:
+  - `all` (default): until every result it reads exists.
+  - `first`: until any one of them exists. The others read as empty; `has($x)` tells which arrived, and `first_of($a, $b)` picks whichever did.
+  - a list of step names: until those exist, whatever else is still running.
+- A step reached by several branches runs once, not once per branch.
+- Results nobody reads block nothing. Those branches keep running, and their writes merge when they finish.
+- A branch that fails makes every step waiting on its result fail too, unless the failed step had `on_error: skip`, which delivers an empty result.
+- Writes from parallel branches merge in branch order. A field that keeps only the latest value cannot be written by two branches (Values and state).
+- `validate` checks that what a step waits for can actually arrive on every path that reaches it, so a step never waits forever.
+- Parallel branches may nest one level: a branch may start its own parallel branches.
+```yaml
+fast_answer:
+  prompt: "Answer briefly: {{ $input }}"
+  model: fast
+  next: reply
+smart_answer:
+  prompt: "Answer carefully: {{ $input }}"
+  model: smart
+  next: reply
+reply:
+  wait: first                   # use whichever answer is ready first
+  return: { answer: first_of($fast_answer, $smart_answer) }
+```
+### Per item: for_each
+```yaml
+research:
+  for_each: $open_questions
+  as: question
+  max_parallel: 5
+  tools: [web_search, fetch_page]
+  returns: { answer: text, urls: list of text }
+```
+The step runs once per item, in parallel, and its result is the list of item results in input order. For several actions per item, the next step can `for_each` over this step’s results. An empty list completes at once with `[]`.
+### Cycles
+Any edge back to an earlier step makes a cycle. Every cycle must contain at least one step with `max_runs`; when that step would run once more, the run goes to its `on_max` instead (a step, `stop`, or `fail`). A cycle without `max_runs` fails to load. `$run.runs.<step>` is how many times a step has run, and `limits.max_steps` caps all step runs as a backstop.
+### What agenz graph shows
+The file already is the graph. `agenz graph` draws it as a Mermaid flowchart: the default edges, case labels, parallel groups and joins, and the `max_runs` bound on each cycle.
+## Asking people
+People are declared like tools: a top-level `ask:` block names each person or group and how to reach them, and steps can only ask someone listed there.
+### Declaring who can be asked
+```yaml
+ask:
+  admin:
+    http: { url: https://ops.internal/approvals }   # POSTs the question
+  mod:
+    slack: { channel: "#moderation", token: $env.SLACK_BOT_TOKEN }   # a channel plugin
+  billing_lead:
+    email: billing-leads@example.com                # a channel plugin
+  customer: {}                                      # the app delivers it
+  anyone: pause                                     # pause; answer via API, AG-UI or A2A
+  me: cli                                           # ask in the terminal
+```
+Without an `ask:` block there is one implicit person, `user`: the terminal when run from the CLI, a paused run in the server, the app’s registered handler when embedded.
+| Channel | Delivers | Answer comes back through |
+| `http` | POST of the question and answer schema | The response (`{"answer": …}`), or the resume API, called by the receiver |
+| `{}` | The app’s registered handler | The app calls `resume`, or answers inline |
+| `pause` | Nothing; the run pauses | REST resume, AG-UI interrupt reply, A2A message |
+| `cli` | A terminal prompt | The terminal |
+| any other kind (`slack`, `email`, …) | A channel plugin the app registers | The plugin: its answer, or the resume API |
+`http`, `{}`, `pause` and `cli` are built in. Every other kind is a channel plugin (below). An agent that uses a kind nobody registered fails to start, unless code answers that person.
 #### The `http` channel
 `http: <url>`, or `url` plus optional extras named like the keyword arguments of Python’s `requests`:
 | Extra | Default | Notes |
@@ -349,14 +329,14 @@ humans:
 | `verify` | `true` | `false`, or the path of a CA bundle |
 | `cert` | none | Client certificate: a PEM path, or `[cert, key]` paths |
 | `proxies` | none | `{ http: url, https: url, all: url }` |
-| `retry` | `{ attempts: 3, backoff: exponential }` | Agenz’s own: retries after the first attempt, as for models |
+| `retry` | `{ attempts: 3, backoff: exponential }` | Retries after the first attempt, as for models |
 
-The step waits for the answer in the response: a 2xx with `{"answer": <value>}`. A timed-out attempt, 408, 429, 5xx and connection errors are retried with backoff, each attempt carrying the same `Idempotency-Key: <run_id>/<ask key>` header; any other status, or a 2xx without `answer`, fails the step. When every attempt timed out, or the ask’s own `timeout` passed while waiting, the ask has timed out (below).
+A 2xx response with `{"answer": <value>}` answers at once. Any other 2xx means the receiver took the question: the run pauses, and the receiver answers through the resume API. A timed-out attempt, 408, 429, 5xx and connection errors are retried with backoff, each attempt carrying the same `Idempotency-Key: <run_id>/<ask key>` header; any other status fails the step.
 #### Channel plugins
 A plugin has a `kind` (the key it serves), an optional `check(person)` and `ask(person, request)`:
 - `person` is `{name, channel, config}`: who is asked, the kind, and their config with `$env` resolved.
-- `check` runs once per person of that kind when the agent is created, and is synchronous. Raising (or returning an error, in Rust) fails creating the agent, reported at `humans.<name>.<kind>`.
-- `ask` returns the answer, or delivers the question and returns `Defer` when the answer comes back later (a reply in a chat thread, a webhook), through `resume`. It is called like an ask handler (sync or async, with the call context), and an error fails the step.
+- `check` runs once per person of that kind when the agent is created, and is synchronous. Raising (or returning an error, in Rust) fails creating the agent, reported at `ask.<name>.<kind>`.
+- `ask` returns the answer, or delivers the question and returns `Defer` when the answer comes back later (a reply in a chat thread, a webhook), through `resume`. It is called like a person handler (sync or async, with the call context), and an error fails the step.
 - Registering a kind twice keeps the last; registering `http` replaces the built-in.
 ```python
 class SlackChannel:                       # a plugin package exports a class like this
@@ -371,208 +351,189 @@ class SlackChannel:                       # a plugin package exports a class lik
                                ref=f"{request.run_id}/{request.key}")
         return Defer()                    # resume(run_id, {key: reply}) brings the answer
 
-desk.add_channel(SlackChannel(client))    # or agent(..., channels=[...])
+support.add_channel(SlackChannel(client))  # or agent(..., channels=[...])
 
-@desk.channel("telegram")                 # inline: a function is the plugin's `ask`
+@support.channel("telegram")              # inline: a function is the plugin's `ask`
 async def telegram(person, request): ...
 ```
 ```ts
-desk.channel({ kind: "slack", check(person) { ... }, async ask(person, request) { ...; return Defer; } });
-desk.channel("telegram", async (person, request) => ...);   // or agent(file, { channels: [...] })
+support.channel({ kind: "slack", check(person) { ... }, async ask(person, request) { ...; return Defer; } });
+support.channel("telegram", async (person, request) => ...);   // or agent(file, { channels: [...] })
 ```
 In Rust a plugin implements `HumanChannel` (`agenz-ports`) and is registered with `AgentBuilder::channel`. `agenz serve` and `agenz run` load no plugins: the server refuses an agent that uses a plugin kind, and the CLI asks those people in the terminal.
-### Who answers
+#### Who answers
 An ask goes, in order, to:
-1. Code: a handler the host registers for that person, `ask("caller", fn)` for a plain `ask(...)` or `ask("admin", fn)` for `ask:admin(...)` (`@agent.ask("admin")` in Python). It wins over the person’s channel. It returns an answer or `Defer`.
-2. The person’s channel, if declared.
-3. Nobody: the run pauses (`Defer`), and the pending request names who it is for (`to`).
+1. Code: a handler the app registers for that person (`@support.person("admin")`). It wins over the person’s channel, and returns an answer or `Defer`.
+2. The person’s channel.
+3. Nobody: the run pauses, and the pending request names who it is for (`to`).
 
-So with no host code at all, every ask to someone without a channel pauses the run.
-### Syntax
-```
-ask(question, choices, select: one|many, min: n, max: n,
-    custom: bool, timeout: duration, default: value)
-ask:<name>(question, choices, ...)
-```
-| Argument | Type | Default | Notes |
-| `question` | template string | required | Rendered with current state |
-| `choices` | sum type name, or `list<T>` expression | required | Static variants or dynamic list from state |
-| `select` | `one` | `many` | `one` |  |
-| `min`, `max` | int | `0`, unbounded | Only with `select: many` |
-| `custom` | bool | `false` | Allows a free-text answer |
-| `timeout` | duration | none | Wall time waiting for the person |
-| `default` | answer value | none | Used on timeout; otherwise `on_timeout` of the enclosing step |
-
-`<name>` must be declared under `humans:` (`UnknownHuman` otherwise), and is written right after the colon, with no space.
-### Answer types
-| `select` | Answer type | Shape |
-| `one` | `One<T> = Picked(T) | Custom(string)` | Exactly one pick, or one custom answer |
-| `many` | `Many<T> = { picked: set<T>, custom: string? }` | A subset, optionally plus a custom answer |
-Without `custom: true`, `One<T>` reduces to `T` and `Many<T>` to `set<T>`.
-### Examples
+A person declared `{}` needs a handler: without one the agent fails to start. The implicit `user` has no channel, so without a handler its questions pause the run (the CLI asks in the terminal).
+### Asking in a step
 ```yaml
-handle:
-  type: match
-  on: ask:admin("How to handle this refund?", RefundChoice, custom: true)
-  cases:
-    Approve: issue_refund
-    Partial: issue_partial      # payload fields filled by the person
-    Reject:  reply_rejection
-    custom:  log_and_escalate
-
-send:
-  type: tool
-  tool: send_email
-  input:
-    body: ask("Which draft?", $drafts)
-
-tag:
-  type: tool
-  tool: add_labels
-  input:
-    labels: ask:moderator("Labels?", $suggested, select: many, min: 1, max: 3, custom: true)
+refund:
+  ask: billing_lead
+  question: "Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?"
+  choices: Refund               # a type, or a list: [yes, no]
+  pick: one                     # one (default) | many
+  min: 1                        # only with pick: many
+  max: 3                        # only with pick: many
+  allow_other: true             # optional free-text answer; default false
+  timeout: 24h                  # optional
+  default: reject               # optional; used on timeout
+  next:
+    approve: full_refund
+    partial: partial_refund
+    reject: reply
+    other: reply                # required when allow_other is true
 ```
-### Semantics
-- Each `ask` gets a stable `AskId` from its position: `<step>.<field path>.ask`, for example `send.input.body.ask`.
-- When reached, the engine renders the question, builds an `AskRequest` (who it is `to`, choices, select rules, answer JSON Schema, deadline) and puts it to whoever answers it, as above.
-- An answer is validated and used immediately. `Defer` checkpoints the run and returns `RunStatus::Paused` with the pending request.
-- `resume(run_id, answers)` validates each answer: picks must come from the offered choices, counts must respect `min`/`max`, payload fields must type-check, and `custom` must be allowed. Any pending ask may be answered through `resume`, whoever it was for.
-- Waiting time does not count toward `limits.timeout.run` or the step timeout; it counts toward `limits.timeout.wall` and the ask’s own `timeout`.
-- An `ask` inside a `parallel` or `map` branch pauses only that branch. The join waits.
-- Sum-type variants with payload fields are presented as forms; unit variants as plain choices. The `answer_schema` lets hosts render either without knowing the agent.
-### Where asks are answered
-| Context | Behavior |
-| Embedded (Python, Node, Rust) | Handlers in code, then channels; otherwise the run pauses |
-| `agenz run` | Answers from `--mocks`, then channels, then a prompt in the terminal (also for a channel kind the CLI has no plugin for) |
-| `agenz test` | Answers from the test file’s `answers:` only; channels are never called |
-| `agenz serve` | Channels (`http`; a plugin kind refuses startup); otherwise the run pauses and the ask appears on REST, AG-UI and A2A |
+- Answer shape: `pick: one` gives one choice, or `{ other: text }` when `allow_other` is set. `pick: many` gives `{ picked: […], other: text? }`.
+- Several people: `ask: [admin, mod]` with `need: any` (first answer wins, default) or `need: all` (every one must answer; the result is a record keyed by person).
+- Short form inside any value: `with: { body: ask.customer("Which draft?", $drafts) }`.
+- Timeout without default: the step fails, and `on_error` decides.
+### Confirming tool calls
+```yaml
+tools:
+  issue_refund:
+    confirm: admin                          # default question names the tool and arguments
+    # confirm: { ask: admin, question: "Refund {{ $amount }}?" }
+```
+The person is asked before every call. A “no” skips the call, and the step’s result says it was declined.
+### What the engine does
+- Each ask is identified by its step name, used for checkpoints, tracing and `resume`.
+- The engine renders the question, builds a request with the choices and a JSON Schema of valid answers, and hands it to the channel.
+- If the answer is not immediate, the run is checkpointed and returns `paused` with the pending request.
+- `resume` checks the answer against the schema: picks must come from the offered choices, counts must respect `min` and `max`, fields must match, and free text needs `allow_other`.
+- Waiting time counts toward `limits.wait_timeout` and the ask’s own `timeout`, not toward working time.
+- An ask inside a parallel branch pauses only that branch; steps that read that branch’s results wait for it.
 ## Limits and timeouts
-Every run, step and model attempt has an effective time limit; nothing can hang or loop forever.
+Every run, step and model call has a time limit, and every loop has a run limit, so nothing can hang or loop forever. All values have defaults.
 ```yaml
 limits:
-  max_steps: 50            # default 100
-  on_limit: fail           # fail | end | <step_id>
-  timeout:
-    run: 5m                # active execution time; default 10m
-    step: 60s              # default per step; default 60s
-    wall: 7d               # including paused time; default 30d
-  on_timeout: fail         # default for steps without their own
+  max_steps: 100        # step runs per run, all loops included
+  timeout: 10m          # working time per run; waiting for people excluded
+  step_timeout: 60s     # per step, retries included
+  wait_timeout: 30d     # total time including waiting for people
+  on_limit: fail        # fail | stop (return the current result)
 ```
-### Precedence
-| Level | Applies to | Set by |
-| Model attempt | One LLM call, before retry | `models.<alias>.timeout` |
-| Step | All attempts and tool calls of one step | `steps.<id>.timeout`, else `limits.timeout.step` |
-| Group | A whole `parallel` or `map` | That step’s `timeout` |
-| Ask | Waiting for a person | `ask(..., timeout:)` |
-| Run (active) | Sum of execution time, excluding pauses | `limits.timeout.run` |
-| Run (wall) | Start to finish, including pauses | `limits.timeout.wall` |
-### Behavior on limit
-- `fail`: the run ends with `RunStatus::Failed` and the reason.
-- `end`: the run ends with `RunStatus::Stopped`; current state is returned and `outputs` are returned as result.partial, not as result.output.
-- `<step_id>`: control jumps there. The target must not be the step that timed out.
-- On any timeout, the engine cancels the in-flight operation. Host callbacks receive cancellation through `Cx.cancel` and must stop promptly; a callback still running 5 s after cancel is abandoned and its result discarded.
-### Stop reasons
-`result.meta.stopped_by` is one of `max_steps`, `loop:<step>`, `timeout:<step>`, `timeout:run`, `timeout:wall`, `cancelled`, or null.
-Durations are written as `500ms`, `30s`, `5m`, `2h`, `7d`.
+### Which limit applies
+| Limit | Covers | Set by |
+| Model attempt | One model call, before a retry | `models.<name>.timeout` |
+| Tool call | One tool call | `tools.<name>.timeout` |
+| Step | All attempts and tool calls of one step | the step’s `timeout`, else `limits.step_timeout` |
+| Parallel group | Parallel branches, from the split until their results are read, or a `for_each` step | that step’s `timeout` |
+| Waiting for a person | One ask | the ask’s `timeout` |
+| Loop | Runs of one step in a cycle | `max_runs` on a step in the cycle |
+| Run, working | All execution time | `limits.timeout` |
+| Run, total | Start to finish, waits included | `limits.wait_timeout` |
+| Run, steps | All step runs | `limits.max_steps` |
+### On a limit
+- A step timeout is a step error: the step’s `on_error` decides (`fail`, `skip`, or a step name).
+- A loop limit goes to `on_max`.
+- A run limit follows `limits.on_limit`: `fail` ends the run as failed; `stop` ends it as stopped and returns the current result as `partial`.
+- On any timeout the engine cancels the work in progress. App callbacks get a cancellation signal; one still running 5 seconds later is abandoned and its result ignored.
+`result.meta.stopped_by` is one of `max_steps`, `max_runs:<id>`, `timeout:<id>`, `timeout`, `wait_timeout`, `cancelled`, or empty.
+Durations are written `500ms`, `30s`, `5m`, `2h`, `7d`.
 ## Models and gateways
-Steps name a model alias; aliases name a gateway and a model; gateways name an adapter. Switching providers is a YAML change.
+Most agents need one line: `model:`. Named models and gateways are there for agents that use several models or route calls through a gateway; switching providers is a YAML change either way.
+### Short form
+```yaml
+model: anthropic/claude-haiku-5-5     # via OpenRouter, using OPENROUTER_API_KEY
+```
+### Named models
+```yaml
+models:
+  fast:
+    use: anthropic/claude-haiku-5-5
+  smart:
+    use: claude-sonnet-5-5
+    via: cf                     # gateway name; default openrouter
+    temperature: 0.2
+    max_tokens: 2048
+    timeout: 45s                # per attempt; default 60s
+    retries: 2                  # default 2
+    fallback: [fast]            # tried in order when this model fails
+```
+With named models, a step picks one with `model: smart`; steps without `model:` use the first one listed.
+### Gateways
 ```yaml
 gateways:
   cf:
-    adapter: cloudflare_ai_gateway
-    config:
-      account_id: $env.CF_ACCOUNT_ID
-      gateway_id: support-prod
-      provider: anthropic
-      api_key: $env.ANTHROPIC_API_KEY
-  openrouter:
-    adapter: openrouter
-    config: { api_key: $env.OPENROUTER_API_KEY }
+    type: cloudflare
+    account_id: $env.CF_ACCOUNT_ID
+    gateway_id: support-prod
+    provider: anthropic
+    api_key: $env.ANTHROPIC_API_KEY
   local:
-    adapter: openai_compatible
-    config: { base_url: "http://localhost:8000/v1" }
+    type: openai
+    url: http://localhost:8000/v1
   internal:
-    adapter: custom
-    handler: company_llm_proxy
-
-models:
-  smart:
-    gateway: cf
-    model: claude-sonnet-5-5
-    params: { temperature: 0.2, max_tokens: 2048 }
-    timeout: 45s
-    retry: { attempts: 2, backoff: exponential }
-    fallback:
-      - { gateway: openrouter, model: anthropic/claude-sonnet-5-5 }
-  fast:
-    gateway: openrouter
-    model: anthropic/claude-haiku-5-5
+    type: custom                # the app registers a handler with this name
 ```
-### Built-in adapters
-| Adapter | Wire format | Required config |
-| `openai_compatible` | OpenAI Chat Completions | `base_url`; `api_key` optional |
-| `anthropic` | Anthropic Messages | `api_key` |
-| `openrouter` | OpenAI-compatible preset | `api_key` |
-| `cloudflare_ai_gateway` | Routes to an upstream provider | `account_id`, `gateway_id`, `provider`, provider key |
-| `custom` | Host function | `handler` |
-Exact endpoint fields for Cloudflare and OpenRouter are to be confirmed against their current docs during implementation.
-### Normalized request and response
-All adapters map one shape: `ChatRequest { model, messages, tools, response_format, params }` and `ChatResponse { message, usage, finish }`. Messages hold parts: text, tool call, tool result.
-### Capabilities
-Each adapter reports `Caps { tools, json_schema, vision, streaming }` per model. At load, a step using `response` requires `json_schema`, and a step with `tools` requires `tools`. Unknown models are assumed capable, with a warning.
-### Retry and fallback
-1. Try the primary target up to `retry.attempts + 1` times. Retry on timeout, 429, 5xx and connection errors; never on 4xx other than 429.
-2. Honor `Retry-After` when present, capped at the remaining step time.
-3. On exhaustion, try each `fallback` target in order with the same retry policy.
-4. All of it runs within the step’s `timeout`.
-### Usage
-Token counts and cost, when the gateway reports them, accumulate into `result.meta.usage` and appear on trace spans.
-## Host interface
-The host supplies all side-effecting code through one Rust trait, `Host`, so each language binding implements a single callback table. The YAML declares what it needs; the host registers it; the loader checks the match.
-### Declaring tool contracts
+| `type` | Wire format | Needs |
+| `openrouter` | OpenAI-compatible preset | `api_key` (default `$env.OPENROUTER_API_KEY`) |
+| `anthropic` | Anthropic Messages | `api_key` (default `$env.ANTHROPIC_API_KEY`) |
+| `openai` | OpenAI Chat Completions, or any compatible server | `url`, `api_key` optional |
+| `cloudflare` | Cloudflare AI Gateway, in front of a provider | `account_id`, `gateway_id`, `provider`, the provider’s key |
+| `custom` | App-provided function | a registered handler |
+Without a `gateways:` block, `openrouter`, `anthropic` and `openai` exist with their default keys. Exact Cloudflare and OpenRouter fields are pinned to their current docs during implementation.
+### Engine behavior
+- All gateways map one internal request and response shape: messages with text, tool calls and tool results; tools; structured-output schema; settings.
+- Each gateway reports per model whether it supports tools and structured output. A step with `returns:` or `tools:` on a model that lacks support fails to load. Unknown models are assumed capable, with a warning.
+- Retries happen on timeouts, rate limits (429), server errors and dropped connections, never on other client errors. `Retry-After` is honored within the step’s time limit. After the retries, each `fallback` model is tried in order.
+- Token counts and cost, when reported, add up into `result.meta.usage` and appear on trace spans.
+## Tools and the app
+The `tools:` block is the complete list of what an agent can call. A tool either says how it runs, or is provided by the app that embeds the agent.
+### Declaring tools
 ```yaml
-requires:
-  tools:
-    lookup_invoice:
-      description: "Fetch an invoice by id"
-      input:  { invoice_id: string }
-      output: { amount: number, status: string }
-    issue_refund:
-      input:  { invoice_id: string, amount: number }
-      output: { refund_id: string }
-      side_effects: true
+tools:
+  lookup_invoice:
+    description: Find the latest invoice for a customer   # shown to the model
+    input: { customer_id: text }    # optional; validates arguments
+    command: [./bin/invoice, lookup]
+    cwd: ./tools                    # optional; default: the agent's folder
+    env: [BILLING_DB_URL]           # optional; env vars passed through
+    timeout: 10s                    # optional
+  issue_refund:
+    input: { invoice_id: text, amount: number }
+    http: { url: https://billing.internal/refunds, headers: { Authorization: "Bearer {{ $env.BILLING_TOKEN }}" } }
+    confirm: admin                  # ask a person before every call
+  search_docs:
+    mcp: { server: https://docs.internal/mcp, tool: search }
+    retries: 2                      # tools are not retried by default
+  send_email: {}                    # provided by the app
 ```
-Handlers (`custom` steps) and custom adapters are collected from their uses; they need no separate declaration. People are declared under `humans:`; answering for them is optional.
-### The trait
-| Method | Called for | Returns |
-| `call_tool(name, input, cx)` | `tool` steps and tool calls inside `llm` | JSON matching the output contract |
-| `run_custom(handler, state_view, cx)` | `custom` steps | `StatePatch`: list of field writes |
-| `ask_human(request, cx)` | `ask(...)`, `ask:<name>(...)`; `request.to` names who is asked | `Answer(value)` or `Defer` |
-| `custom_llm(handler, request, cx)` | `adapter: custom` gateways | `ChatResponse` |
-### Context Cx
-Every callback receives `run_id`, `step`, `deadline`, a cancellation token and trace context. Bindings map the token to the host’s idiom: `asyncio` task cancellation in Python, `AbortSignal` in TypeScript.
-### Registration check
-Creating an agent (`agent("file.yaml")`) fails with a list of every missing tool, handler and custom adapter, every channel kind with no registered plugin (unless the person is answered in code), and every person the host answers for that the agent does not declare (a likely typo; `caller` is always allowed). A channel’s `check` rejecting a person’s config fails it too. A registered tool whose declared Python or TypeScript signature conflicts with the contract fails too, where the binding can introspect it.
-### Validation of host results
-- Tool outputs are checked against the contract. A mismatch is `HostError::InvalidOutput` and fails the step.
-- `StatePatch` writes must name declared fields and type-check; each goes through its reducer.
-- Human answers are checked as described in Human input.
-### Threading
-The core runs on a Tokio runtime owned by the binding. Host callbacks may be sync or async; sync callbacks run on a blocking pool. Bindings must not hold the host language’s global lock while the core awaits.
+| Runs by | Behavior |
+| `command` | Starts the program with no shell. The input goes in as JSON on stdin; stdout is the result (JSON when it parses, otherwise text). A non-zero exit is a tool error with stderr as the message. Only listed `env` variables are passed. |
+| `http` | Sends the input as a JSON body (default `POST`). A 2xx response body is the result; anything else is a tool error. |
+| `mcp` | Calls a tool on an MCP server, over HTTP or started locally with `command`. |
+| nothing (`{}`) | The app provides it. |
+- Allowlist: a tool the app registers but the file does not list is refused. A listed tool with no runner that the app does not provide fails the load.
+- Descriptions and inputs: values in the file win. Otherwise they come from the app’s registration (docstring, type hints), or the server config. With neither, the model sees only the name and arguments are not checked.
+- Results are untyped. They are saved as returned; see Steps for where data is checked.
+- No retries by default. `retries:` opts in, for calls that are safe to repeat.
+- Commands in server mode are refused unless the server config sets `allow_commands: true`.
+### What the app provides
+The engine reaches everything outside itself through one Rust trait, `Host`, so each language binding implements one callback table:
+| Callback | Used for |
+| `call_tool(name, input, cx)` | Tools declared as `{}` |
+| `run_handler(name, input, state, cx)` | `run:` steps; returns a value, saved like any step result |
+| `ask(person, request, cx)` | `ask:` people declared as `{}`; returns an answer or “defer” |
+| `custom_llm(name, request, cx)` | Gateways of `type: custom` |
+Every callback receives `cx`: run id, step, deadline, a cancellation signal and trace context. Bindings map cancellation to the language’s own idiom (`asyncio` cancellation in Python, `AbortSignal` in TypeScript). Callbacks may be sync or async; sync ones run on a blocking pool, and bindings never hold the language’s global lock while the engine waits.
 ## Checkpoints and resume
 A checkpoint holds everything needed to resume a run in another process. Two stores are built in, `memory` and `sqlite`; any other store implements `CheckpointStore` in the host.
 ### Configuration
 ```yaml
-checkpoints:
-  store: sqlite              # memory (the default) | sqlite | host
-  path: $env.AGENZ_DB      # sqlite only; default agenz.db, created if missing
-  retention: 30d             # delete completed runs after
+checkpoints: sqlite           # short form: memory (default) | sqlite
+
+checkpoints:                  # long form
+  store: sqlite
+  path: $env.AGENZ_DB       # default ./agenz.db
+  keep: 30d                   # delete finished runs after
 ```
-- Without `checkpoints:`, runs are kept in memory. A paused run can be resumed by the same process, which is enough for a demo, a test or a single request handler.
-- `sqlite` without `path` uses `agenz.db` in the working directory (next to the config file for `agenz serve`). A missing file and its missing directories are created.
-- The host may override it: `agent("a.yaml", checkpoints="sqlite:///runs.db")`, `checkpoints="sqlite"` (that is, `agenz.db`) or `checkpoints=MyStore()`.
+The host may override it: `agent("a.yaml", checkpoints="sqlite:///runs.db")` or `checkpoints=MyStore()`.
 ### When the engine saves
-- Before putting an `ask(...)` to anyone, and again on `Defer`.
+- Before a question goes to a person’s channel, and again when the run pauses.
 - After every step when the store is not `memory` (configurable later; always-on in v1).
 - On terminal status.
 ### Contents
@@ -580,86 +541,80 @@ checkpoints:
 | `schema_version` | Checkpoint format version, starting at 1 |
 | `agent` | Name, version, digest of the program |
 | `run_id`, `version` | Identity and optimistic-concurrency counter |
-| `input`, `state` | Run input and typed state |
-| `cursor` | Current step, call stack, and per-branch cursors and buffered writes for an open fork |
-| `visits`, `steps_executed` | Loop and step counters |
-| `active_time`, `started_at` | For run and wall timeouts |
-| `pending` | Outstanding `AskRequest`s, with branch index |
+| `input`, `context`, `state` | Run input, context and typed state |
+| `threads` | The main flow and each running parallel branch: its step, work done inside the step, and a branch’s snapshot and buffered writes |
+| `runs`, `steps_executed` | Loop and step counters |
+| `active_time`, `started_at` | For run and wait timeouts |
+| `pending` | Outstanding `AskRequest`s, by ask id |
 ### Concurrency
 `save(cp, expected_version)` is compare-and-set. If the stored version differs, it fails with `Conflict`, so two workers cannot resume the same run.
 ### Compatibility
-Resuming checks the program digest. A mismatch fails with `IncompatibleCheckpoint`, unless the host passes `allow_upgrade=True` and the new program’s state types, step ids on the cursor and pending ask ids are all still valid.
+Resuming checks the program digest. A mismatch fails with `IncompatibleCheckpoint`, unless the host passes `allow_upgrade=True` and the new program’s state types, the steps its threads are at and pending asks are all still valid.
 ### Built-in stores
 | Store | Durability | Concurrency | Notes |
 | `memory` | Process lifetime | One process | Default. `validate` warns if the agent can pause |
 | `sqlite` | File | Many processes, one machine | WAL mode; one table `runs(run_id PK, agent, status, version, updated_at, body JSON)` |
 ## Runtime API, bindings and events
-Every binding exposes the same five operations on an agent: load, register, run, stream, resume. Names follow each language’s conventions; semantics are identical.
+Every binding exposes the same operations on an agent: load, register, run, stream, resume, get, wait, cancel. A run takes text in and gives the last step’s result out.
 ### Python
 ```python
 from agenz import agent, Defer
 
-support = agent("support.agenz.yaml")      # runs in memory; checkpoints="sqlite" to share
+support = agent("support.agent.yaml", checkpoints="sqlite:///runs.db")
 
-@support.tool("lookup_invoice")
-async def lookup_invoice(invoice_id: str) -> dict: ...
-
-@support.step("load_customer")
-async def load_customer(state) -> dict:      # field -> value writes
-    return {"customer": await db.customer(state["customer_id"])}
-
-@support.ask("review_queue")                 # answers ask:review_queue(...)
-async def review(req):
-    await queue.push(req.run_id, req.question, req.answer_schema)
-    return Defer()
-
-result = await support.run(message="refund order 123", customer_id="c1")
-result.status          # "completed" | "paused" | "failed" | "stopped"
-result.output          # dict of declared outputs, when completed
-result.pending         # list of AskRequest, when paused
-result.meta            # steps, visits, active_time, usage, stopped_by
-
-async for ev in support.stream(message="..."):
+@support.tool("send_email")
+async def send_email(to: str, body: str) -> dict:
+    """Email the customer."""          # becomes the tool description
     ...
 
-await support.resume(run_id, {"handle.on.ask": {"Partial": {"amount": 40}}})
+@support.handler("log_conversation")
+async def log_conversation(input, state): ...
+
+@support.person("customer")
+async def ask_customer(req):
+    await chat.send(req.run_id, req.question, req.answer_schema)
+    return Defer()                       # pause; answer later with resume
+
+result = await support.run("I was charged twice",
+                           context={"customer_id": "c1", "email": "a@b.com"})
+result.status      # completed | paused | failed | stopped
+result.output      # the last step's result, when completed
+result.partial     # the current result, when stopped by a limit
+result.pending     # open questions, when paused
+result.meta        # steps, runs per step, working time, usage, stopped_by
+
+async for ev in support.stream("..."): ...
+await support.resume(run_id, {"refund": "approve"})
+await support.get(run_id)                 # latest result, from any process
+await support.wait(run_id, timeout=30)    # until finished
 await support.cancel(run_id)
 ```
-`agent(...)` also has a synchronous twin, `support.run_sync(...)`, for scripts.
+`support.run_sync(...)` is the blocking twin, for scripts.
 ### TypeScript
 ```ts
 import { agent, Defer } from "agenz";
 
-const support = await agent("support.agenz.yaml");   // runs in memory; { checkpoints: "sqlite" } to share
-support.tool("lookup_invoice", async ({ invoice_id }) => ({ ... }));
-support.ask("review_queue", async (req) => { await queue.push(req); return Defer; });
+const support = await agent("support.agent.yaml", { checkpoints: "sqlite:///runs.db" });
+support.tool("send_email", async ({ to, body }) => ({ sent: true }));
+support.person("customer", async (req) => { await chat.send(req); return Defer; });
 
-const result = await support.run({ message: "refund order 123", customer_id: "c1" });
-for await (const ev of support.stream({ message: "..." })) { ... }
-await support.resume(runId, { "handle.on.ask": { Partial: { amount: 40 } } });
+const result = await support.run("I was charged twice", { context: { customer_id: "c1" } });
+for await (const ev of support.stream("...")) { /* ... */ }
+await support.resume(runId, { "refund": "approve" });
 ```
-`agent_swarm` is exported in both bindings and raises `NotImplemented` in v1.
-### Collecting the output
-Every way of running an agent ends in the same `RunResult`; the host reads the output from it.
+`agent_swarm` is exported in both bindings and raises “not implemented” in v1.
+### Result fields
 | Field | Set when | Contents |
 | `status` | always | `completed`, `paused`, `failed`, `stopped` |
-| `output` | `completed` only | Exactly the declared `outputs`, type-checked |
-| `partial` | `stopped` only | Declared outputs that could be computed from current state; missing ones absent |
-| `pending` | `paused` only | Outstanding `AskRequest`s |
-| `error` | `failed` only | Error kind, message, failing step |
-| `meta` | always | Steps, visits, active time, usage, `stopped_by` |
-Ways to obtain it:
-| Call | Returns |
-| `await agent.run(...)` | `RunResult` when the run completes, pauses, fails or stops |
-| `agent.stream(...)` | Events; the last is `run_ended` carrying the `RunResult` |
-| `await agent.resume(run_id, answers)` | The next `RunResult`, possibly `paused` again |
-| `await agent.get(run_id)` | The latest stored `RunResult`, from any process; `None` if unknown |
-| `await agent.wait(run_id, timeout=...)` | Blocks until the run reaches a terminal status, then returns its `RunResult` |
-- `get` and `wait` read from the checkpoint store, so a run started in one process can be collected in another after someone resumes it there.
-- `wait` polls the store in v1 (every 500 ms, configurable). Stores may implement `CheckpointStore::watch` to notify instead; `sqlite` does not in v1.
-- Terminal results are kept until `checkpoints.retention` expires; after that `get` returns `None`.
-### Typed outputs
-`agenz codegen <file> --lang py|ts` generates host types from the agent’s `inputs`, `outputs`, declared types and tool contracts: Pydantic models for Python, interfaces for TypeScript. A generated wrapper makes `run` take typed inputs and `result.output` return the typed model, and gives each tool registration a typed signature. Without codegen, inputs and outputs are plain dicts or objects.
+| `output` | `completed` | The last step’s result |
+| `partial` | `stopped` | The current result at the limit |
+| `pending` | `paused` | Open questions, each with its ask id and answer schema |
+| `error` | `failed` | Error kind, message, failing step |
+| `meta` | always | Steps, runs per step, working time, usage, `stopped_by` |
+- `get` and `wait` read from the checkpoint store, so a run started in one process can be collected in another after a webhook resumes it. `wait` polls every 500 ms in v1; a store may implement change notification later.
+- Finished results stay available until `checkpoints.keep` expires.
+### Typed results (optional)
+`agenz codegen <file> --lang py|ts` generates types from the file: each `returns:` shape, `types:`, tool inputs, and the possible final results (a union when paths end differently). The generated wrapper gives typed tool registration and a typed `result.output`.
 ### Event stream
 Events are a stable, versioned JSON schema shared by all bindings.
 | Event | Fields |
@@ -677,7 +632,7 @@ The core emits OpenTelemetry spans: one per run, one per step, one per model att
 `agenz serve` runs agents as a standalone HTTP server on a Tokio multi-threaded runtime. It exposes a native REST API, AG-UI over SSE for user interfaces, and A2A v1.0 for other agents. The same engine runs underneath, so an agent behaves identically embedded or served.
 ### Why these protocols
 | Protocol | For | Why |
-| Native REST + SSE | Backends calling Agenz directly | Full fidelity: typed outputs, `get`, `wait`, resume by `AskId` |
+| Native REST + SSE | Backends calling Agenz directly | Full fidelity: typed results, `get`, `wait`, resume by `AskId` |
 | AG-UI | Chat and app frontends | Open, event-based agent-to-UI protocol over SSE: typed run, text, tool-call and state events; supported by Microsoft Agent Framework and Amazon Bedrock AgentCore |
 | A2A v1.0 | Other agents and agent platforms | Linux Foundation standard for agent-to-agent tasks; JSON-RPC with SSE streaming; v1.0 frozen March 2026; its `input-required` task state maps to a paused `ask` |
 Sources: AG-UI repository, Bedrock AgentCore AG-UI support, A2A specification overview, A2A one-year announcement.
@@ -687,21 +642,29 @@ MCP server mode (exposing each agent as an MCP tool) is deferred to v2.
 agenz serve --config server.agenz.yaml
 ```
 ```yaml
-# server.agenz.yaml
+# server.yaml
 listen: 0.0.0.0:8080
-agents:
-  - path: ./agents/*.agenz.yaml       # each agent served under its name
+agents: [./agents/*/agent.yaml]       # each served under its name
 checkpoints: { store: sqlite, path: /data/runs.db }
 auth:
-  api_keys: $env.AGENZ_API_KEYS       # comma-separated; or
+  api_keys: $env.AGENZ_API_KEYS      # comma-separated; or
   jwt: { issuer: "https://auth.example.com", audience: agenz }
+context_from_token: [sub, email]       # JWT claims passed as $context
 limits:
-  max_concurrent_runs: 256              # server-wide
+  max_concurrent_runs: 256
   per_agent_concurrent_runs: 64
   max_queued_runs: 1024
 protocols: { rest: true, agui: true, a2a: true }
-tools: { ... }                          # see Tools in server mode
+allow_commands: false                  # command: tools refused unless true
+provide:                               # for tools, handlers and people declared as {}
+  tools:
+    send_email: { http: { url: https://mail.internal/send } }
+  handlers:
+    log_conversation: { http: { url: https://crm.internal/log } }
+  people:
+    customer: pause
 ```
+A run request is `{ "input": "<text>", "context": { ... } }`. Context from the request is merged with `context_from_token`; token claims win.
 ### Native REST API
 | Method and path | Does |
 | `GET /v1/agents` | List served agents with name, version, digest |
@@ -729,31 +692,17 @@ Each event is one SSE message: `id` is a per-run sequence number, `event` is the
 | `run_ended` | `RUN_FINISHED` with the output, or `RUN_ERROR` |
 Exact AG-UI event and interrupt payloads are pinned to a specific AG-UI release during implementation.
 ### A2A
-- Each agent publishes an Agent Card at `/a2a/{agent}/.well-known/agent-card.json`, generated from its name, version, inputs and outputs.
+- Each agent publishes an Agent Card at `/a2a/{agent}/.well-known/agent-card.json`, generated from its name, version and description.
 - `POST /a2a/{agent}` implements the A2A v1.0 JSON-RPC binding: send a message, stream a message, get a task, cancel a task.
-- Mapping: run = task; `run_id` = task id; `paused` = `input-required` with the `AskRequest` as a data part; `completed`, `failed`, `stopped` and cancel map to A2A terminal states; outputs are a data artifact.
+- Mapping: run = task; `run_id` = task id; `paused` = `input-required` with the `AskRequest` as a data part; `completed`, `failed`, `stopped` and cancel map to A2A terminal states; the output is a data artifact.
 - Method and field names follow the A2A v1.0 specification exactly; conformance is tested against the official A2A SDK test suite where available.
-### Tools in server mode
-There is no in-process host code in server mode, so the `Host` trait is implemented by `agenz-tools` from configuration:
-```yaml
-tools:
-  lookup_invoice:
-    http: { method: POST, url: "https://billing.internal/lookup", timeout: 5s }
-  issue_refund:
-    http: { method: POST, url: "https://billing.internal/refund", headers: { Authorization: $env.BILLING_TOKEN } }
-  search_docs:
-    mcp: { server: "https://docs-mcp.internal/mcp", tool: search }
-handlers:
-  load_customer:
-    http: { method: POST, url: "https://crm.internal/agenz/load_customer" }
-```
-- `http` tools POST the tool input as JSON and expect the output contract as JSON. Custom handlers receive the state view and return a `StatePatch`.
-- `mcp` tools call a tool on a remote MCP server over Streamable HTTP.
-- People are declared in each agent file (`humans:`). An ask to someone with an `http` channel is posted there; every other ask pauses the run and appears on the REST, AG-UI and A2A surfaces, with `to` saying who it is for.
-- The server refuses to start if any served agent’s `requires` cannot be satisfied.
+### Tools and people in server mode
+- Tools with `command`, `http` or `mcp` in the agent file run as declared. `command` tools need `allow_commands: true`.
+- Tools, `run:` handlers and people declared as `{}` have no app to provide them, so the server config’s `provide:` block supplies them as HTTP endpoints or MCP tools. The server refuses to start if anything an agent declares is still missing.
+- People declared with `http`, `pause` or `cli` work as declared (`cli` pauses: a server has no terminal). People declared as `{}` default to `pause` unless `provide:` says otherwise. Plugin kinds need an embedding app; the server refuses agents that use them.
 ### Concurrency on Tokio
 - One multi-threaded Tokio runtime; worker threads default to the CPU count.
-- Each run is one Tokio task. `parallel` branches and `map` bodies are child tasks in a `JoinSet`, bounded by `max_concurrency` with a semaphore.
+- Each run is one Tokio task. Parallel branches and `for_each` items are child tasks; `for_each` items are bounded by `max_parallel` with a semaphore.
 - Admission control: a server-wide and a per-agent semaphore. When both the run slots and the queue are full, new runs get `429` with `Retry-After`.
 - Blocking work never runs on worker threads: SQLite calls use `spawn_blocking`; CEL evaluation stays on workers because it is bounded and fast.
 - Cancellation: client disconnect from a non-async run cancels it unless `?detach=true`. Cancel propagates through `Cx` to gateways and tool calls.
@@ -764,74 +713,79 @@ handlers:
 - TLS is expected at a reverse proxy in v1; native TLS is optional through a feature flag.
 - Request bodies are capped (default 1 MiB) and validated against the agent’s input schema before a run starts.
 ## Validation rules
-Loading runs every check below and reports all failures at once, each with a code, a YAML path and a source span. Errors block loading; warnings do not.
+Loading runs every check below and reports all failures at once. Each message is in plain words, names the line, and suggests a fix. Errors block loading; warnings do not.
 | Code | Level | Rule |
-| `Parse` | error | YAML parses, top-level keys known, `agenz: 1` |
-| `UnknownStep` | error | Every `next`, case, `call`, `then`, `on_limit`, `on_timeout` and branch target exists |
-| `UnknownField` | error | Every `$name` refers to a declared field, input or reserved namespace |
-| `UnknownType` | error | Every type name resolves; no recursive type without indirection through `list`, `set`, `map` or `?` |
-| `ReservedName` | error | No state field named `input`, `run` or `env` |
-| `TypeMismatch` | error | Expressions, templates, step inputs, outputs and tool contracts type-check |
-| `InvalidReducer` | error | `sum`, `max`, `min` wrap numbers; `map` keys are `string` or unit-only sum types |
-| `NonExhaustiveMatch` | error | `match` and `classify` cases cover every variant, `true`/`false`, and `custom` when allowed |
-| `UnboundedCycle` | error | Every cycle contains a step with `loop.max_visits` |
-| `MissingReturn` | error | Every path from a `call` target reaches `return` or `end` |
-| `ReturnWithoutCall` | error | `return` is not reachable from `entry` without an enclosing `call` |
-| `NonCommutativeParallel` | error | Fields written by two or more branches have commutative reducers |
-| `NestedParallel` | error | No `parallel` or `map` inside a branch |
-| `BranchReachesEnd` | error | Parallel branches and map bodies do not reach `end` |
-| `MissingCapability` | error | `response` needs `json_schema`; `tools` needs tool support |
-| `AskOptionsInvalid` | error | `min`/`max` only with `select: many`; `min` ≤ `max`; `default` is a valid answer |
-| `UnknownHuman` | error | Every `ask:<name>(...)` names a person declared under `humans:` |
-| `PromptConflict` | error | A step's `prompt` (or `system`) is inline or in its `prompts:` file, not both |
-| `OutputsMismatch` | error | Every `end` produces exactly the declared `outputs` |
-| `UnreachableStep` | warning | Every step is reachable from `entry` |
-| `WildcardHidesVariants` | warning | A `_` case covers variants that could be listed |
-| `PausableWithMemoryStore` | warning | The file pins `checkpoints.store: memory` and the agent can pause (no warning without a `checkpoints:` block: the host chooses the store) |
-| `UnknownModelCaps` | warning | Capabilities unknown for a model; assumed capable |
-| `UnusedPromptFile` | warning | A `.md` file in the `prompts:` directory matches no `llm` step |
-Host registration (missing tools, handlers and custom adapters; answers for undeclared people) is checked when the agent is created in the host, not by `agenz validate`, which cannot see the host.
+| `Parse` | error | Valid YAML; no unknown keys (with a “did you mean”) |
+| `DuplicateStep` | error | Step names are unique; duplicate keys are never merged |
+| `StepKind` | error | Each step has at most one action; a step without one has a `match:` or a prompt in `prompts:` |
+| `PromptsBoth` | error | `prompts:` is a folder or a map, not both; a step’s text (or system prompt) comes from one place, its own field or `prompts:` |
+| `UnknownStep` | error | Every `next`, case target, `on_max` and `on_error` names a step (or `end`) |
+| `UnknownName` | error | Every `$` reference is a step result, saved or declared field, `$result`, or `input`, `context`, `run`, `env` |
+| `ReservedName` | error | No step or field named `input`, `context`, `run`, `env`, `result` or `end` |
+| `UnknownTool` | error | Steps and prompt `tools:` use only tools in `tools:` |
+| `UnknownPerson` | error | `ask:` and `confirm:` use only people in `ask:` (or the implicit `user`) |
+| `NonExhaustiveMatch` | error | `next:` cases cover every possible value, or include `_`; names the missing case |
+| `UnboundedCycle` | error | Every cycle contains a step with `max_runs` |
+| `UnresolvableRead` | error | Every value a step reads is written on every path that reaches it, so a step never waits for a result that cannot arrive |
+| `NestingTooDeep` | error | Parallel groups nest at most one level |
+| `ParallelOverwrite` | error | Branches never both write a field that keeps only the latest value |
+| `UnjoinedBranches` | error | The branches of `next: [a, b]` meet at a step (the join) before the run can end; a nested group meets before the outer join |
+| `TypeMismatch` | error | `returns`, `types`, tool `input` shapes and match patterns type-check where types are known |
+| `AskOptions` | error | `min`/`max` only with `pick: many`; `default` is a valid answer |
+| `MissingCapability` | error | `returns:` and `tools:` only on models that support them |
+| `UnreachableStep` | warning | Every step can be reached from the first |
+| `MixedOutput` | warning | Ends of the graph produce results of different shapes |
+| `EndsOnConfirmedTool` | warning | A run can end right after a tool with `confirm:` |
+| `FallthroughAfterBranch` | warning | A step reached only from a case falls through to the next step written; add `next:` to be explicit |
+| `PausableWithMemoryStore` | warning | The agent can pause but checkpoints are `memory` |
+| `UnknownModelCaps` | warning | A model’s capabilities are unknown and assumed |
+| `UnusedPromptFile` | warning | A file in the prompts folder matches no step |
+Whether the app provides every `{}` tool, handler and person is checked when the app loads the agent, or when the server starts, since `agenz validate` cannot see the app.
 ## CLI and testing
-The `agenz` binary validates, runs, draws and tests agents without any host code. Tools the CLI cannot supply are mocked; asks are mocked or prompted.
+The `agenz` binary validates, runs, draws and tests agents without any host code. Tools and people the CLI cannot supply are mocked or prompted.
 ### Commands
 | Command | Does |
-| `agenz validate <file>` | Runs all validation rules; exit 1 on any error; `--json` for machine output |
-| `agenz run <file> --input k=v ...` | Runs the agent; asks are answered in the terminal (or by `http` channels); tools must be mocked with `--mocks <file>` |
-| `agenz graph <file>` | Prints a Mermaid flowchart of steps, cases, calls and loop limits |
-| `agenz test <dir or file>` | Runs YAML test cases; exit 1 on any failure |
-| `agenz resume <run_id> --answer <ask_id>=<json>` | Resumes a paused run from a sqlite store |
-| `agenz schema` | Prints the JSON Schema of the agent file format, for editor support |
+| `agenz init <name>` | Writes a Level 1 agent with every optional field commented out and explained |
+| `agenz validate <file>` | Runs every validation rule; exit 1 on any error; `--json` for machine output |
+| `agenz run <file> "<text>" [--context k=v]` | Runs it; people are asked in the terminal; `{}` tools must be mocked with `--mocks <file>` |
+| `agenz graph <file>` | Prints the compiled step graph as a Mermaid flowchart, loops and limits included |
+| `agenz test <dir or file>` | Runs test files; exit 1 on any failure |
+| `agenz resume <run_id> --answer <ask id>=<json>` | Resumes a paused run from a sqlite store |
+| `agenz serve --config server.yaml` | Starts server mode |
+| `agenz codegen <file> --lang py|ts` | Generates typed wrappers |
+| `agenz migrate <file>` | Rewrites a file written for an older format |
+| `agenz schema` | Prints the JSON Schema of the agent file, for editors |
 ### Test files
 ```yaml
-# tests/escalates.agenz-test.yaml
-agent: ../support.agenz.yaml
-input: { message: "unknown thing", customer_id: "c1" }
+# tests/escalates.test.yaml
+agent: ../agent.yaml
+input: "I was charged twice"
+context: { customer_id: c1, email: a@b.com }
 
 mock:
-  steps:                         # replaces a step's model output
-    route: other
-    answer: "I don't know"
-    critique: { pass: false, notes: "no source" }
+  steps:                      # by step name: replaces the model's answer
+    topic: billing
+    review: { ok: false, notes: "too long" }
   tools:
-    lookup_invoice: { amount: 40, status: paid }
-  answers:                       # replies to ask(), by AskId
-    handle.on.ask: Reject { reason: "duplicate" }
+    lookup_invoice: { id: inv_1, amount: 40, status: paid }
+    send_email: { sent: true }
+  people:                     # answers, by step name
+    refund: { reject: { reason: duplicate } }
 
 expect:
   status: completed
-  visited: [route, fallback]     # subset, in order
-  not_visited: [issue_refund]
-  visits: { check: 3 }
+  ran: [topic, refund, reply] # in order, not necessarily adjacent
+  not_ran: [full_refund]
+  runs: { reply: 3 }
   stopped_by: null
   output: { reply: { contains: "sorry" } }
-  state:
-    tags: ["needs_review"]
 ```
 ### Rules
-- Any `llm` or `classify` step without a mock in a test is an error, unless the test sets `live: true`.
-- A mocked step’s value is type-checked like a real result.
+- A prompt or classify step without a mock is an error, unless the test sets `live: true`.
+- Steps, people and `for_each` items are named by step name (`research.2` for the third item).
+- A mocked value is checked like a real one: against `returns:`, a classify step’s `next:` cases or the ask’s choices.
 - Matchers: exact value, `contains`, `matches` (regex), `size`, `any`.
-- Tests run in parallel; each uses a fresh `memory` store.
+- Tests run in parallel, each with a fresh `memory` store.
 ### Conformance suite
 The repository holds a conformance suite of agents plus test files covering every step type, reducer, limit, validation code and event. Every binding runs the same suite in CI. A binding release requires 100% pass.
 ## Architecture and dependency rules
@@ -846,7 +800,7 @@ Arrows mean “depends on”. Boxes omit the `agenz-` prefix. Any crate may also
 | `agenz-loader` | Application | YAML text to validated `Program`: parse, resolve types, compile expressions, run validation rules | model, expr | YAML parser |
 | `agenz-engine` | Application | Execute a `Program` on Tokio: scheduling, reducers, limits, timeouts, pause and resume | model, ports, expr | tokio, futures, tracing |
 | `agenz-gateways` | Adapters | Implement `LlmAdapter` for each built-in provider | model, ports | HTTP client, SSE parser |
-| `agenz-tools` | Adapters | Implement `Host` from configuration: HTTP tools and handlers, MCP tools; asks to people over `http` channels | model, ports | HTTP client, MCP client |
+| `agenz-tools` | Adapters | Implement `Host` from configuration: command, HTTP and MCP tools; HTTP handlers; `http`, `pause` and `cli` people | model, ports | HTTP client, MCP client |
 | `agenz-stores` | Adapters | Implement `CheckpointStore` for memory and sqlite | model, ports | SQLite driver |
 | `agenz` | Facade | Wire loader, engine and default adapters; the public Rust API | all crates above | none |
 | `agenz-cli` | Delivery | Command-line interface | agenz | CLI argument parser |
@@ -874,19 +828,360 @@ Inside `agenz-server`, modules are layered the same way: `routes` (HTTP) → `pr
 The existing type sketch has one cycle: `host` and `adapters` import `Cx` from `runtime`, which imports both. Moving `Cx` into `agenz-ports` removes it.
 ## Implementation plan
 Build in seven milestones, each ending with the conformance tests for what it adds passing. The spec and the conformance suite come first, so every later piece is built against tests.
-1. Spec and suite: JSON Schema for the file format; 30 or more conformance agents with test files; `agenz schema`.
-2. Loader and validator: YAML to `Program`; type resolution; CEL compile with `$` rewrite; minijinja compile; every validation rule; `agenz validate` and `agenz graph`.
-3. Sequential engine: `llm`, `classify`, `match`, `tool`, `custom`, `end`; call/return; loops; limits and timeouts; reducers; `memory` store; `agenz test` with mocks.
-4. Gateways: normalized request and response; `openai_compatible`, `anthropic`, `openrouter`, `cloudflare_ai_gateway`; retry and fallback; streaming; usage.
-5. Human input and persistence: `ask(...)` and `ask:<name>(...)` compilation; `humans:` and `http` channels; `Defer`, `resume`, `cancel`; `sqlite` store; compare-and-set; digest checks.
-6. Concurrency: `parallel` and `map` as Tokio child tasks; snapshots, buffered writes and reducer merge; join modes; per-branch pause.
-7. Bindings and tracing: Python (PyO3, maturin) and TypeScript (napi-rs); host trait bridges; cancellation mapping; OpenTelemetry; `get` and `wait`; `agenz codegen` for Python and TypeScript; both bindings pass the full suite.
-8. Server: `agenz-tools` (HTTP, MCP, `http` humans); `agenz serve` with REST and SSE, AG-UI, A2A v1.0; auth; admission control; graceful shutdown; OpenAPI; load test at 256 concurrent runs.
+1. Spec and suite: JSON Schema for the agent file; the reference file; 30 or more conformance agents with test files; `agenz schema` and `agenz init`.
+2. Loader and validator: order-preserving YAML 1.2 parsing with duplicate-key errors; named steps to the internal graph (default edges, cases, parallel groups, joins, cycles); plain type words to internal types; prompt resolution by step name; CEL with `$` and `not`/`and`/`or`; match patterns; every validation rule with plain messages; `agenz validate` and `agenz graph`.
+3. Sequential engine: `prompt`, `tool`, `classify`, `run`, `set`, `return`; matching `next:`; cycles with `max_runs`; limits and timeouts; reducers; `memory` store; `agenz test` with mocks.
+4. Gateways: `openrouter`, `anthropic`, `openai`, `cloudflare`; retry and fallback; streaming; usage.
+5. Tools and people: `command`, `http`, `mcp` tools; `confirm`; `ask` with `http`, `pause`, `cli`; pause and resume; `sqlite` store; digest checks.
+6. Concurrency: parallel groups and joins, `for_each`, as Tokio tasks; buffered writes and ordered merge; one level of nesting; per-branch pause.
+7. Bindings and tracing: Python and TypeScript; app callbacks; cancellation; OpenTelemetry; `get` and `wait`; `agenz codegen`; both bindings pass the full suite.
+8. Server: `agenz serve` with REST and SSE, AG-UI, A2A v1.0; `provide:`; `http`, `pause` and `cli` people; auth; admission control; graceful shutdown; OpenAPI; load test at 256 concurrent runs.
 ### Crate layout
 Crates, layers and dependency rules are defined in Architecture and dependency rules. Milestone 2 begins by creating the workspace and the CI layer checks, so every later milestone lands inside enforced boundaries.
 A type sketch of `agenz-core` exists (ids, types, expressions, program, adapters, host, checkpoint, runtime, errors) and compiles; milestone 2 splits it into the crates above.
 ### Open questions
-1. How a `map` body declares its result: `next: return` with a `result: $field` key, or the step’s `output` field by convention.
+1. Final product name; Trellis is the current favorite. It changes the CLI, packages and file names throughout this spec.
 2. Whether checkpoints after every step stay always-on for `sqlite`, or become configurable for throughput.
 3. Exact Cloudflare AI Gateway and OpenRouter config fields, confirmed against current docs.
-4. Whether `classify` should also accept non-LLM classifiers (embeddings, rules) in v1 or later.
+4. Whether `classify` should also accept non-model classifiers (embeddings, rules) in v1 or later.
+## Appendix: examples
+Two complete agents in the current syntax. Both parse as YAML; neither has been run, since the engine does not exist yet.
+### A. Support agent: every field, with defaults
+A support agent that classifies a message, looks up billing data in parallel, asks a person about refunds, and drafts a reply in a bounded review cycle. Every optional field is marked with its default.
+```yaml
+name: support                      # required — lowercase, letters/digits/dashes
+version: 1.0.0                     # optional — YOUR agent's version (semver)
+description: Answers customer support questions   # optional
+
+# Input: always one piece of text, $input. App-known facts: $context.<key>.
+# Output: whatever the last step that ran produced (see `done`).
+
+prompts: ./prompts                 # optional — a folder; default ./prompts if it exists
+#   prompts/_system.md             system prompt for every prompt step
+#   prompts/<step>.md              prompt for the step with that name
+#   prompts/<step>.system.md       system prompt for that step only
+
+model: anthropic/claude-haiku-5-5  # uses OPENROUTER_API_KEY by default
+# models:                          # long form, replaces `model`
+#   fast: { use: anthropic/claude-haiku-5-5 }
+#   smart: { use: claude-sonnet-5-5, via: cf, retries: 2, fallback: [fast] }
+# gateways:
+#   cf: { type: cloudflare, account_id: $env.CF_ACCOUNT_ID, gateway_id: support-prod,
+#         provider: anthropic, api_key: $env.ANTHROPIC_API_KEY }
+
+state:                             # optional — only to change how writes combine
+  messages: list of text           # keeps adding
+  tags: unique list of text        # keeps adding, no duplicates
+  cost: total                      # adds numbers up
+  best_score: highest              # keeps the highest number (also: lowest)
+
+types:
+  Review: { ok: yes/no, notes: text }
+  Refund:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
+
+tools:                             # every tool the agent may call
+  lookup_invoice:
+    description: Find the latest invoice for a customer
+    input: { customer_id: text }   # optional — validates arguments
+    command: [./bin/invoice, lookup]   # JSON on stdin, result on stdout; no shell
+    env: [BILLING_DB_URL]          # optional — env vars passed through
+    timeout: 10s                   # optional
+  issue_refund:
+    input: { invoice_id: text, amount: number }
+    http:
+      url: https://billing.internal/refunds
+      headers: { Authorization: "Bearer {{ $env.BILLING_TOKEN }}" }
+    confirm: admin                 # ask a person before every call
+  search_docs:
+    mcp: { server: https://docs.internal/mcp, tool: search }
+  send_email: {}                   # provided by the app
+
+ask:                               # everyone the agent may ask
+  admin:
+    http: { url: https://ops.internal/approvals }
+  billing_lead:
+    email: billing-leads@example.com
+  customer: {}                     # the app delivers it
+
+limits:                            # optional — these are the defaults
+  max_steps: 100
+  timeout: 10m
+  step_timeout: 60s
+  wait_timeout: 30d
+  on_limit: fail
+
+checkpoints: sqlite                # optional — memory (default) | sqlite
+
+steps:
+  topic:                           # first step = entry point
+    classify: $input
+    min_confidence: 0.7            # optional
+    unsure: other                  # optional — default: the last case
+    next:                          # the cases are the categories
+      billing:                     # two lookups in parallel
+        to: [invoice, history]
+        description: Charges, refunds, invoices   # optional — shown to the model
+      tech: { to: tags, description: "Bugs, errors, how-to" }
+      other: reply                 # a category can be just its name
+
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    next: refund
+
+  history:
+    tool: search_docs
+    with: { query: "refund history {{ $context.customer_id }}" }
+    on_error: skip
+    next: refund
+
+  refund:                          # reads both lookups' results, so it waits for both
+    ask: billing_lead
+    question: |
+      Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?
+      Past refunds: {{ $history }}
+    choices: Refund
+    allow_other: true
+    timeout: 24h
+    default: reject
+    next:
+      approve: full_refund
+      partial: partial_refund
+      reject: reply
+      other: reply
+
+  full_refund:
+    tool: issue_refund
+    with: { invoice_id: $invoice.id, amount: $invoice.amount }
+    check:
+      $invoice.id: text
+      $invoice.amount: number > 0
+    next: reply
+
+  partial_refund:
+    tool: issue_refund
+    with: { invoice_id: $invoice.id, amount: $refund.partial.amount }
+    next: reply
+
+  tags:
+    prompt: "List 3 short tags for: {{ $input }}"
+    returns: list of text
+
+  tips:                            # once per tag, in parallel
+    for_each: $tags
+    as: tag
+    prompt: "One help-center tip about {{ $tag }}"
+
+  reply:
+    prompt: |
+      Customer asked: {{ $input }}
+      Topic: {{ $topic }}
+      {% if $tips %}Tips: {{ $tips }}{% endif %}
+      {% if $refund %}Refund decision: {{ $refund }}{% endif %}
+      {% if $review %}Fix this: {{ $review.notes }}{% endif %}
+    system: Be brief and kind. Answer only what was asked.
+    tools: [lookup_invoice]
+    max_runs: 3                    # `review` can send the run back here
+    on_max: log
+
+  review:
+    prompt: "Is this reply correct and polite? {{ $reply }}"
+    returns: Review
+    match: $review.ok
+    next:
+      yes: log
+      no: reply                    # the cycle
+
+  log:
+    run: log_conversation          # app handler, or HTTP in server mode
+    match: has($context.email)
+    next:
+      yes: send
+      no: done
+
+  send:
+    tool: send_email
+    with: { to: $context.email, body: $reply }
+
+  done:
+    return:
+      reply: $reply
+      topic: $topic
+```
+### B. Research report: cycles and parallel runs
+Plans questions, researches them in parallel, drafts a report, runs two reviews in parallel, loops back on gaps or style problems, and asks an editor before publishing. Prompts live in `prompts/`, one file per step name.
+```yaml
+name: research-report
+version: 0.1.0
+description: Researches a topic, drafts a report, and publishes it after review
+
+prompts: ./prompts                 # _system.md applies to every prompt step
+
+models:
+  fast:
+    use: anthropic/claude-haiku-5-5
+  smart:
+    use: claude-sonnet-5-5
+    via: anthropic
+    fallback: [fast]
+
+state:
+  sources: unique list of text     # every URL used, no duplicates
+  findings: list of text           # grows with each research round
+  cost: total
+
+tools:
+  web_search:
+    description: Search the web and return the top results with URLs
+    input: { query: text }
+    mcp: { server: https://search.internal/mcp, tool: search }
+    retries: 2
+  fetch_page:
+    description: Download a page and return its readable text
+    input: { url: text }
+    command: [./bin/fetch-readable]
+    timeout: 20s
+    retries: 1
+  publish: {}                      # provided by the app (writes to the CMS)
+
+ask:
+  editor:
+    slack: { channel: "#research-editors", token: $env.SLACK_BOT_TOKEN }
+
+limits:
+  max_steps: 200
+  timeout: 30m
+  wait_timeout: 3d
+
+checkpoints: sqlite
+
+steps:
+  plan:                            # prompts/plan.md
+    model: smart
+    returns: { questions: list of text }
+    set: { open_questions: $result.questions }
+
+  research:                        # prompts/research.md; once per question
+    for_each: $open_questions
+    as: question
+    max_parallel: 5
+    tools: [web_search, fetch_page]
+    max_tool_rounds: 6
+    model: fast
+    returns: { answer: text, urls: list of text }
+    max_runs: 3                    # review can send the run back here
+    on_max: draft
+    set:                           # runs once per item, in order
+      findings: $result.answer
+      sources: $result.urls
+
+  draft:                           # prompts/draft.md
+    model: smart
+    max_runs: 4
+    on_max: editor
+    next: [fact_check, style_check]   # two reviews in parallel
+
+  fact_check:                      # prompts/fact_check.md
+    model: smart
+    returns: { ok: yes/no, gaps: list of text }
+    next: review
+
+  style_check:                     # prompts/style_check.md
+    model: fast
+    returns: { ok: yes/no, notes: text }
+    next: review
+
+  review:                          # routing step: reads both reviews' results, so it waits for both
+    match: [$fact_check.ok, $style_check.ok]
+    next:
+      "no, _": { to: research, set: { open_questions: $fact_check.gaps } }
+      "yes, no": draft
+      "yes, yes": editor
+
+  editor:
+    ask: editor
+    question: |
+      Report on "{{ $input }}" is ready ({{ size($sources) }} sources).
+      {{ $draft | truncate(1500) }}
+    choices:
+      one of:
+        - approve
+        - revise: { notes: text }
+        - reject: { reason: text }
+    timeout: 48h
+    default: reject
+    next:
+      approve: publish
+      revise: draft
+      reject: rejected
+
+  publish:
+    tool: publish
+    with: { title: $input, body: $draft, sources: $sources }
+    check:
+      $draft: text
+
+  published:
+    return: { status: published, url: $publish.url, sources: $sources }
+
+  rejected:
+    return: { status: rejected, reason: $editor.reject.reason }
+```
+### Prompt files
+```markdown
+<!-- prompts/_system.md -->
+You are a careful research assistant. Prefer primary sources, cite URLs inline,
+and say plainly when the sources do not answer something.
+
+<!-- prompts/plan.md -->
+Topic: {{ $input }}
+
+List 3 to 6 specific questions a solid report on this topic must answer.
+Each question should be answerable from public sources.
+
+<!-- prompts/research.md -->
+Question: {{ $question }}
+
+Use web_search to find sources, then fetch_page to read the most promising ones.
+Answer in 3 to 5 sentences, citing the URLs you used inline.
+Return the answer and the list of URLs.
+
+<!-- prompts/draft.md -->
+Write a report on: {{ $input }}
+
+Findings:
+{% for f in $findings %}- {{ f }}
+{% endfor %}
+{% if $style_check and not $style_check.ok %}Style fixes requested: {{ $style_check.notes }}{% endif %}
+{% if $editor and $editor.revise %}Editor notes: {{ $editor.revise.notes }}{% endif %}
+
+{% include "partials/report-format.md" %}
+
+<!-- prompts/fact_check.md -->
+Fact-check this report against the findings.
+
+Report:
+{{ $draft }}
+
+Findings:
+{% for f in $findings %}- {{ f }}
+{% endfor %}
+
+List every claim the findings do not support, phrased as a question to research.
+
+<!-- prompts/style_check.md -->
+Review this report for clarity and tone. Flag jargon, long sentences and
+anything a non-expert would not follow.
+
+{{ $draft }}
+
+{% include "partials/report-format.md" %}
+
+<!-- prompts/partials/report-format.md -->
+Format: a one-paragraph summary first, then one short section per question,
+then a list of sources. Plain language, sentences under 25 words.
+```

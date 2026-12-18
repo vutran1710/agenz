@@ -1,30 +1,38 @@
-//! Requests for human input.
+//! Questions put to people: `ask:` steps, inline `ask.<person>(...)` calls and tool
+//! confirmations.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::{AskId, RunId, StepId};
-pub use crate::program::SelectMode;
+pub use crate::program::{Need, Pick};
 
 /// What the person asked receives, and what a paused run reports as pending.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AskRequest {
+    /// The declaration in `Program::asks`.
     pub ask_id: AskId,
-    /// Key to answer by in `resume`: the ask id, plus `#<branch>` inside a fork.
+    /// What `resume` answers it by. The step name for an `ask:` step (`refund`);
+    /// `<step>.<item>` inside `for_each` (`research.2`); `<step>.<path>` for an inline
+    /// ask (`send.with.body`); `<step>.confirm` for a tool confirmation
+    /// (`<step>.confirm.<n>` for the n-th confirmed call a prompt step's model makes).
+    /// When several people are asked, each gets their own request, `<key>@<person>`.
     pub key: String,
     pub run_id: RunId,
     pub step: StepId,
+    /// The `for_each` item index, inside a `for_each` step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<u32>,
-    /// Who is asked: `caller` (a plain `ask(...)`) or a name from the agent's `humans:`.
+    pub item: Option<u32>,
+    /// Who is asked: a name from the agent's `ask:` block, or `user`.
     pub to: String,
+    pub kind: AskKind,
     pub question: String,
     pub choices: Vec<Choice>,
-    pub select: SelectMode,
+    pub pick: Pick,
     pub min: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u32>,
-    pub custom: bool,
+    pub allow_other: bool,
     /// JSON Schema of a valid answer, so hosts can render it without knowing the agent.
     pub answer_schema: Value,
     /// When the ask times out (unix ms), if it has a timeout.
@@ -32,16 +40,28 @@ pub struct AskRequest {
     pub deadline_ms: Option<u64>,
 }
 
+/// An ask, or a confirmation before a tool call.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AskKind {
+    Ask,
+    /// Answer `yes` to make the call, `no` to skip it.
+    Confirm { tool: String, input: Value },
+}
+
 /// One offered choice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Choice {
-    /// The value to answer with. For payload variants this is the variant name; the
-    /// answer is then `{ "<Variant>": { ...payload } }`.
+    /// The value to answer with. For a choice that carries fields this is its name;
+    /// the answer is then `{ "<name>": { ...fields } }`.
     pub value: Value,
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// JSON Schema of the payload form, for sum variants with payload fields.
+    /// JSON Schema of the fields to fill in, for a choice that carries fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<Value>,
 }
+
+/// The key of a free-text answer: `{ "other": "..." }`.
+pub const OTHER: &str = "other";

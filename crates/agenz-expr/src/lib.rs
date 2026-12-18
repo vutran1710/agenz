@@ -323,12 +323,12 @@ impl Compiled {
             let v: Value = match r.as_str() {
                 _ if scope.local(r).is_some() => scope.local(r).map(Cow::into_owned).unwrap_or(Value::Null),
                 "input" => scope.input().clone(),
+                "context" => scope.context().clone(),
                 "run" => {
                     let mut m = Map::new();
                     m.insert("id".into(), Value::String(scope.run_id()));
                     m.insert("steps".into(), Value::from(scope.steps()));
-                    m.insert("caller".into(), scope.caller().map(Value::String).unwrap_or(Value::Null));
-                    m.insert("visits".into(), Value::Object(scope.all_visits()));
+                    m.insert("runs".into(), Value::Object(scope.all_runs()));
                     Value::Object(m)
                 }
                 "env" => {

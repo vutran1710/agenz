@@ -17,15 +17,17 @@ pub enum ErrorKind {
     Host,
     /// A model call failed after retries and fallbacks.
     Gateway,
-    /// A step, run or wall timeout with `on_timeout: fail`.
+    /// A step, tool, ask or run timeout.
     Timeout,
-    /// `max_steps` or a loop limit with `on_limit: fail`.
+    /// `max_steps` or `timeout` with `on_limit: fail`, or `max_runs` with `on_max: fail`.
     Limit,
+    /// A `check:` rule failed before the step ran.
+    Check,
     Cancelled,
     /// A host or model result did not match its declared type.
     InvalidOutput,
     InvalidAnswer,
-    /// A write did not type-check, or two branches wrote a non-commutative field.
+    /// A write did not type-check.
     State,
     Store,
     Internal,

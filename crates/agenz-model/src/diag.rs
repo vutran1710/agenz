@@ -27,32 +27,59 @@ pub enum Level {
     Warning,
 }
 
-/// Validation codes, as in the spec's "Validation rules" table.
+/// Validation codes, as in the spec's "Validation rules" table, plus `UnjoinedBranches`
+/// and `UnusedPromptFile`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DiagCode {
+    /// Valid YAML; no unknown keys (with a "did you mean"); values of the right form.
     Parse,
+    /// Step names are unique; duplicate keys are never merged.
+    DuplicateStep,
+    /// At most one action per step; a step without one has a `match:` or a prompt in `prompts:`.
+    StepKind,
+    /// A step's text (or system prompt) is given in one place only: inline, or in `prompts:`.
+    PromptsBoth,
+    /// Every `next`, case target, `on_max`, `on_error` and `wait:` names a step (or `end`).
     UnknownStep,
-    UnknownField,
-    UnknownType,
+    /// Every `$` reference, type, model, gateway and handler name is known.
+    UnknownName,
+    /// No step or field named `input`, `context`, `run`, `env`, `result` or `end`.
     ReservedName,
-    TypeMismatch,
-    InvalidReducer,
+    /// Steps and prompt `tools:` use only tools in `tools:`.
+    UnknownTool,
+    /// `ask:` and `confirm:` use only people in `ask:` (or the implicit `user`).
+    UnknownPerson,
+    /// `next:` cases cover every possible value, or include `_`.
     NonExhaustiveMatch,
+    /// Every cycle contains a step with `max_runs`.
     UnboundedCycle,
-    MissingReturn,
-    ReturnWithoutCall,
-    NonCommutativeParallel,
-    NestedParallel,
-    BranchReachesEnd,
+    /// A step never waits for a result that cannot arrive.
+    UnresolvableRead,
+    /// Parallel groups nest at most one level.
+    NestingTooDeep,
+    /// Branches never both write a field that keeps only the latest value.
+    ParallelOverwrite,
+    /// The branches of `next: [a, b]` meet at a step before the run can end (extension).
+    UnjoinedBranches,
+    /// `returns`, `types`, tool `input` shapes, checks and match patterns type-check.
+    TypeMismatch,
+    /// `min`/`max` only with `pick: many`; `default` is a valid answer.
+    AskOptions,
+    /// `returns:` and `tools:` only on models that support them.
     MissingCapability,
-    AskOptionsInvalid,
-    UnknownHuman,
-    PromptConflict,
-    OutputsMismatch,
+    /// Every step can be reached from the first.
     UnreachableStep,
-    WildcardHidesVariants,
+    /// Ends of the graph produce results of different shapes.
+    MixedOutput,
+    /// A run can end right after a tool with `confirm:`.
+    EndsOnConfirmedTool,
+    /// A step reached only from a case falls through to the next step written.
+    FallthroughAfterBranch,
+    /// The agent can pause but checkpoints are `memory`.
     PausableWithMemoryStore,
+    /// A model's capabilities are unknown and assumed.
     UnknownModelCaps,
+    /// A file in the prompts folder matches no step (extension).
     UnusedPromptFile,
 }
 
@@ -60,7 +87,9 @@ impl DiagCode {
     pub fn level(self) -> Level {
         match self {
             DiagCode::UnreachableStep
-            | DiagCode::WildcardHidesVariants
+            | DiagCode::MixedOutput
+            | DiagCode::EndsOnConfirmedTool
+            | DiagCode::FallthroughAfterBranch
             | DiagCode::PausableWithMemoryStore
             | DiagCode::UnknownModelCaps
             | DiagCode::UnusedPromptFile => Level::Warning,
@@ -71,26 +100,27 @@ impl DiagCode {
     pub fn as_str(self) -> &'static str {
         match self {
             DiagCode::Parse => "Parse",
+            DiagCode::DuplicateStep => "DuplicateStep",
+            DiagCode::StepKind => "StepKind",
+            DiagCode::PromptsBoth => "PromptsBoth",
             DiagCode::UnknownStep => "UnknownStep",
-            DiagCode::UnknownField => "UnknownField",
-            DiagCode::UnknownType => "UnknownType",
+            DiagCode::UnknownName => "UnknownName",
             DiagCode::ReservedName => "ReservedName",
-            DiagCode::TypeMismatch => "TypeMismatch",
-            DiagCode::InvalidReducer => "InvalidReducer",
+            DiagCode::UnknownTool => "UnknownTool",
+            DiagCode::UnknownPerson => "UnknownPerson",
             DiagCode::NonExhaustiveMatch => "NonExhaustiveMatch",
             DiagCode::UnboundedCycle => "UnboundedCycle",
-            DiagCode::MissingReturn => "MissingReturn",
-            DiagCode::ReturnWithoutCall => "ReturnWithoutCall",
-            DiagCode::NonCommutativeParallel => "NonCommutativeParallel",
-            DiagCode::NestedParallel => "NestedParallel",
-            DiagCode::BranchReachesEnd => "BranchReachesEnd",
+            DiagCode::UnresolvableRead => "UnresolvableRead",
+            DiagCode::NestingTooDeep => "NestingTooDeep",
+            DiagCode::ParallelOverwrite => "ParallelOverwrite",
+            DiagCode::UnjoinedBranches => "UnjoinedBranches",
+            DiagCode::TypeMismatch => "TypeMismatch",
+            DiagCode::AskOptions => "AskOptions",
             DiagCode::MissingCapability => "MissingCapability",
-            DiagCode::AskOptionsInvalid => "AskOptionsInvalid",
-            DiagCode::UnknownHuman => "UnknownHuman",
-            DiagCode::PromptConflict => "PromptConflict",
-            DiagCode::OutputsMismatch => "OutputsMismatch",
             DiagCode::UnreachableStep => "UnreachableStep",
-            DiagCode::WildcardHidesVariants => "WildcardHidesVariants",
+            DiagCode::MixedOutput => "MixedOutput",
+            DiagCode::EndsOnConfirmedTool => "EndsOnConfirmedTool",
+            DiagCode::FallthroughAfterBranch => "FallthroughAfterBranch",
             DiagCode::PausableWithMemoryStore => "PausableWithMemoryStore",
             DiagCode::UnknownModelCaps => "UnknownModelCaps",
             DiagCode::UnusedPromptFile => "UnusedPromptFile",
@@ -101,26 +131,27 @@ impl DiagCode {
         use DiagCode::*;
         &[
             Parse,
+            DuplicateStep,
+            StepKind,
+            PromptsBoth,
             UnknownStep,
-            UnknownField,
-            UnknownType,
+            UnknownName,
             ReservedName,
-            TypeMismatch,
-            InvalidReducer,
+            UnknownTool,
+            UnknownPerson,
             NonExhaustiveMatch,
             UnboundedCycle,
-            MissingReturn,
-            ReturnWithoutCall,
-            NonCommutativeParallel,
-            NestedParallel,
-            BranchReachesEnd,
+            UnresolvableRead,
+            NestingTooDeep,
+            ParallelOverwrite,
+            UnjoinedBranches,
+            TypeMismatch,
+            AskOptions,
             MissingCapability,
-            AskOptionsInvalid,
-            UnknownHuman,
-            PromptConflict,
-            OutputsMismatch,
             UnreachableStep,
-            WildcardHidesVariants,
+            MixedOutput,
+            EndsOnConfirmedTool,
+            FallthroughAfterBranch,
             PausableWithMemoryStore,
             UnknownModelCaps,
             UnusedPromptFile,

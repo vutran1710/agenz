@@ -17,17 +17,19 @@ pub trait Scope {
     /// A state field's current value. `None` when unset (and not optional — the scope
     /// returns `Some(null)` for unset optional fields).
     fn field(&self, name: &str) -> Option<Cow<'_, Value>>;
-    /// Run inputs (an object).
+    /// `$input`: the run's text, as a JSON string.
     fn input(&self) -> &Value;
+    /// `$context`: the app's facts, as a JSON object.
+    fn context(&self) -> &Value;
     fn run_id(&self) -> String;
-    /// Step executions so far.
+    /// Step runs so far (`$run.steps`).
     fn steps(&self) -> u32;
-    /// The step that issued the innermost call.
-    fn caller(&self) -> Option<String>;
-    fn visits(&self, step: &str) -> u32;
-    fn all_visits(&self) -> Map<String, Value>;
+    /// Runs of one step (`$run.runs.<step>`).
+    fn runs(&self, step: &str) -> u32;
+    fn all_runs(&self) -> Map<String, Value>;
     fn env(&self, name: &str) -> Option<String>;
-    /// Branch-local bindings and ask answers (names without `$`).
+    /// Local bindings, by name without `$`: `result`, a `for_each` item (`as:`), `_`
+    /// in checks, inline-ask placeholders, a confirmation's tool input fields.
     fn local(&self, name: &str) -> Option<Cow<'_, Value>>;
 }
 
@@ -113,7 +115,7 @@ impl<'s> Evaluator<'s> {
                 .map(|(_, v)| v.clone())
                 .ok_or_else(|| EvalError::Missing(format!("variable `{name}`"))),
             Kind::Select(inner, field) => {
-                // `$env.X` and `$run.visits.X` without materializing the whole object.
+                // `$env.X` and `$run.runs.X` without materializing the whole object.
                 if let Kind::Ref(r) = &inner.kind {
                     if r == "env" && self.scope.local("env").is_none() {
                         return self
@@ -124,11 +126,11 @@ impl<'s> Evaluator<'s> {
                     }
                 }
                 if let Kind::Select(i2, f2) = &inner.kind
-                    && f2 == "visits"
+                    && f2 == "runs"
                     && matches!(&i2.kind, Kind::Ref(r) if r == "run")
                     && self.scope.local("run").is_none()
                 {
-                    return Ok(V::owned(Value::from(self.scope.visits(field))));
+                    return Ok(V::owned(Value::from(self.scope.runs(field))));
                 }
                 let v = self.eval(inner)?;
                 select(v, field, e)
@@ -262,12 +264,12 @@ impl<'s> Evaluator<'s> {
         }
         match name {
             "input" => Ok(V::J(Cow::Borrowed(self.scope.input()))),
+            "context" => Ok(V::J(Cow::Borrowed(self.scope.context()))),
             "run" => {
                 let mut m = Map::new();
                 m.insert("id".into(), Value::String(self.scope.run_id()));
                 m.insert("steps".into(), Value::from(self.scope.steps()));
-                m.insert("caller".into(), self.scope.caller().map(Value::String).unwrap_or(Value::Null));
-                m.insert("visits".into(), Value::Object(self.scope.all_visits()));
+                m.insert("runs".into(), Value::Object(self.scope.all_runs()));
                 Ok(V::owned(Value::Object(m)))
             }
             "env" => Err(EvalError::Missing("`$env` can only be read one variable at a time: `$env.NAME`".into())),
