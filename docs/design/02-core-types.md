@@ -68,7 +68,7 @@ are writes for `R`. Laws table is the spec's, encoded once in `FieldType`.
 ```rust
 pub struct Program {
     pub name: String, pub version: Option<String>, pub description: Option<String>, pub digest: Digest,
-    pub types: TypeTable,                        // `types:`, plus `<step>.categories` per classify step
+    pub types: TypeTable,                        // `types:`, plus `<step>.categories` per `type: classify` step, `guard.verdict`
     pub state: IndexMap<String, FieldType>,      // every field: step names, `save:` targets, `state:`
     pub gateways: IndexMap<String, GatewayDecl>,
     pub models: IndexMap<String, ModelDecl>,     // `model:` is the one model `default`
@@ -96,7 +96,7 @@ pub struct Step {
 pub enum Action {
     Prompt(PromptAction),                        // prompt, system, model, tools, max_tool_rounds, returns
     Tool(ToolAction),                            // tool, with
-    Classify(ClassifyAction),                    // value, categories (from next:), min_confidence, unsure, model
+    Ready(ReadyAction),                          // `type:`: kind (classify, extract, guard, reply, summarize), from, model
     Ask(AskAction),                              // the AskDecl id
     Run(RunAction),                              // handler, with
     Return { value: ValueExpr },
@@ -343,8 +343,8 @@ pub struct EngineOptions {
     pub clock: Arc<dyn Clock>,
     pub abandon_after: Duration,                     // grace for callbacks ignoring cancellation
 }
-pub trait StepMocks: Send + Sync {                   // replaces prompt/classify model calls
-    fn reply(&self, step: &str, run: u32) -> Option<MockReply>;   // value, confidence, delay, calls
+pub trait StepMocks: Send + Sync {                   // replaces prompt and ready-made model calls
+    fn reply(&self, step: &str, run: u32) -> Option<MockReply>;   // value, confidence per call, delay, calls
     fn strict(&self) -> bool { true }                // unmocked step = error
 }
 pub struct RunOptions { pub run_id: Option<RunId>, pub events: Option<EventSink>,

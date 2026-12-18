@@ -80,6 +80,20 @@ Before the first release, and whenever the packaging changes, open Actions, pick
 on Linux and macOS arm64, a smoke test of the installed package everywhere except the
 cross-built macOS x86_64 targets.
 
+## Live check
+
+The ready-made steps' prompts are fixed inside Agenz, so a release checks them against a
+real model. CI does not run `live/`, since it would need a key and costs money. Run it by
+hand with an OpenRouter key in your shell, and check every case passes:
+
+```sh
+OPENROUTER_API_KEY=… agenz test live/
+```
+
+A live test reads the process environment (its own `env:` wins); a mocked test sees only
+its `env:`. Models vary from run to run: a case that fails once, rerun it before changing
+a prompt, and change a prompt only with its pinned hash in `crates/agenz-model/tests/ready.rs`.
+
 ## Release
 
 1. Set the version and commit it:

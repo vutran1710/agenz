@@ -5,6 +5,21 @@ the Python package, the npm packages and the Rust crates share one version.
 
 ## Unreleased
 
+- **Ready-made steps:** `type: classify`, `extract`, `guard`, `reply` and `summarize` do a
+  common job with a prompt fixed inside Agenz; the file names the job, never the
+  instructions. `classify` sorts free text into its `next:` cases and, when unsure, asks
+  its `ask:` person to pick; `extract` fills a record type and asks for missing required
+  fields; `guard` flags injection, abuse and requests for private data; `reply` answers
+  from given facts only; `summarize` shortens. `language:` asks people in their language.
+  `agenz explain <file> <step>` prints a step's settings, prompt and questions.
+- **Breaking:** the `classify:` action is removed; use `type: classify`, whose categories
+  are names only (no descriptions, no `unsure:`; when unsure, the result is the last case).
+  A file that still uses it fails to load, with a message naming the replacement.
+- **Breaking:** names are `snake_case` (type names PascalCase), at most 3 words and 24
+  characters (`InvalidName`).
+- **Breaking:** checkpoints from 0.1.x don't resume on 0.2.0.
+- `mock.confidence` takes a list, one value per model call.
+
 ## 0.1.1
 
 - `command` tools find programs by name when the app passes its own `env`

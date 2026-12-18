@@ -157,7 +157,7 @@ detach/cancel), `metrics`.
 
 ### 3.3 Model calls
 
-`prompt` steps (and `classify`) → model name → ordered targets `[primary, fallback...]`. For each
+`prompt` steps (and ready-made steps) → model name → ordered targets `[primary, fallback...]`. For each
 target: up to `retry.attempts + 1` attempts with per-attempt timeout; retry on timeout,
 429, 5xx, connection errors; honor `Retry-After` (capped by remaining step time);
 exponential or fixed backoff. All within the step deadline. Tool calls requested by the

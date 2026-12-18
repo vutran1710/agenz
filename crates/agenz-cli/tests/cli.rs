@@ -446,3 +446,23 @@ fn codegen_ts_types_ready_results(#[case] agent: &str, #[case] has: &[&str]) {
         assert!(code.contains(h), "missing `{h}` in:\n{code}");
     }
 }
+
+/// A live test reads the process environment (its own `env:` wins), so
+/// `OPENROUTER_API_KEY=… agenz test live/` reaches the model; a mocked test sees only
+/// its `env:`.
+#[rstest]
+#[case::live_reads_the_process("live: true\n", "from the process")]
+#[case::live_file_env_wins("live: true\nenv: { AGENZ_PROBE: from the file }\n", "from the file")]
+#[case::mocked_is_hermetic("env: { AGENZ_PROBE: from the file }\n", "from the file")]
+fn test_env(#[case] head: &str, #[case] want: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "probe.agent.yaml",
+        "name: probe\nmodel: anthropic/claude-haiku-5-5\nsteps:\n  s:\n    return: $env.AGENZ_PROBE\n",
+    );
+    let t = format!("agent: probe.agent.yaml\n{head}expect:\n  output: {want}\n");
+    let test = write(dir.path(), "probe.test.yaml", &t);
+    let o = bin().arg("test").arg(&test).env("AGENZ_PROBE", "from the process").output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{:?}", text(&o));
+}

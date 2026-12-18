@@ -1,0 +1,7 @@
+live: true
+agent: agent.yaml
+input: Hi, order A-1234 never came. Can you check? Thanks, Ada
+context: { job: extract }
+expect:
+  status: completed
+  output: { order_id: { matches: "A-?1234" }, email: null }

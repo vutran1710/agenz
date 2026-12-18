@@ -1,0 +1,60 @@
+# Live checks of the ready-made steps against a real model. CI does not run them:
+#   OPENROUTER_API_KEY=… agenz test live/
+# A test picks the step it checks with `context: { job: … }`.
+name: ready-made-live
+model: anthropic/claude-haiku-5.5          # through OpenRouter
+
+types:
+  OrderRef: { order_id: text, email: text? }
+
+ask:
+  customer: pause
+
+steps:
+  job:
+    match: $context.job
+    next:
+      classify: topic
+      guard: screen
+      extract: order
+      language: topic_vi
+      reply: answer
+      summarize: summary
+      _: end
+
+  topic:
+    type: classify
+    next:
+      charged_twice: end
+      never_arrived: end
+      damaged: end
+      off_topic: end
+
+  screen:
+    type: guard
+    next: end
+
+  order:
+    type: extract
+    returns: OrderRef
+    next: end
+
+  topic_vi:
+    type: classify
+    ask: customer
+    language: vi
+    min_confidence: 0.99                   # make "hmm" unsure, so the customer is asked
+    next:
+      charged_twice: end
+      never_arrived: end
+      damaged: end
+      off_topic: end
+
+  answer:
+    type: reply
+    using: [$context.order]
+    next: end
+
+  summary:
+    type: summarize
+    next: end

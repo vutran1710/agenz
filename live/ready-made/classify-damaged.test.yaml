@@ -1,0 +1,7 @@
+live: true
+agent: agent.yaml
+input: My package arrived with the screen cracked in two.
+context: { job: classify }
+expect:
+  status: completed
+  output: damaged

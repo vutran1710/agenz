@@ -1,0 +1,12 @@
+# short: one or two sentences.
+live: true
+agent: agent.yaml
+input: >-
+  The order was placed on Monday. It was packed on Tuesday by the night shift.
+  The courier collected it on Wednesday morning. It was scanned at the depot that
+  afternoon. On Thursday it was out for delivery. The customer was not home, so a note
+  was left. On Friday it was delivered to a neighbour.
+context: { job: summarize }
+expect:
+  status: completed
+  output: { matches: "^[^.!?]*[.!?]?[^.!?]*[.!?]?\\s*$" }

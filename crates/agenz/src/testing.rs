@@ -533,8 +533,13 @@ pub async fn run_test(tf: &TestFile) -> Vec<String> {
     let mocks = Arc::new(tf.mocks.clone());
     let host = Arc::new(MockHost::new(mocks.clone()));
     let env: HashMap<String, String> = tf.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    // A mocked test sees only its `env:`; a live one also the process's, so a real key
+    // can come from the shell (`OPENROUTER_API_KEY=… agenz test live/`).
+    let live = tf.live;
+    let env_fn: agenz_engine::EnvFn =
+        Arc::new(move |k: &str| env.get(k).cloned().or_else(|| if live { std::env::var(k).ok() } else { None }));
     let agent = AgentBuilder::from_file(&tf.agent)
-        .env_map(env)
+        .env(env_fn)
         .mocks(Arc::new(StepMockTable::new(mocks, !tf.live)))
         .host(host.clone())
         .answer_all(host)
@@ -699,8 +704,19 @@ fn check_expect(expect: &Map<String, Value>, o: &Observed) -> Vec<String> {
             }
             "pending" => {
                 let have: Vec<String> = r.pending.iter().map(|p| p.key.clone()).collect();
-                if strings(want).as_deref() != Some(&have[..]) {
+                let items = want.as_array().cloned().unwrap_or_default();
+                if items.len() != have.len() {
                     f.push(format!("pending: expected {}, got [{}]", compact(want), have.join(", ")));
+                    continue;
+                }
+                // An item is an ask key, or an object matched partially against the request.
+                let requests = rv.get("pending").and_then(Value::as_array).cloned().unwrap_or_default();
+                for (i, (w, req)) in items.iter().zip(&requests).enumerate() {
+                    match w {
+                        Value::String(key) if *key == have[i] => {}
+                        Value::Object(_) => match_partial_object(&format!("pending[{i}]"), w, req, &mut f),
+                        _ => f.push(format!("pending: expected {}, got [{}]", compact(want), have.join(", "))),
+                    }
                 }
             }
             "events" => {

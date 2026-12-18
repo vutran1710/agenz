@@ -1,0 +1,8 @@
+# With no facts that answer it, the reply says so instead of inventing.
+live: true
+agent: agent.yaml
+input: What is your refund policy for deliveries to Mars?
+context: { job: reply }
+expect:
+  status: completed
+  output: { matches: "(?i)(don.t|do not|not able|unable|cannot|can.t|no information|not sure|doesn.t|does not)" }

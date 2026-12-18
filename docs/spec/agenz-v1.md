@@ -12,7 +12,7 @@ Agenz is the simplest declarative agent builder: one YAML file, readable top to 
 ### In scope
 - Rust crates for the engine, the CLI `agenz`, and the standalone server `agenz serve` (REST, AG-UI and A2A over SSE).
 - Bindings: Python (PyO3) and TypeScript (napi-rs).
-- Steps as a flat graph of named steps: `prompt`, `tool`, `classify`, `ask`, `run`, `return`, with matching `next:` and parallel `next: [a, b]`.
+- Steps as a flat graph of named steps: `prompt`, `tool`, `ask`, `run`, `return`, and ready-made steps (`type: classify`, `extract`, `guard`, `reply`, `summarize`), with matching `next:` and parallel `next: [a, b]`.
 - Tools by `command`, `http`, `mcp` or the app; people by `http`, `pause`, `cli` or the app, and by channel plugins (Slack, e-mail, chat apps) the app registers.
 - Checkpoint stores: `memory` and `sqlite` built in; others through the app.
 ### Out of scope for v1
@@ -62,8 +62,8 @@ steps:
 Users meet features only when they need them. Docs and `agenz init` follow this order.
 | Level | Adds | Example |
 | 1. Prompt | `model`, one prompt step | A summarizer |
-| 2. Steps and tools | several named steps, `tools`, `$` references | Look up an invoice, then reply |
-| 3. Decisions | `classify`, `ask`, matching in `next:` | Route a ticket, get approval |
+| 2. Steps and tools | several named steps, `tools`, `$` references, `type: reply` and `type: summarize` | Look up an invoice, then reply |
+| 3. Decisions | `type: classify`, `type: guard`, `type: extract`, `ask`, matching in `next:` | Route a ticket, get approval |
 | 4. Advanced | parallel `next: [a, b]`, `wait`, cycles with `max_runs`, `state`, `types`, custom gateways | A research pipeline |
 ### Simplicity budget
 A new feature may not change the Level 1 example or add a required field anywhere. A proposal that breaks this rule needs an explicit decision to break it.
@@ -176,16 +176,16 @@ steps:
 - The key is the step’s name. Names are unique within the agent; duplicate keys are a load error, never silently merged.
 - Step order is the order written. The loader preserves it; the first step is where a run starts.
 - The name is used everywhere: as the default `save:` field (`$invoice`), for prompt files (`prompts/invoice.md`), in `next:`, in tests, traces, ask ids and `agenz graph`.
+- Names are short. Every name an agent declares (steps, state and `save:` fields, type fields, choices, classify categories, tools and people) is `snake_case`: lowercase letters and digits, words joined by `_`, starting with a letter, at most 3 words and 24 characters. Type names follow the same limits in PascalCase (`RefundRequest`). The agent's `name`, model and gateway names, `$context` keys and literal values in `next:` cases are not covered. A longer name is a load error (`InvalidName`) that says the limit.
 ### Actions: one per step
 | Key | Does | Key fields |
 | `prompt` | Calls the model with this instruction | `system`, `model`, `tools`, `max_tool_rounds`, `returns` |
 | none | Calls the model with the step’s text from `prompts:` | as `prompt` |
 | `tool` | Calls a declared tool | `with` |
-| `classify` | Picks one category for a value | `next` cases (the categories), `min_confidence`, `unsure`, `model` |
 | `ask` | Asks a declared person or group | `question`, `choices`, `pick`, `allow_other`, `timeout`, `default` |
 | `run` | Calls a handler in the app, or an HTTP endpoint in server mode | `with` |
 | `return` | Ends the run with this value as output | a value or record |
-A step with no action and a `match:` is a routing step: it only decides where to go. A step with no action, no `match:` and no prompt found is a load error.
+A step with `type:` is a ready-made step instead: see Ready-made steps. A step with no action and a `match:` is a routing step: it only decides where to go. A step with no action, no `match:` and no prompt found is a load error.
 ### Fields any step may have
 | Field | Default | Purpose |
 | `next` | the next step written | Where to go after this step; see Flow |
@@ -208,6 +208,59 @@ review:
 Tool results are untyped. They are saved as returned. Data is validated where it is used: by the next tool’s declared `input`, by `check:`, or by `returns:`. Reading a missing path is a step error with a clear message.
 ### Output
 The run’s output is the result of the last step that ran. A `return` step ends the run with exactly its value. `validate` warns when different ends produce results of different shapes, and when a run can end right after a tool with `confirm:`.
+## Ready-made steps
+A ready-made step does a common job with a prompt that is fixed inside Agenz: the author names the job with `type:` and gives no instructions. `agenz explain <file> <step>` prints the exact prompt and questions.
+```yaml
+steps:
+  screen:
+    type: guard
+    next: { safe: topic, unsafe: refuse }
+  topic:
+    type: classify
+    ask: customer                    # when unsure, the customer picks
+    next:
+      charged_twice: order
+      never_arrived: order
+      damaged: order
+      off_topic: refuse
+```
+- `type:` is one of `classify`, `extract`, `guard`, `reply`, `summarize`. An unknown type is a load error with a “did you mean”.
+- A ready-made step has no action key: `prompt`, `system`, `tool`, `run`, `return` or `classify` on it is a load error. On a ready-made step, `ask:` is the setting below, not the `ask` action.
+- Fields any step may have (`next`, `match`, `save`, `wait`, `max_runs`, `on_max`, `check`, `timeout`, `on_error`) work as on any step; a `classify` step has no `match:`, since its cases are its categories.
+### Settings
+| Setting | Types | Meaning | Default |
+| `from:` | classify, extract, guard, summarize | The one value the step works on: a single `$` reference, no template. Non-text values reach the model as compact JSON; a missing one as empty text | `$input` |
+| `using:` | reply | The facts the reply may use: a `$` reference or a list of them | none |
+| `ask:` | classify, extract | Who is asked when the step is stuck: a declared person | nobody: classify takes its last case, extract fails |
+| `language:` | classify, extract | The language of the question and choice labels a person sees: a code such as `vi`, `fr`, `pt-BR` | English |
+| `model:` | all | A name from `models:`, as on a prompt step | the agent's model |
+| `min_confidence:` | classify | Below this, the model counts as unsure | `0.6` |
+| `returns:` | extract (required) | The record type to fill | none |
+| `length:` | summarize | `short`, `medium` or `long` | `short` |
+### The types
+**`classify`** sorts the value into one of its `next:` cases.
+- The cases are the categories, names only; `_` is not allowed. A case's target is a step, `end`, a parallel list, or `{ to: … }`. The model sees only the value and the category names.
+- Result: the category name (`$topic` is `"damaged"`).
+- Below `min_confidence`, the step asks the `ask:` person “Which of these fits best?”, with the value quoted under it. Every category is a choice, labelled in words (`charged twice`), and `allow_other` is on. A pick is the result. An answer in their own words is sorted again: a confident result is the answer; if still unsure, the person is asked again. After 2 asks, the result is the last case.
+- Without `ask:`, an unsure result is the last case. A confident result never asks, even when it is the last case.
+
+**`extract`** fills `returns:`, a record type, from the value.
+- The model sees the value and the type's field names and types. Optional fields it can't fill stay empty.
+- For each required top-level field it can't fill, in field order, the step asks the `ask:` person “What is the <field in words>?” (`What is the order id?`), free text, with the value quoted under it. The model reads that one field from the answer. After 2 answers that don't fit, or without `ask:`, the step fails naming the field, and `on_error:` decides. A required field missing inside a nested record fails the step without asking.
+- Result: the filled record, validated against the type.
+
+**`guard`** decides whether the value is safe to act on: prompt injection or attempts to change the agent's rules, abuse, and requests for someone else's private data.
+- Result: `safe`, or `{ unsafe: { kind: injection | abuse | private_data } }`, so `next:` has the cases `safe` and `unsafe`, and `$screen.unsafe.kind` says why. It never asks.
+
+**`reply`** answers `$input`, using only the `using:` facts, briefly, in the language `$input` is written in. When the facts don't answer it, it says so rather than inventing. Result: text; tokens stream as `token` events. It never asks.
+
+**`summarize`** shortens the value: `short` is one or two sentences, `medium` a paragraph, `long` a few paragraphs. Result: text. It never asks.
+### What the engine does
+- A ready-made step is one step: `step_started` and `step_ended` under its own name, counted once toward `max_steps`, its result saved under its name (or `save:`).
+- Asks use the ordinary machinery: the request names the step, `to:` is the `ask:` person and `kind` is `ask`. A classify step's first ask is keyed by the step name (`topic`), its second `topic.2`; an extract step's by `<step>.<field>`, then `<step>.<field>.2`.
+- With `language:`, one model call translates the fixed question and labels before the first ask. Answers stay the category names, and the quoted value is shown as written. Mocked tests skip the translation and ask in English.
+- A paused ready-made step keeps what it learned (the model's results, the answers, how many asks it made) in its checkpoint, so a resumed step repeats no model call.
+- The model's reply is constrained with a response format where the gateway supports it, so `classify`, `extract` and `guard` need models with structured output (`MissingCapability` otherwise).
 ## Flow
 After a step, the run follows its `next:`. Without `next:`, it goes to the next step in the order written, and after the last step the run ends. Simple agents therefore need no `next:` at all.
 ### Forms of next
@@ -234,7 +287,7 @@ review:                         # routing step: no action
     "yes, yes": editor
 ```
 | Pattern | Matches |
-| A choice name (`approve`) | That choice of a `one of` result, or that `classify` category |
+| A choice name (`approve`) | That choice of a `one of` result, or that `type: classify` category |
 | `other` | A free-text answer, when the ask has `allow_other` |
 | `yes` / `no` | A yes/no value; `true` / `false` are accepted too |
 | A literal (`"gold"`, `3`) | That exact value |
@@ -242,7 +295,7 @@ review:                         # routing step: no action
 | `"a, b"` | Several values at once, when `match:` is a list |
 - Cases are tried top to bottom; the first match wins.
 - Matching must be exhaustive: every possible value is covered, or there is a `_`. A missing case fails `validate` and names it.
-- A case’s target is a step, `end`, or a parallel list `[a, b]`. On a classify step the cases are the categories, and a case may be written `{ to: step, description: … }` to describe its category to the model.
+- A case’s target is a step, `end`, or a parallel list `[a, b]`. On a `type: classify` step the cases are the categories, and a case may be written `{ to: step }`.
 - `match:` defaults to the step’s own result. Set it to match anything else: `match: $review.ok`, `match: has($context.email)`.
 - YAML 1.1 parsers read `yes:` and `no:` keys as booleans. The engine uses a YAML 1.2 parser, and accepts either form.
 ### Parallel branches
@@ -698,7 +751,8 @@ Loading runs every check below and reports all failures at once. Each message is
 | Code | Level | Rule |
 | `Parse` | error | Valid YAML; no unknown keys (with a “did you mean”) |
 | `DuplicateStep` | error | Step names are unique; duplicate keys are never merged |
-| `StepKind` | error | Each step has at most one action; a step without one has a `match:` or a prompt in `prompts:` |
+| `StepKind` | error | Each step has at most one action, or a `type:`; a step without one has a `match:` or a prompt in `prompts:` |
+| `InvalidName` | error | Declared names are `snake_case` (type names PascalCase), at most 3 words and 24 characters |
 | `PromptsBoth` | error | `prompts:` is a folder or a map, not both; a step’s text (or system prompt) comes from one place, its own field or `prompts:` |
 | `UnknownStep` | error | Every `next`, case target, `on_max` and `on_error` names a step (or `end`) |
 | `UnknownName` | error | Every `$` reference is a step result, saved or declared field, or `input`, `context`, `run`, `env` |
@@ -730,6 +784,7 @@ The `agenz` binary validates, runs, draws and tests agents without any host code
 | `agenz validate <file>` | Runs every validation rule; exit 1 on any error; `--json` for machine output |
 | `agenz run <file> "<text>" [--context k=v]` | Runs it; people are asked in the terminal; `{}` tools must be mocked with `--mocks <file>` |
 | `agenz graph <file>` | Prints the compiled step graph as a Mermaid flowchart, loops and limits included |
+| `agenz explain <file> <step>` | Shows what a step does; for a ready-made step, its settings, its fixed prompt and its questions |
 | `agenz test <dir or file>` | Runs test files; exit 1 on any failure |
 | `agenz resume <run_id> --answer <ask id>=<json>` | Resumes a paused run from a sqlite store |
 | `agenz serve --config server.yaml` | Starts server mode |
@@ -750,7 +805,9 @@ mock:
   tools:
     lookup_invoice: { id: inv_1, amount: 40, status: paid }
     send_email: { sent: true }
-  people:                     # answers, by step name
+  confidence:                 # a classify step's confidence: one value, or one per model call
+    topic: [0.4, 0.9]         # default 1.0
+  people:                     # answers, by ask key (the step name, then `topic.2`, `<step>.<field>`)
     refund: { reject: { reason: duplicate } }
 
 expect:
@@ -762,9 +819,10 @@ expect:
   output: { reply: { contains: "sorry" } }
 ```
 ### Rules
-- A prompt or classify step without a mock is an error, unless the test sets `live: true`.
+- A step that calls a model (a prompt or ready-made step) without a mock is an error, unless the test sets `live: true`.
 - Steps and people are named by step name.
 - A mocked value is checked like a real one: against `returns:`, a classify step’s `next:` cases or the ask’s choices.
+- A ready-made step's mock is its model's answer: a category for `classify` (with `confidence:`), the record for `extract` (missing required fields are then asked for, and a person's answer is the field's value), `safe` or `{ unsafe: { kind: … } }` for `guard`, text for `reply` and `summarize`.
 - Matchers: exact value, `contains`, `matches` (regex), `size`, `any`.
 - Tests run in parallel, each with a fresh `memory` store.
 ### Conformance suite

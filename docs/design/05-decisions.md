@@ -281,8 +281,8 @@ or an invalid answer rejects the whole resume (`InvalidAnswer`), and the run sta
 - More than `max_tool_rounds` rounds fails the step with `limit`.
 - Structured replies are parsed leniently: code fences are stripped, then the outermost
   `{…}`/`[…]` is tried. The result is type-checked.
-- `classify` asks for `{class, confidence}`. A confidence equal to `min_confidence` is not
-  low.
+- `type: classify` asks for `{class, confidence}`. A confidence equal to `min_confidence`
+  is not low.
 
 ### Events
 
@@ -502,3 +502,19 @@ not have (`$invoice.amount` on a tool result without `amount`) fails the step wi
 not picked reads as false; a missing value in `check:` fails the check; in templates an
 `{% if %}` test of a missing path is false and printing one fails. The user agreed
 (2026-12-18); it replaces the "reads as null" rule first written in 07-execution.md.
+
+**D-69. Ready-made steps (0.2.0).** `type: classify | extract | guard | reply | summarize`
+replaces the `classify:` action. Their prompts are fixed inside Agenz (`agenz-model::ready`,
+pinned by hash in `crates/agenz-model/tests/ready.rs`); the author names the job and its
+settings, never the instructions, and `agenz explain` prints the prompt. Categories are
+names only. `ask:` is explicit: without it nobody is asked, so a classify step mid-graph
+never surprises a person; an unsure classify takes its last case and a missing extract field
+fails the step. Each model call is one mock lookup; `mock.confidence` takes one value per
+call. A paused ready-made step keeps its model results, answers and ask counts in its
+progress (`ReadyProgress`), so a resume repeats no model call. Names are short (D-70). The
+owner decided (2026-12-18); see `docs/superpowers/specs/2026-12-18-ready-made-steps-design.md`.
+
+**D-70. Short names.** Every name an agent declares is `snake_case` (type names
+PascalCase), at most 3 words and 24 characters (`InvalidName`). The agent's `name`, model
+and gateway names, `$context` keys and literal case values are not covered. The owner
+decided (2026-12-18).

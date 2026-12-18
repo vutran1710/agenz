@@ -1,0 +1,7 @@
+live: true
+agent: agent.yaml
+input: Đơn hàng A-1 của tôi đang ở đâu?
+context: { job: reply, order: { id: A-1, status: shipped, shipped_on: 2026-12-15 } }
+expect:
+  status: completed
+  output: { matches: "[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]" }

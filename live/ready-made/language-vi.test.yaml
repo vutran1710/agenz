@@ -1,0 +1,11 @@
+# Unsure, the customer is asked in Vietnamese, with Vietnamese labels.
+live: true
+agent: agent.yaml
+input: hmm
+context: { job: language }
+expect:
+  status: paused
+  pending:
+    - key: topic_vi
+      question: { matches: "[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]" }
+      choices: { size: 4 }

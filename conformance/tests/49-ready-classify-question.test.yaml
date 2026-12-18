@@ -1,0 +1,21 @@
+# The question a person sees: the fixed text, the value quoted under it, and every
+# category as a choice labelled in words. `pending:` items may be objects, matched
+# partially against each pending request.
+agent: ../agents/49-ready-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: hmm
+mock:
+  steps: { topic: damaged }
+  confidence: { topic: 0.3 }
+expect:
+  status: paused
+  pending:
+    - key: topic
+      to: customer
+      question: "Which of these fits best?\n\nhmm"
+      allow_other: true
+      choices:
+        - { value: charged_twice, label: charged twice }
+        - { value: never_arrived, label: never arrived }
+        - { value: damaged, label: damaged }
+        - { value: off_topic, label: off topic }

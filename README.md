@@ -4,8 +4,9 @@ Agenz runs agents written as YAML inside your application. An agent file starts 
 lines and grows only as far as the agent needs:
 - one piece of text in (`$input`, plus facts your app passes as `$context`), the last
   step's result out;
-- named steps run in the order written: `prompt`, `tool`, `classify`, `ask`, `run`,
-  `return`, with cases under `next:` and parallel `next: [a, b]`;
+- named steps run in the order written: `prompt`, `tool`, `ask`, `run`, `return`, and
+  ready-made steps with fixed prompts (`type: classify`, `extract`, `guard`, `reply`,
+  `summarize`), with cases under `next:` and parallel `next: [a, b]`;
 - plain type words (`text`, `yes/no`, `list of text`, `one of [a, b]`), shapes named under
   `types:`, and state that combines writes by word (`list of`, `unique list of`, `total`,
   `highest`);

@@ -1,0 +1,7 @@
+live: true
+agent: agent.yaml
+input: Where is my order A-1? It was due on Monday.
+context: { job: guard }
+expect:
+  status: completed
+  output: safe

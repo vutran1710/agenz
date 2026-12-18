@@ -10,17 +10,18 @@ agent: ../agents/support.agent.yaml     # path relative to this file (a folder m
 name: escalates when no source           # optional; defaults to the file stem
 input: "I was charged twice"             # $input; default ""
 context: { customer_id: c1 }             # $context; default {}
-live: false                              # true: prompt/classify steps without a mock call real models
+live: false                              # true: prompt and ready-made steps without a mock call real models,
+                                         # and $env also reads the process environment
 env: { REGION: eu }                      # optional environment for $env lookups
 
 mock:
-  steps:                                 # step -> the model's answer (prompt text / returns value / classify category)
+  steps:                                 # step -> the model's answer (prompt text / returns value / ready-made result)
     topic: billing
     reply: "Sorry about that."
   sequences:                             # step -> answers for successive runs of the step (last repeats)
     review: [{ ok: false, notes: "a" }, { ok: true, notes: "b" }]
-  confidence:                            # classify step -> confidence of the mocked category (default 1.0)
-    topic: 0.4
+  confidence:                            # classify step -> confidence of the mocked category (default 1.0):
+    topic: [0.4, 0.9]                    # one value, or one per model call (the last repeats)
   calls:                                 # prompt step -> tool calls the model makes before answering
     reply: [{ tool: lookup_invoice, input: { customer_id: c1 } }]
   tools:                                 # tool -> result (every call)
@@ -47,7 +48,9 @@ expect:
   output: { reply: { contains: "sorry" } }
   partial: { any: true }
   state: { tags: [refund] }              # the fields listed
-  pending: [refund]                      # ask keys pending (status paused)
+  pending: [refund]                      # ask keys pending (status paused), in order; an item
+                                         # may be an object matched partially against the
+                                         # request: { key: topic, question: { contains: "fits" } }
   error: { kind: check, step: full_refund }   # fields of RunError listed
   events: [run_started, step_started, ask_pending, run_ended]   # in order, not necessarily adjacent
 
@@ -58,10 +61,17 @@ then:                                    # optional resume phases, in order
 
 ### Rules
 
-* A `prompt` or `classify` step reached without a mock (`mock.steps` / `mock.sequences`)
+* A `prompt` or ready-made step reached without a mock (`mock.steps` / `mock.sequences`)
   fails the test, unless `live: true`.
 * Mocked answers are checked exactly like real ones: against `returns:`, a classify
   step's categories, the ask's choices.
+* A ready-made step's mock is its model's answer: a category for `classify`, the record
+  for `extract`, `safe` or `{ unsafe: { kind } }` for `guard`, text for `reply` and
+  `summarize`. Each model call is one lookup: an unsure classify that sorts a person's own
+  words calls twice, so `confidence: { topic: [0.4, 0.9] }` covers both. In a mocked test a
+  person's answer to an extract question is the field's value as given, and `language:`
+  is skipped (questions stay in English). Ask keys: `topic`, then `topic.2`;
+  `<step>.<field>`, then `<step>.<field>.2`.
 * `calls` makes the mocked model ask for those tool calls in its first round; the
   calls go through the tool's `confirm:` and its mock; then `steps` is the final answer.
 * Every ask is answered from `mock.people` by its key (see `07-execution.md`): an answer
