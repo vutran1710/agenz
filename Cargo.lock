@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agenz"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-engine",
  "agenz-expr",
@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz",
  "agenz-server",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-expr",
  "agenz-model",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-expr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-model",
  "indexmap",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-gateways"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-model",
  "agenz-ports",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-loader"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-expr",
  "agenz-model",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-model"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "indexmap",
  "rstest",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-node"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz",
  "futures",
@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-ports"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-model",
  "async-trait",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-py"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz",
  "futures",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz",
  "axum",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-stores"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-model",
  "agenz-ports",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-testkit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-model",
  "agenz-ports",
@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "agenz-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agenz-model",
  "agenz-ports",
