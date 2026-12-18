@@ -3,7 +3,10 @@
 All notable changes to Agenz. Versions follow [Semantic Versioning](https://semver.org);
 the Python package, the npm packages and the Rust crates share one version.
 
-## Unreleased
+## 0.3.0
+
+Breaking: `$input` after the first step is now what the step before passed on.
+Read the upgrade notes below.
 
 - **Steps form a pipeline.** Each step receives one value, `$input`: what the user typed for
   the first step, otherwise what the step before it passed on. What the user typed is

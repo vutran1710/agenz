@@ -1,6 +1,6 @@
 {
   "name": "agenz",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Agenz for Node.js: run YAML agents in-process (native addon, napi-rs)",
   "license": "Apache-2.0",
   "homepage": "https://vutran1710.github.io/agenz/",
