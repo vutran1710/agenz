@@ -1,0 +1,938 @@
+//! One step's action on one thread, as a task: inline asks, checks, the action under
+//! the step's timeout (asks' waiting time excluded), and asks to people.
+//!
+//! The task reads a snapshot of its thread and returns an outcome; the driver owns the
+//! checkpoint and applies it (save, `next`, errors).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agenz_model::{
+    AskDecl, AskKind, AskRequest, ChatRequest, ClassifyAction, ErrorKind, EvalError, Event, ExprRef, HostError,
+    Message, Need, Part, PromptAction, RunAction, RunError, Step, StepId, ToolAction, ToolDecl, Ty, ValueExpr,
+};
+use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
+use indexmap::IndexMap;
+use serde_json::{Map, Value, json};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
+
+use crate::MockReply;
+use crate::ask::{self, RequestSite, confirmed, person_keys, validate_answer};
+use crate::clock::{AskGuard, StepTimer};
+use crate::llm;
+use crate::scope::{ThreadScope, eval_value};
+use crate::shared::{AskLog, CallProgress, DriverMsg, Progress, PromptProgress, Shared};
+
+/// What a step task needs from its thread, as a snapshot.
+pub(crate) struct StepJob {
+    /// Identifies this execution to the driver.
+    pub ticket: u64,
+    pub thread: u32,
+    /// The thread id, for branch threads (events and `Cx::branch`).
+    pub branch: Option<u32>,
+    pub step: StepId,
+    /// The thread's state.
+    pub view: IndexMap<String, Value>,
+    pub runs: IndexMap<String, u32>,
+    pub steps: u32,
+    /// Answers received (by `resume` or earlier in this step), by key.
+    pub answers: IndexMap<String, Value>,
+    /// Requests already delivered and waiting, by key: never delivered twice.
+    pub pending: IndexMap<String, AskRequest>,
+    pub deadlines: IndexMap<String, u64>,
+    pub progress: Progress,
+    /// A branch this step waited on failed: the step fails with its error (and the
+    /// limit behind it).
+    pub wait_error: Option<(RunError, Option<String>)>,
+    /// Fires when the thread or the run is cancelled.
+    pub cancel: CancellationToken,
+}
+
+pub(crate) enum Outcome {
+    /// `result` is `None` for steps without one (`route`); `returned` for `return`.
+    /// `locals` are the inline-ask answers, for `match:`.
+    Done {
+        result: Option<Value>,
+        locals: IndexMap<String, Value>,
+        returned: bool,
+    },
+    /// Waiting for a person.
+    Paused,
+    /// `stopped_by`: the limit behind the error, if any.
+    Failed {
+        error: RunError,
+        stopped_by: Option<String>,
+    },
+    Cancelled,
+}
+
+pub(crate) struct StepOutcome {
+    pub ticket: u64,
+    pub thread: u32,
+    pub step: StepId,
+    pub started: Instant,
+    pub outcome: Outcome,
+    pub log: AskLog,
+    pub progress: Progress,
+}
+
+enum Body {
+    Done { result: Option<Value>, locals: IndexMap<String, Value>, returned: bool },
+    Paused,
+}
+
+struct StepRun {
+    sh: Arc<Shared>,
+    job: StepJob,
+    step: Step,
+    timer: StepTimer,
+    limit: Duration,
+    log: Mutex<AskLog>,
+    progress: Mutex<Progress>,
+    /// The token every callback of this step gets.
+    cx_cancel: CancellationToken,
+}
+
+/// Run one step and report what happened.
+pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
+    let started = Instant::now();
+    let program = sh.inner.program.clone();
+    let id = job.step.clone();
+    let base = |outcome: Outcome, job: &StepJob| StepOutcome {
+        ticket: job.ticket,
+        thread: job.thread,
+        step: id.clone(),
+        started,
+        outcome,
+        log: AskLog::default(),
+        progress: job.progress.clone(),
+    };
+    let Some(step) = program.steps.get(&id).cloned() else {
+        let e = RunError::new(ErrorKind::Internal, format!("unknown step `{id}`"));
+        return base(Outcome::Failed { error: e, stopped_by: None }, &job);
+    };
+    if let Some((e, stopped_by)) = job.wait_error.take() {
+        return base(Outcome::Failed { error: e, stopped_by }, &job);
+    }
+    let limit = step.timeout.unwrap_or(program.limits.step_timeout).duration();
+    let grace = sh.inner.opts.abandon_after;
+    let progress = job.progress.clone();
+    let cx_cancel = job.cancel.child_token();
+    let run = StepRun {
+        sh: sh.clone(),
+        job,
+        step,
+        timer: StepTimer::new(),
+        limit,
+        log: Mutex::default(),
+        progress: Mutex::new(progress),
+        cx_cancel,
+    };
+    enum Stop {
+        Timeout,
+        Cancelled,
+    }
+    let span = tracing::info_span!("agenz.step", agenz.step = %id, agenz.run_id = %sh.run_id, kind = run.step.kind_name());
+    let res = async {
+        let fut = run.body();
+        let mut fut = std::pin::pin!(fut);
+        tokio::select! {
+            biased;
+            r = &mut fut => Ok(r),
+            _ = run.timer.reached(limit) => {
+                run.cx_cancel.cancel();
+                let _ = tokio::time::timeout(grace, &mut fut).await;
+                Err(Stop::Timeout)
+            }
+            _ = run.job.cancel.cancelled() => {
+                let _ = tokio::time::timeout(grace, &mut fut).await;
+                Err(Stop::Cancelled)
+            }
+        }
+    }
+    .instrument(span)
+    .await;
+    let cancelled = run.job.cancel.is_cancelled();
+    let outcome = match res {
+        Ok(Ok(Body::Done { result, locals, returned })) => Outcome::Done { result, locals, returned },
+        Ok(Ok(Body::Paused)) => Outcome::Paused,
+        Ok(Err(e)) if e.kind == ErrorKind::Cancelled && cancelled => Outcome::Cancelled,
+        Ok(Err(e)) => Outcome::Failed { error: e.in_step(&id), stopped_by: None },
+        Err(Stop::Timeout) => Outcome::Failed {
+            error: RunError::new(
+                ErrorKind::Timeout,
+                format!("step `{id}` timed out after {}", agenz_model::Dur::from(limit)),
+            )
+            .in_step(&id),
+            stopped_by: Some(format!("timeout:{id}")),
+        },
+        Err(Stop::Cancelled) => Outcome::Cancelled,
+    };
+    let log = run.log.into_inner().unwrap_or_else(|p| p.into_inner());
+    let mut progress = run.progress.into_inner().unwrap_or_else(|p| p.into_inner());
+    progress.waiting = log.waiting.iter().map(|r| r.key.clone()).collect();
+    StepOutcome { ticket: run.job.ticket, thread: run.job.thread, step: id, started, outcome, log, progress }
+}
+
+fn check_exprs(step: &Step) -> Vec<&ExprRef> {
+    let mut out = vec![];
+    for c in &step.checks {
+        out.push(&c.value);
+        out.extend(c.cond.iter());
+    }
+    out
+}
+
+fn value_exprs(step: &Step) -> Vec<&ExprRef> {
+    use agenz_model::{Action, MatchOn};
+    let mut vals: Vec<&ValueExpr> = vec![];
+    match &step.action {
+        Action::Tool(t) => vals.extend(t.with.iter()),
+        Action::Run(r) => vals.extend(r.with.iter()),
+        Action::Classify(c) => vals.push(&c.value),
+        Action::Return { value } => vals.push(value),
+        Action::Prompt(_) | Action::Ask(_) | Action::Route => {}
+    }
+    match &step.match_on {
+        Some(MatchOn::One(v)) => vals.push(v),
+        Some(MatchOn::Tuple(vs)) => vals.extend(vs.iter()),
+        None => {}
+    }
+    vals.into_iter().flat_map(|v| v.exprs()).collect()
+}
+
+/// The result of an ask: the answer, or with `need: all` a record keyed by person.
+fn ask_result(decl: &AskDecl, got: Vec<(String, Value)>) -> Value {
+    match decl.need {
+        Need::All => Value::Object(got.into_iter().collect()),
+        Need::Any => got.into_iter().next().map(|(_, v)| v).unwrap_or(Value::Null),
+    }
+}
+
+/// Who declined a confirmation, if anyone did.
+fn declined(got: &[(String, Value)]) -> Option<String> {
+    got.iter().find(|(_, v)| !confirmed(v)).map(|(p, _)| p.clone())
+}
+
+fn input_locals(input: &Value) -> IndexMap<String, Value> {
+    match input {
+        Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        _ => IndexMap::new(),
+    }
+}
+
+fn text_of(v: Value) -> String {
+    match v {
+        Value::String(s) => s,
+        other => agenz_model::json::compact(&other),
+    }
+}
+
+enum Turn {
+    Final(Value),
+    Calls(Message),
+}
+
+impl StepRun {
+    fn p(&self) -> &agenz_model::Program {
+        &self.sh.inner.program
+    }
+
+    fn scope<'a>(&'a self, locals: &'a IndexMap<String, Value>) -> ThreadScope<'a> {
+        ThreadScope {
+            sh: &self.sh,
+            state: &self.job.view,
+            masked: &self.job.progress.masked,
+            runs: &self.job.runs,
+            steps: self.job.steps,
+            locals,
+        }
+    }
+
+    fn eval(&self, v: &ValueExpr, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
+        eval_value(&self.sh.inner.compiled, v, &self.scope(locals)).map_err(RunError::from)
+    }
+
+    fn left(&self) -> Duration {
+        self.limit.saturating_sub(self.timer.elapsed())
+    }
+
+    fn cx(&self) -> Cx {
+        let mut cx = Cx::new(self.sh.run_id, self.step.id.clone());
+        cx.branch = self.job.branch;
+        cx.cancel = self.cx_cancel.clone();
+        let left = self.left();
+        cx.deadline = Some(std::time::Instant::now() + left);
+        cx.deadline_ms = Some(self.sh.now_ms() + left.as_millis() as u64);
+        cx
+    }
+
+    fn token_sink(&self) -> Option<TokenSink> {
+        if !self.sh.emitter.wants_tokens() {
+            return None;
+        }
+        let sh = self.sh.clone();
+        let step = self.step.id.clone();
+        let branch = self.job.branch;
+        Some(Arc::new(move |t: &str| {
+            sh.emitter.emit(Event::Token { step: step.clone(), branch, text: t.to_string() });
+        }))
+    }
+
+    fn log(&self) -> std::sync::MutexGuard<'_, AskLog> {
+        self.log.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn progress(&self) -> std::sync::MutexGuard<'_, Progress> {
+        self.progress.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    async fn body(&self) -> Result<Body, RunError> {
+        use agenz_model::Action;
+        let mut locals = IndexMap::new();
+        if !self.resolve_inline(&check_exprs(&self.step), &mut locals).await? {
+            return Ok(Body::Paused);
+        }
+        self.checks(&locals)?;
+        if !self.resolve_inline(&value_exprs(&self.step), &mut locals).await? {
+            return Ok(Body::Paused);
+        }
+        let step = self.step.clone();
+        let (result, returned) = match &step.action {
+            Action::Prompt(pa) => match self.prompt(pa, &locals).await? {
+                Some(v) => (Some(v), false),
+                None => return Ok(Body::Paused),
+            },
+            Action::Tool(ta) => match self.tool(ta, &locals).await? {
+                Some(v) => (Some(v), false),
+                None => return Ok(Body::Paused),
+            },
+            Action::Classify(ca) => (Some(self.classify(ca, &locals).await?), false),
+            Action::Ask(aa) => {
+                let decl = self.decl(&aa.ask)?;
+                match self.ask(decl, aa.ask.as_str(), AskKind::Ask, &locals).await? {
+                    Some(got) => (Some(ask_result(decl, got)), false),
+                    None => return Ok(Body::Paused),
+                }
+            }
+            Action::Run(ra) => (Some(self.run_handler(ra, &locals).await?), false),
+            Action::Return { value } => (Some(self.eval(value, &locals)?), true),
+            Action::Route => (None, false),
+        };
+        Ok(Body::Done { result, locals, returned })
+    }
+
+    fn decl(&self, id: &agenz_model::AskId) -> Result<&AskDecl, RunError> {
+        self.p().asks.get(id).ok_or_else(|| RunError::new(ErrorKind::Internal, format!("unknown ask `{id}`")))
+    }
+
+    /// Ask the inline `ask.<person>(...)` calls in these expressions that have no
+    /// answer yet, binding each answer to its placeholder. Every one is asked before
+    /// the step pauses. Returns `false` when some person has not answered.
+    async fn resolve_inline(&self, exprs: &[&ExprRef], locals: &mut IndexMap<String, Value>) -> Result<bool, RunError> {
+        let mut ready = true;
+        for e in exprs {
+            for (ph, id) in &e.asks {
+                if locals.contains_key(ph) {
+                    continue;
+                }
+                let decl = self.decl(id)?;
+                match self.ask(decl, id.as_str(), AskKind::Ask, locals).await? {
+                    Some(got) => {
+                        locals.insert(ph.clone(), ask_result(decl, got));
+                    }
+                    None => ready = false,
+                }
+            }
+        }
+        Ok(ready)
+    }
+
+    /// `check:` rules, in order: the value has the type and `cond` (with `$_`) holds.
+    fn checks(&self, locals: &IndexMap<String, Value>) -> Result<(), RunError> {
+        let c = &self.sh.inner.compiled;
+        for chk in &self.step.checks {
+            let fail = |m: String| {
+                RunError::new(ErrorKind::Check, format!("check `{}: {}` failed: {m}", chk.value.src, chk.rule))
+            };
+            let v = match c.eval(chk.value.id, &self.scope(locals)) {
+                Ok(v) => v,
+                Err(EvalError::Missing(_)) => Value::Null,
+                Err(e) => return Err(fail(e.to_string())),
+            };
+            let v = self.p().types.conform(&chk.ty, v).map_err(|e| fail(e.to_string()))?;
+            if let Some(cond) = &chk.cond {
+                let mut l = locals.clone();
+                l.insert("_".into(), v.clone());
+                match c.eval(cond.id, &self.scope(&l)) {
+                    Ok(Value::Bool(true)) => {}
+                    Ok(_) => return Err(fail(format!("{} does not satisfy it", agenz_model::json::compact(&v)))),
+                    Err(e) => return Err(fail(e.to_string())),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Asks
+
+    fn known_answer(&self, key: &str) -> Option<Value> {
+        self.log().answers.get(key).cloned().or_else(|| self.job.answers.get(key).cloned())
+    }
+
+    /// The ask timed out: its `default` is the answer (checked and normalized like an
+    /// answer), else the step fails.
+    fn expired(&self, decl: &AskDecl, req: &AskRequest) -> Result<Value, RunError> {
+        let key = &req.key;
+        match &decl.default {
+            Some(v) => {
+                let v = validate_answer(self.p(), decl, req, v.clone()).map_err(|m| {
+                    RunError::new(ErrorKind::InvalidAnswer, format!("the default answer of `{key}`: {m}"))
+                })?;
+                self.log().answers.insert(key.clone(), v.clone());
+                Ok(v)
+            }
+            None => Err(RunError::new(ErrorKind::Timeout, format!("nobody answered `{key}` in time"))),
+        }
+    }
+
+    /// Ask the people of `decl`, under `base` (`<base>@<person>` for several). Answers
+    /// already given are used; requests already delivered are not delivered again.
+    /// Returns the answers by person once `need:` is met, or `None` while waiting.
+    async fn ask(
+        &self,
+        decl: &AskDecl,
+        base: &str,
+        kind: AskKind,
+        locals: &IndexMap<String, Value>,
+    ) -> Result<Option<Vec<(String, Value)>>, RunError> {
+        let p = self.p();
+        let keys = person_keys(decl, base);
+        {
+            let mut log = self.log();
+            for (_, k) in &keys {
+                log.use_key(k);
+            }
+        }
+        let mut got: Vec<(String, Value)> = vec![];
+        let mut waiting = false;
+        for (person, key) in &keys {
+            if decl.need == Need::Any && !got.is_empty() {
+                break;
+            }
+            if let Some(v) = self.known_answer(key) {
+                got.push((person.clone(), v));
+                continue;
+            }
+            let now = self.sh.now_ms();
+            let deadline = self.log().deadlines.get(key).or_else(|| self.job.deadlines.get(key)).copied();
+            let delivered = self.job.pending.get(key).cloned().or_else(|| {
+                let log = self.log();
+                log.waiting.iter().find(|r| &r.key == key).cloned()
+            });
+            if let Some(req) = delivered {
+                if deadline.is_some_and(|d| now >= d) {
+                    got.push((person.clone(), self.expired(decl, &req)?));
+                } else {
+                    self.log().wait(req);
+                    waiting = true;
+                }
+                continue;
+            }
+            // Deliver.
+            let deadline = decl.timeout.map(|t| now + t.as_millis());
+            let req = {
+                let site = RequestSite {
+                    key: key.clone(),
+                    run_id: self.sh.run_id,
+                    step: &self.step.id,
+                    to: person,
+                    kind: kind.clone(),
+                    deadline_ms: deadline,
+                };
+                ask::build_request(p, &self.sh.inner.compiled, decl, site, &self.scope(locals))
+                    .map_err(RunError::from)?
+            };
+            if let Some(d) = deadline {
+                self.log().deadlines.insert(key.clone(), d);
+            }
+            self.save_before(&req).await?;
+            let to = ask::person(p, person);
+            let mut cx = Cx::new(self.sh.run_id, self.step.id.clone());
+            cx.branch = self.job.branch;
+            cx.cancel = self.cx_cancel.child_token();
+            cx.deadline_ms = deadline;
+            cx.deadline =
+                deadline.map(|d| std::time::Instant::now() + Duration::from_millis(d.saturating_sub(self.sh.now_ms())));
+            let reply = {
+                let _held = AskGuard::new(&self.timer, &self.sh.clock);
+                let span =
+                    tracing::info_span!("agenz.host", agenz.step = %self.step.id, callback = "ask", to = %person);
+                self.sh.inner.host.ask_person(&to, &req, &cx).instrument(span).await
+            };
+            match reply {
+                Ok(HumanReply::Answer(v)) => {
+                    let v = validate_answer(p, decl, &req, v)
+                        .map_err(|m| RunError::new(ErrorKind::InvalidAnswer, format!("answer to `{key}`: {m}")))?;
+                    self.log().answers.insert(key.clone(), v.clone());
+                    got.push((person.clone(), v));
+                }
+                Ok(HumanReply::Defer) => {
+                    self.sh.emitter.emit(Event::AskPending { request: req.clone() });
+                    self.log().wait(req);
+                    waiting = true;
+                }
+                Err(HostError::Timeout) => got.push((person.clone(), self.expired(decl, &req)?)),
+                Err(HostError::Cancelled) if self.cx_cancel.is_cancelled() => {
+                    return Err(RunError::new(ErrorKind::Cancelled, "cancelled"));
+                }
+                Err(e) => return Err(RunError::from(e)),
+            }
+        }
+        let done = match decl.need {
+            Need::Any => !got.is_empty(),
+            Need::All => got.len() == keys.len(),
+        };
+        if done {
+            // `need: any`: the first answer wins; the other requests are withdrawn.
+            self.log().waiting.retain(|r| !keys.iter().any(|(_, k)| k == &r.key));
+            Ok(Some(got))
+        } else if waiting {
+            Ok(None)
+        } else {
+            Err(RunError::new(ErrorKind::Internal, format!("ask `{base}` got no answer")))
+        }
+    }
+
+    /// Save a checkpoint before a question is delivered.
+    async fn save_before(&self, req: &AskRequest) -> Result<(), RunError> {
+        let (tx, rx) = oneshot::channel();
+        let msg = DriverMsg::SaveBeforeAsk {
+            ticket: self.job.ticket,
+            thread: self.job.thread,
+            progress: self.progress().clone(),
+            log: self.log().clone(),
+            delivering: req.clone(),
+            reply: tx,
+        };
+        if self.sh.to_driver.send(msg).is_err() {
+            return Err(RunError::new(ErrorKind::Cancelled, "cancelled"));
+        }
+        rx.await.unwrap_or_else(|_| Err(RunError::new(ErrorKind::Cancelled, "cancelled")))
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Tools
+
+    /// Call a tool through the host, with its `timeout` per attempt and its `retries`.
+    async fn call_tool(&self, tool: &ToolDecl, input: Value, cx: &Cx) -> Result<Value, RunError> {
+        let attempts = tool.retries + 1;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let span = tracing::info_span!("agenz.host", agenz.step = %cx.step, callback = "tool", tool = %tool.name, attempt);
+            let fut = self.sh.inner.host.call_tool(&tool.name, input.clone(), cx).instrument(span);
+            let r = match tool.timeout {
+                Some(t) => tokio::time::timeout(t.duration(), fut).await.unwrap_or(Err(HostError::Timeout)),
+                None => fut.await,
+            };
+            match r {
+                Ok(v) => return Ok(v),
+                Err(e @ (HostError::Timeout | HostError::Failed { .. })) if attempt < attempts => {
+                    tracing::debug!(error = %e, "tool call failed; retrying");
+                    let wait = llm::backoff(attempt - 1).min(self.left());
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = cx.cancel.cancelled() => return Err(RunError::new(ErrorKind::Cancelled, "cancelled")),
+                    }
+                }
+                Err(e) => {
+                    let mut err = RunError::from(e);
+                    if err.kind == ErrorKind::Host || err.kind == ErrorKind::Timeout {
+                        err.message = format!("tool `{}`: {}", tool.name, err.message);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+    }
+
+    fn emit_tool(&self, tool: &str, call_id: String, input: Value, res: &Result<Value, RunError>) {
+        self.sh.emitter.emit(Event::ToolCalled {
+            step: self.step.id.clone(),
+            branch: self.job.branch,
+            tool: tool.to_string(),
+            call_id,
+            input,
+            output: res.as_ref().ok().cloned(),
+            error: res.as_ref().err().map(|e| e.message.clone()),
+        });
+    }
+
+    fn tool_decl(&self, name: &str) -> Result<&ToolDecl, RunError> {
+        self.p().tools.get(name).ok_or_else(|| RunError::new(ErrorKind::Internal, format!("unknown tool `{name}`")))
+    }
+
+    /// Ask a tool's `confirm:` people. `Some(declined result)` when someone said no,
+    /// `None` to make the call, `Err(None)`... while waiting: `Ok(Err(()))`.
+    async fn confirm(&self, tool: &ToolDecl, key: &str, input: &Value) -> Result<Confirm, RunError> {
+        let Some(id) = &tool.confirm else { return Ok(Confirm::Go) };
+        let decl = self.decl(id)?;
+        let kind = AskKind::Confirm { tool: tool.name.clone(), input: input.clone() };
+        Ok(match self.ask(decl, key, kind, &input_locals(input)).await? {
+            None => Confirm::Waiting,
+            Some(got) => match declined(&got) {
+                Some(by) => Confirm::Declined(json!({"declined": true, "by": by})),
+                None => Confirm::Go,
+            },
+        })
+    }
+
+    async fn tool(&self, ta: &ToolAction, locals: &IndexMap<String, Value>) -> Result<Option<Value>, RunError> {
+        let tool = self.tool_decl(&ta.tool)?;
+        let input = match &ta.with {
+            Some(v) => self.eval(v, locals)?,
+            None => Value::Object(Map::new()),
+        };
+        let input = match &tool.input {
+            Some(ty) => self
+                .p()
+                .types
+                .conform(ty, input)
+                .map_err(|e| RunError::new(ErrorKind::Eval, format!("input of tool `{}`: {e}", tool.name)))?,
+            None => input,
+        };
+        match self.confirm(tool, &format!("{}.confirm", self.step.id), &input).await? {
+            Confirm::Waiting => return Ok(None),
+            Confirm::Declined(v) => return Ok(Some(v)),
+            Confirm::Go => {}
+        }
+        let call_id = format!("{}-{}", self.step.id, self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1));
+        let cx = self.cx();
+        let res = self.call_tool(tool, input.clone(), &cx).await;
+        self.emit_tool(&tool.name, call_id, input, &res);
+        res.map(Some)
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Handlers
+
+    async fn run_handler(&self, ra: &RunAction, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
+        let with = match &ra.with {
+            Some(v) => self.eval(v, locals)?,
+            None => Value::Object(Map::new()),
+        };
+        let masked = &self.job.progress.masked;
+        let view = StateView {
+            state: self
+                .job
+                .view
+                .iter()
+                .filter(|(k, _)| !masked.contains(*k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            input: self.sh.input.as_str().unwrap_or_default().to_string(),
+            context: self.sh.context.as_object().cloned().unwrap_or_default(),
+            run_id: Some(self.sh.run_id),
+        };
+        let cx = self.cx();
+        let span = tracing::info_span!("agenz.host", agenz.step = %self.step.id, callback = "handler", handler = %ra.handler);
+        self.sh.inner.host.run_handler(&ra.handler, with, view, &cx).instrument(span).await.map_err(|e| {
+            let mut err = RunError::from(e);
+            if err.kind == ErrorKind::Host {
+                err.message = format!("handler `{}`: {}", ra.handler, err.message);
+            }
+            err
+        })
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Models
+
+    /// The mocked answer for this step's run, if mocks are configured.
+    fn mock(&self) -> Result<Option<MockReply>, RunError> {
+        let Some(m) = &self.sh.inner.opts.mocks else { return Ok(None) };
+        let run = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
+        match m.reply(self.step.id.as_str(), run) {
+            Some(r) => Ok(Some(r)),
+            None if m.strict() => Err(RunError::new(
+                ErrorKind::Internal,
+                format!("step `{}` has no mock (mock it, or set `live: true` to call the model)", self.step.id),
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// The final answer, checked against `returns:` (JSON text is parsed leniently),
+    /// or text.
+    fn final_value(&self, returns: Option<&Ty>, v: Value, what: &str) -> Result<Value, RunError> {
+        match returns {
+            Some(ty) => {
+                let v = match v {
+                    Value::String(s) if !matches!(ty, Ty::String) => llm::parse_json(&s).unwrap_or(Value::String(s)),
+                    v => v,
+                };
+                self.p()
+                    .types
+                    .conform(ty, v)
+                    .map_err(|e| RunError::new(ErrorKind::InvalidOutput, format!("{what}: {e}")))
+            }
+            None => match v {
+                Value::String(_) => Ok(v),
+                other => Err(RunError::new(
+                    ErrorKind::InvalidOutput,
+                    format!("{what}: expected text, found {}", agenz_model::json::kind_name(&other)),
+                )),
+            },
+        }
+    }
+
+    async fn model_turn(
+        &self,
+        pa: &PromptAction,
+        pp: &PromptProgress,
+        mock: Option<&MockReply>,
+    ) -> Result<Turn, RunError> {
+        if let Some(m) = mock {
+            if pp.rounds == 0 && !m.calls.is_empty() {
+                let parts = m
+                    .calls
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, arguments))| Part::ToolCall {
+                        id: format!("call_{i}"),
+                        name: name.clone(),
+                        arguments: arguments.clone(),
+                    })
+                    .collect();
+                return Ok(Turn::Calls(Message { role: agenz_model::Role::Assistant, parts }));
+            }
+            let v = m.value.clone().map_err(|e| RunError::new(ErrorKind::Gateway, e))?;
+            return Ok(Turn::Final(self.final_value(pa.returns.as_ref(), v, "mocked answer")?));
+        }
+        let p = self.p();
+        let req = ChatRequest {
+            model: String::new(),
+            messages: pp.messages.clone(),
+            tools: llm::tool_specs(p, &pa.tools),
+            response_format: pa.returns.as_ref().map(|t| llm::response_format(p, t)),
+            params: Default::default(),
+            stream: false,
+        };
+        let cx = self.cx();
+        let left = || self.left();
+        let resp = llm::call_model(&self.sh, &pa.model, req, &cx, self.token_sink(), &left).await?;
+        if resp.message.tool_calls().is_empty() || pa.tools.is_empty() {
+            let text = resp.message.joined_text();
+            return Ok(Turn::Final(self.final_value(pa.returns.as_ref(), Value::String(text), "the model's reply")?));
+        }
+        Ok(Turn::Calls(resp.message))
+    }
+
+    /// `prompt`: the model, with the tools it may call (each through its `confirm:`),
+    /// up to `max_tool_rounds` rounds. `None` while a confirmation waits; the
+    /// conversation is kept in `progress` so a resumed step does not repeat it.
+    async fn prompt(&self, pa: &PromptAction, locals: &IndexMap<String, Value>) -> Result<Option<Value>, RunError> {
+        let c = &self.sh.inner.compiled;
+        let mock = self.mock()?;
+        let saved = self.progress().prompt.clone();
+        let mut pp = match saved {
+            Some(pp) => pp,
+            None => {
+                let scope = self.scope(locals);
+                let mut messages = vec![];
+                if let Some(t) = &pa.system {
+                    messages.push(Message::system(c.render(t.id, &scope).map_err(RunError::from)?));
+                }
+                messages.push(Message::user(c.render(pa.prompt.id, &scope).map_err(RunError::from)?));
+                if let Some(d) = mock.as_ref().and_then(|m| m.delay) {
+                    tokio::time::sleep(d).await;
+                }
+                PromptProgress { messages, ..Default::default() }
+            }
+        };
+        loop {
+            if pp.calls.is_empty() {
+                match self.model_turn(pa, &pp, mock.as_ref()).await? {
+                    Turn::Final(v) => return Ok(Some(v)),
+                    Turn::Calls(msg) => {
+                        pp.rounds += 1;
+                        if pp.rounds > pa.max_tool_rounds {
+                            return Err(RunError::new(
+                                ErrorKind::Limit,
+                                format!(
+                                    "the model kept calling tools after {} rounds (max_tool_rounds)",
+                                    pa.max_tool_rounds
+                                ),
+                            ));
+                        }
+                        pp.calls = msg
+                            .tool_calls()
+                            .into_iter()
+                            .map(|(id, name, args)| CallProgress {
+                                id: id.to_string(),
+                                name: name.to_string(),
+                                args: args.clone(),
+                                confirm: None,
+                                result: None,
+                                is_error: false,
+                            })
+                            .collect();
+                        pp.messages.push(msg);
+                    }
+                }
+            }
+            let mut waiting = false;
+            for i in 0..pp.calls.len() {
+                if pp.calls[i].result.is_some() {
+                    continue;
+                }
+                if !self.model_tool_call(pa, &mut pp, i).await? {
+                    waiting = true;
+                }
+            }
+            self.progress().prompt = Some(pp.clone());
+            if waiting {
+                return Ok(None);
+            }
+            let parts = pp
+                .calls
+                .drain(..)
+                .map(|c| Part::ToolResult {
+                    call_id: c.id,
+                    content: c.result.unwrap_or(Value::Null),
+                    is_error: c.is_error,
+                })
+                .collect();
+            pp.messages.push(Message { role: agenz_model::Role::Tool, parts });
+        }
+    }
+
+    /// One tool call the model asked for. A tool error, an unknown tool or invalid
+    /// arguments go back to the model as an error result. Returns `false` while the
+    /// call's confirmation waits for a person.
+    async fn model_tool_call(&self, pa: &PromptAction, pp: &mut PromptProgress, i: usize) -> Result<bool, RunError> {
+        let call = pp.calls[i].clone();
+        let set = |pp: &mut PromptProgress, v: Value, is_error: bool| {
+            pp.calls[i].result = Some(v);
+            pp.calls[i].is_error = is_error;
+        };
+        let tool = if pa.tools.contains(&call.name) { self.p().tools.get(&call.name) } else { None };
+        let Some(tool) = tool else {
+            let e = RunError::new(ErrorKind::Host, format!("unknown tool `{}`", call.name));
+            self.emit_tool(&call.name, call.id.clone(), call.args.clone(), &Err(e.clone()));
+            set(pp, json!({"error": e.message}), true);
+            return Ok(true);
+        };
+        let input = match &tool.input {
+            Some(ty) => match self.p().types.conform(ty, call.args.clone()) {
+                Ok(v) => v,
+                Err(e) => {
+                    let e = RunError::new(ErrorKind::Eval, format!("invalid arguments: {e}"));
+                    self.emit_tool(&call.name, call.id.clone(), call.args.clone(), &Err(e.clone()));
+                    set(pp, json!({"error": e.message}), true);
+                    return Ok(true);
+                }
+            },
+            None => call.args.clone(),
+        };
+        if tool.confirm.is_some() {
+            let key = match &pp.calls[i].confirm {
+                Some(k) => k.clone(),
+                None => {
+                    pp.confirms += 1;
+                    let k = format!("{}.confirm.{}", self.step.id, pp.confirms);
+                    pp.calls[i].confirm = Some(k.clone());
+                    k
+                }
+            };
+            self.progress().prompt = Some(pp.clone());
+            match self.confirm(tool, &key, &input).await? {
+                Confirm::Waiting => return Ok(false),
+                Confirm::Declined(v) => {
+                    set(pp, v, false);
+                    return Ok(true);
+                }
+                Confirm::Go => {}
+            }
+        }
+        let cx = self.cx();
+        let res = self.call_tool(tool, input.clone(), &cx).await;
+        self.emit_tool(&tool.name, call.id.clone(), input, &res);
+        match res {
+            Ok(v) => set(pp, v, false),
+            Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
+            Err(e) => set(pp, json!({"error": e.message}), true),
+        }
+        Ok(true)
+    }
+
+    /// `classify`: one model call that picks a category; below `min_confidence` the
+    /// result is `unsure`.
+    async fn classify(&self, ca: &ClassifyAction, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
+        let (class, confidence) = match self.mock()? {
+            Some(m) => {
+                if let Some(d) = m.delay {
+                    tokio::time::sleep(d).await;
+                }
+                match m.value.clone().map_err(|e| RunError::new(ErrorKind::Gateway, e))? {
+                    Value::String(s) => (s, m.confidence.unwrap_or(1.0)),
+                    Value::Object(o) => (
+                        o.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
+                        o.get("confidence").and_then(Value::as_f64).or(m.confidence).unwrap_or(1.0),
+                    ),
+                    other => {
+                        return Err(RunError::new(
+                            ErrorKind::InvalidOutput,
+                            format!("a mocked category must be text, found {}", agenz_model::json::compact(&other)),
+                        ));
+                    }
+                }
+            }
+            None => {
+                let text = text_of(self.eval(&ca.value, locals)?);
+                let req = ChatRequest {
+                    model: String::new(),
+                    messages: vec![Message::system(llm::classify_system(&ca.categories)), Message::user(text)],
+                    tools: vec![],
+                    response_format: Some(llm::classify_format(&ca.categories)),
+                    params: Default::default(),
+                    stream: false,
+                };
+                let cx = self.cx();
+                let left = || self.left();
+                let resp = llm::call_model(&self.sh, &ca.model, req, &cx, None, &left).await?;
+                let v = llm::parse_json(&resp.message.joined_text()).map_err(|e| {
+                    RunError::new(ErrorKind::InvalidOutput, format!("the classification is not JSON: {e}"))
+                })?;
+                (
+                    v.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0),
+                )
+            }
+        };
+        if !ca.categories.contains_key(&class) {
+            let names: Vec<&str> = ca.categories.keys().map(String::as_str).collect();
+            return Err(RunError::new(
+                ErrorKind::InvalidOutput,
+                format!("`{class}` is not a category ({})", names.join(", ")),
+            ));
+        }
+        if let Some(min) = ca.min_confidence
+            && confidence < min
+        {
+            return Ok(Value::String(ca.unsure.clone()));
+        }
+        Ok(Value::String(class))
+    }
+}
+
+enum Confirm {
+    Go,
+    Declined(Value),
+    Waiting,
+}

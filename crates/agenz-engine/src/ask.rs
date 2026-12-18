@@ -1,28 +1,49 @@
-//! Human input: building `AskRequest`s and validating answers.
+//! Questions to people: building `AskRequest`s and checking answers.
 
 use agenz_expr::{Compiled, Scope};
 use agenz_model::json::{compact, json_eq};
 use agenz_model::schema::{SchemaMode, record_schema, schema_for};
-use agenz_model::types::canonical_set;
-use agenz_model::{AskDecl, AskRequest, Choice, ChoiceSource, EvalError, Program, RunId, SelectMode, StepId, Ty};
+use agenz_model::{
+    AskDecl, AskKind, AskRequest, Channel, Choice, ChoiceSource, EvalError, PersonDecl, Pick, Program, RunId, StepId,
+    Ty, USER, channel_kind,
+};
 use serde_json::{Map, Value, json};
 
-/// Build the request for one ask.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_request(
+/// The key `<key>@<person>` when several people are asked, else the key itself.
+pub(crate) fn person_keys(decl: &AskDecl, base: &str) -> Vec<(String, String)> {
+    let people: Vec<String> = if decl.people.is_empty() { vec![USER.to_string()] } else { decl.people.clone() };
+    if people.len() == 1 {
+        vec![(people[0].clone(), base.to_string())]
+    } else {
+        people.into_iter().map(|p| (p.clone(), format!("{base}@{p}"))).collect()
+    }
+}
+
+/// A person from the `ask:` block; the implicit `user` when the agent has none.
+pub(crate) fn person(program: &Program, name: &str) -> PersonDecl {
+    program.people.get(name).cloned().unwrap_or_else(|| PersonDecl {
+        name: name.to_string(),
+        channel: Channel { kind: channel_kind::PAUSE.into(), config_src: Value::Null, config: Value::Null },
+        implicit: name == USER,
+    })
+}
+
+fn yes_no() -> Vec<Choice> {
+    ["yes", "no"]
+        .into_iter()
+        .map(|c| Choice { value: Value::String(c.into()), label: c.into(), description: None, form: None })
+        .collect()
+}
+
+/// The choices offered.
+fn choices(
     program: &Program,
     compiled: &Compiled,
     decl: &AskDecl,
-    key: String,
-    run_id: RunId,
-    step: &StepId,
-    branch: Option<u32>,
     scope: &dyn Scope,
-    deadline_ms: Option<u64>,
-) -> Result<AskRequest, EvalError> {
-    let question = compiled.render(decl.question.id, scope)?;
+) -> Result<Vec<Choice>, EvalError> {
     let types = &program.types;
-    let choices: Vec<Choice> = match &decl.choices {
+    Ok(match &decl.choices {
         ChoiceSource::Type { name } => match types.sum(name) {
             Some(sum) => sum
                 .variants
@@ -36,65 +57,48 @@ pub(crate) fn build_request(
                 .collect(),
             None => vec![],
         },
-        ChoiceSource::Expr { expr } => {
-            let v = compiled.eval(expr.id, scope)?;
-            match v {
-                Value::Array(items) => items
-                    .into_iter()
-                    .map(|it| Choice {
-                        label: match &it {
-                            Value::String(s) => s.clone(),
-                            other => compact(other),
-                        },
-                        value: it,
-                        description: None,
-                        form: None,
-                    })
-                    .collect(),
-                Value::Null => vec![],
-                other => {
-                    return Err(EvalError::Type(format!(
-                        "ask choices must be a list, found {}",
-                        agenz_model::json::kind_name(&other)
-                    )));
-                }
+        ChoiceSource::YesNo => yes_no(),
+        ChoiceSource::Expr { expr } => match compiled.eval(expr.id, scope)? {
+            Value::Array(items) => items
+                .into_iter()
+                .map(|it| Choice {
+                    label: match &it {
+                        Value::String(s) => s.clone(),
+                        other => compact(other),
+                    },
+                    value: it,
+                    description: None,
+                    form: None,
+                })
+                .collect(),
+            Value::Null => vec![],
+            other => {
+                return Err(EvalError::Type(format!(
+                    "ask choices must be a list, found {}",
+                    agenz_model::json::kind_name(&other)
+                )));
             }
-        }
-    };
-    let answer_schema = answer_schema(program, decl, &choices);
-    Ok(AskRequest {
-        ask_id: decl.id.clone(),
-        key,
-        run_id,
-        step: step.clone(),
-        branch,
-        to: decl.to.clone(),
-        question,
-        choices,
-        select: decl.select,
-        min: decl.min,
-        max: decl.max,
-        custom: decl.custom,
-        answer_schema,
-        deadline_ms,
+        },
     })
 }
 
-fn answer_schema(program: &Program, decl: &AskDecl, choices: &[Choice]) -> Value {
+/// JSON Schema of a valid answer (`07-execution.md`, "Answer shapes").
+pub(crate) fn answer_schema(program: &Program, decl: &AskDecl, choices: &[Choice]) -> Value {
     let one: Value = match &decl.choices {
-        ChoiceSource::Type { .. } => schema_for(&program.types, &decl.choice_ty, SchemaMode::Standard),
+        ChoiceSource::Type { name } => schema_for(&program.types, &Ty::Named(name.clone()), SchemaMode::Standard),
+        ChoiceSource::YesNo => json!({"anyOf": [{"enum": ["yes", "no"]}, {"type": "boolean"}]}),
         ChoiceSource::Expr { .. } => json!({ "enum": choices.iter().map(|c| c.value.clone()).collect::<Vec<_>>() }),
     };
-    let custom = json!({
+    let other = json!({
         "type": "object",
-        "properties": { "custom": { "type": "string" } },
-        "required": ["custom"],
+        "properties": { "other": { "type": "string" } },
+        "required": ["other"],
         "additionalProperties": false
     });
-    match decl.select {
-        SelectMode::One if decl.custom => json!({ "anyOf": [one, custom] }),
-        SelectMode::One => one,
-        SelectMode::Many => {
+    match decl.pick {
+        Pick::One if decl.allow_other => json!({ "anyOf": [one, other] }),
+        Pick::One => one,
+        Pick::Many => {
             let mut arr = json!({ "type": "array", "items": one, "uniqueItems": true });
             if decl.min > 0 {
                 arr["minItems"] = json!(decl.min);
@@ -102,30 +106,83 @@ fn answer_schema(program: &Program, decl: &AskDecl, choices: &[Choice]) -> Value
             if let Some(m) = decl.max {
                 arr["maxItems"] = json!(m);
             }
-            if decl.custom {
-                json!({
-                    "type": "object",
-                    "properties": { "picked": arr, "custom": { "type": "string" } },
-                    "required": ["picked"],
-                    "additionalProperties": false
-                })
-            } else {
-                arr
+            let mut props = Map::new();
+            props.insert("picked".into(), arr);
+            if decl.allow_other {
+                props.insert("other".into(), json!({ "type": "string" }));
             }
+            json!({
+                "type": "object",
+                "properties": props,
+                "required": ["picked"],
+                "additionalProperties": false
+            })
         }
     }
 }
 
+/// Everything a request needs besides the program.
+pub(crate) struct RequestSite<'a> {
+    pub key: String,
+    pub run_id: RunId,
+    pub step: &'a StepId,
+    pub to: &'a str,
+    pub kind: AskKind,
+    pub deadline_ms: Option<u64>,
+}
+
+/// Build the request for one person.
+pub(crate) fn build_request(
+    program: &Program,
+    compiled: &Compiled,
+    decl: &AskDecl,
+    site: RequestSite<'_>,
+    scope: &dyn Scope,
+) -> Result<AskRequest, EvalError> {
+    let question = compiled.render(decl.question.id, scope)?;
+    let choices = choices(program, compiled, decl, scope)?;
+    let answer_schema = answer_schema(program, decl, &choices);
+    Ok(AskRequest {
+        ask_id: decl.id.clone(),
+        key: site.key,
+        run_id: site.run_id,
+        step: site.step.clone(),
+        to: site.to.to_string(),
+        kind: site.kind,
+        question,
+        choices,
+        pick: decl.pick,
+        min: decl.min,
+        max: decl.max,
+        allow_other: decl.allow_other,
+        answer_schema,
+        deadline_ms: site.deadline_ms,
+    })
+}
+
+fn yes_no_value(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::String(s) => match s.as_str() {
+            "yes" | "true" => Some(true),
+            "no" | "false" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// One picked choice, normalized: a `one of` value (`"approve"` or `{"partial": {...}}`),
+/// a yes/no as a boolean, or one of the offered values.
 fn check_choice(program: &Program, decl: &AskDecl, req: &AskRequest, v: Value) -> Result<Value, String> {
     match &decl.choices {
-        ChoiceSource::Type { .. } => program.types.conform(&decl.choice_ty, v).map_err(|e| e.to_string()),
+        ChoiceSource::Type { name } => program.types.conform(&Ty::Named(name.clone()), v).map_err(|e| e.to_string()),
+        ChoiceSource::YesNo => {
+            yes_no_value(&v).map(Value::Bool).ok_or_else(|| format!("expected yes or no, found {}", compact(&v)))
+        }
         ChoiceSource::Expr { .. } => {
             if req.choices.iter().any(|c| json_eq(&c.value, &v)) {
-                if matches!(decl.choice_ty, Ty::Json) {
-                    Ok(v)
-                } else {
-                    program.types.conform(&decl.choice_ty, v).map_err(|e| e.to_string())
-                }
+                Ok(v)
             } else {
                 Err(format!("{} is not one of the offered choices", compact(&v)))
             }
@@ -133,60 +190,65 @@ fn check_choice(program: &Program, decl: &AskDecl, req: &AskRequest, v: Value) -
     }
 }
 
-/// Validate an answer against its ask and the request that was offered. Returns the
-/// normalized answer.
+fn other_text(decl: &AskDecl, v: &Value) -> Result<String, String> {
+    match v {
+        Value::String(s) if decl.allow_other => Ok(s.clone()),
+        Value::String(_) => Err("free-text answers (`other`) are not allowed for this question".into()),
+        other => Err(format!("`other` must be text, found {}", agenz_model::json::kind_name(other))),
+    }
+}
+
+/// Check an answer against its ask and the request that was offered: picks come from
+/// the offered choices, counts respect `min`/`max`, fields match, and free text needs
+/// `allow_other`. Returns the normalized answer: `pick: one` gives the choice (yes/no
+/// as a boolean) or `{"other": text}`; `pick: many` gives `{"picked": [...]}` plus
+/// `"other"` when given (a bare list is accepted as `picked`).
 pub fn validate_answer(program: &Program, decl: &AskDecl, req: &AskRequest, v: Value) -> Result<Value, String> {
-    let custom_only = |v: &Value| -> Option<Result<Value, String>> {
-        let Value::Object(o) = v else { return None };
-        if o.len() == 1 && o.contains_key("custom") {
-            return Some(match o.get("custom") {
-                Some(Value::String(_)) if decl.custom => Ok(v.clone()),
-                Some(Value::String(_)) => Err("custom answers are not allowed for this question".into()),
-                _ => Err("`custom` must be a string".into()),
-            });
-        }
-        None
-    };
-    match decl.select {
-        SelectMode::One => {
-            if let Some(r) = custom_only(&v) {
-                return r;
+    match decl.pick {
+        Pick::One => {
+            if let Value::Object(o) = &v
+                && o.len() == 1
+                && let Some(t) = o.get(agenz_model::ask::OTHER)
+                && !matches!(&decl.choices, ChoiceSource::Type { name } if program.types.sum(name).is_some_and(|s| s.variants.contains_key(agenz_model::ask::OTHER)))
+            {
+                let text = other_text(decl, t)?;
+                return Ok(json!({ "other": text }));
             }
             check_choice(program, decl, req, v)
         }
-        SelectMode::Many => {
-            let (picked, custom) = match v {
+        Pick::Many => {
+            let (picked, other) = match v {
                 Value::Array(items) => (items, None),
-                Value::Object(mut o) if decl.custom => {
+                Value::Object(mut o) => {
                     let picked = match o.remove("picked") {
                         Some(Value::Array(a)) => a,
                         None | Some(Value::Null) => vec![],
                         Some(_) => return Err("`picked` must be a list".into()),
                     };
-                    let custom = match o.remove("custom") {
+                    let other = match o.remove(agenz_model::ask::OTHER) {
                         None | Some(Value::Null) => None,
-                        Some(Value::String(s)) => Some(s),
-                        Some(_) => return Err("`custom` must be a string".into()),
+                        Some(t) => Some(other_text(decl, &t)?),
                     };
                     if let Some(k) = o.keys().next() {
                         return Err(format!("unexpected key `{k}`"));
                     }
-                    (picked, custom)
+                    (picked, other)
                 }
-                Value::Object(_) => return Err("expected a list of choices".into()),
                 other => {
                     return Err(format!(
-                        "expected a list of choices, found {}",
+                        "expected {{\"picked\": [...]}}, found {}",
                         agenz_model::json::kind_name(&other)
                     ));
                 }
             };
-            let mut out = vec![];
+            let mut out: Vec<Value> = vec![];
             for p in picked {
-                out.push(check_choice(program, decl, req, p)?);
+                let c = check_choice(program, decl, req, p)?;
+                if !out.iter().any(|x| json_eq(x, &c)) {
+                    out.push(c);
+                }
             }
-            let out = canonical_set(out);
-            let n = out.len() as u32 + u32::from(custom.is_some());
+            let n = out.len() as u32 + u32::from(other.is_some());
             if n < decl.min {
                 return Err(format!("pick at least {}", decl.min));
             }
@@ -195,14 +257,17 @@ pub fn validate_answer(program: &Program, decl: &AskDecl, req: &AskRequest, v: V
             {
                 return Err(format!("pick at most {m}"));
             }
-            if decl.custom {
-                let mut o = Map::new();
-                o.insert("picked".into(), Value::Array(out));
-                o.insert("custom".into(), custom.map(Value::String).unwrap_or(Value::Null));
-                Ok(Value::Object(o))
-            } else {
-                Ok(Value::Array(out))
+            let mut o = Map::new();
+            o.insert("picked".into(), Value::Array(out));
+            if let Some(t) = other {
+                o.insert(agenz_model::ask::OTHER.into(), Value::String(t));
             }
+            Ok(Value::Object(o))
         }
     }
+}
+
+/// Whether a (normalized) confirmation answer says yes.
+pub(crate) fn confirmed(v: &Value) -> bool {
+    yes_no_value(v).unwrap_or(false)
 }

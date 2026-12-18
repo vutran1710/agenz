@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agenz_model::{
-    AskRequest, Caps, ChatRequest, ChatResponse, Checkpoint, Finish, GatewayError, HostError, Message, Part, Role,
-    RunId, StatePatch, StoreError, Usage, Value,
+    AskRequest, Caps, ChatRequest, ChatResponse, Checkpoint, Finish, GatewayError, HostError, Message, Part,
+    PersonDecl, Role, RunId, StoreError, Usage, Value,
 };
 use agenz_ports::{
     CheckpointStore, Clock, Cx, Host, HumanReply, LlmAdapter, Registry, RunFilter, RunSummary, StateView, TokenSink,
@@ -138,15 +138,18 @@ impl LlmAdapter for ScriptedLlm {
 }
 
 type ToolFn = Arc<dyn Fn(Value) -> Result<Value, HostError> + Send + Sync>;
-type HandlerFn = Arc<dyn Fn(StateView) -> Result<StatePatch, HostError> + Send + Sync>;
+type HandlerFn = Arc<dyn Fn(Value, StateView) -> Result<Value, HostError> + Send + Sync>;
 type AskFn = Arc<dyn Fn(&AskRequest) -> Result<HumanReply, HostError> + Send + Sync>;
 
 /// A recorded host call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostCall {
+    /// A tool call: tool name and input.
     Tool(String, Value),
-    Custom(String),
-    Ask(String, AskRequest),
+    /// A `run:` handler: handler name and its `with:` value.
+    Handler(String, Value),
+    /// A question: the person's name and the request.
+    Ask(String, Box<AskRequest>),
 }
 
 /// A host built from closures.
@@ -154,8 +157,9 @@ pub enum HostCall {
 pub struct FnHost {
     tools: HashMap<String, ToolFn>,
     handlers: HashMap<String, HandlerFn>,
-    humans: HashMap<String, AskFn>,
+    people: HashMap<String, AskFn>,
     tool_delay: HashMap<String, Duration>,
+    custom: HashMap<String, Arc<dyn LlmAdapter>>,
     pub calls: Arc<Mutex<Vec<HostCall>>>,
 }
 
@@ -177,26 +181,53 @@ impl FnHost {
         self.tool_delay.insert(name.into(), delay);
         self
     }
+    /// A `run:` handler: gets the step's `with:` value and the state view, returns the
+    /// step's result.
     pub fn handler(
         mut self,
         name: &str,
-        f: impl Fn(StateView) -> Result<StatePatch, HostError> + Send + Sync + 'static,
+        f: impl Fn(Value, StateView) -> Result<Value, HostError> + Send + Sync + 'static,
     ) -> Self {
         self.handlers.insert(name.into(), Arc::new(f));
         self
     }
-    /// Answer `ask:<name>(...)` (`caller` for a plain `ask(...)`). Asks to anyone
-    /// else defer.
+    /// Answer questions to the person `name` (`user` for the implicit person). Questions
+    /// to anyone else defer (the run pauses).
     pub fn ask(
         mut self,
         name: &str,
         f: impl Fn(&AskRequest) -> Result<HumanReply, HostError> + Send + Sync + 'static,
     ) -> Self {
-        self.humans.insert(name.into(), Arc::new(f));
+        self.people.insert(name.into(), Arc::new(f));
+        self
+    }
+    /// Serve a `type: custom` gateway with an adapter.
+    pub fn custom_gateway(mut self, name: &str, adapter: Arc<dyn LlmAdapter>) -> Self {
+        self.custom.insert(name.into(), adapter);
         self
     }
     pub fn recorded(&self) -> Vec<HostCall> {
         self.calls.lock().unwrap().clone()
+    }
+    /// The questions asked so far, as `(person, key)`.
+    pub fn asked(&self) -> Vec<(String, String)> {
+        self.recorded()
+            .into_iter()
+            .filter_map(|c| match c {
+                HostCall::Ask(p, r) => Some((p, r.key)),
+                _ => None,
+            })
+            .collect()
+    }
+    /// The tool calls made so far, as `(tool, input)`.
+    pub fn tool_calls(&self) -> Vec<(String, Value)> {
+        self.recorded()
+            .into_iter()
+            .filter_map(|c| match c {
+                HostCall::Tool(t, v) => Some((t, v)),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -204,10 +235,10 @@ impl FnHost {
 impl Host for FnHost {
     fn registry(&self) -> Registry {
         Registry {
-            tools: self.tools.keys().map(|n| ToolSignature { name: n.clone(), params: None }).collect(),
+            tools: self.tools.keys().map(|n| ToolSignature { name: n.clone(), ..Default::default() }).collect(),
             handlers: self.handlers.keys().cloned().collect(),
-            humans: self.humans.keys().cloned().collect(),
-            adapters: vec![],
+            people: self.people.keys().cloned().collect(),
+            adapters: self.custom.keys().cloned().collect(),
         }
     }
     async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError> {
@@ -223,22 +254,25 @@ impl Host for FnHost {
             None => Err(HostError::NotRegistered { what: "tool".into(), name: name.into() }),
         }
     }
-    async fn run_custom(&self, handler: &str, view: StateView, _cx: &Cx) -> Result<StatePatch, HostError> {
-        self.calls.lock().unwrap().push(HostCall::Custom(handler.into()));
-        match self.handlers.get(handler) {
-            Some(f) => f(view),
-            None => Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() }),
+    async fn run_handler(&self, name: &str, input: Value, state: StateView, _cx: &Cx) -> Result<Value, HostError> {
+        self.calls.lock().unwrap().push(HostCall::Handler(name.into(), input.clone()));
+        match self.handlers.get(name) {
+            Some(f) => f(input, state),
+            None => Err(HostError::NotRegistered { what: "handler".into(), name: name.into() }),
         }
     }
-    async fn ask_human(&self, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
-        self.calls.lock().unwrap().push(HostCall::Ask(request.to.clone(), request.clone()));
-        match self.humans.get(&request.to) {
+    async fn ask_person(&self, person: &PersonDecl, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
+        self.calls.lock().unwrap().push(HostCall::Ask(person.name.clone(), Box::new(request.clone())));
+        match self.people.get(&person.name) {
             Some(f) => f(request),
             None => Ok(HumanReply::Defer),
         }
     }
-    async fn custom_llm(&self, handler: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
-        Err(GatewayError::Config(format!("custom adapter `{handler}` is not registered")))
+    async fn custom_llm(&self, gateway: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {
+        match self.custom.get(gateway) {
+            Some(a) => a.chat(request, cx, None).await,
+            None => Err(GatewayError::Config(format!("custom gateway `{gateway}` is not registered"))),
+        }
     }
 }
 

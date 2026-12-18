@@ -24,3 +24,4 @@ rand.workspace = true
 [dev-dependencies]
 agenz-testkit.workspace = true
 rstest.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
