@@ -1,0 +1,11 @@
+agent: ../agents/21-ask-pick-many.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+expect:
+  status: paused
+  pending: [sections]
+then:
+  - people:
+      sections: { picked: [research] }
+    expect:
+      status: completed
+      output: { picked: [research] }

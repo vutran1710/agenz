@@ -1,0 +1,168 @@
+# Appendix A of the spec ("Support agent: every field, with defaults"), verbatim.
+# It names `prompts: ./prompts`, so the folder exists here; it holds no prompt files
+# (every prompt step has its text inline).
+
+name: support                      # required — lowercase, letters/digits/dashes
+version: 1.0.0                     # optional — YOUR agent's version (semver)
+description: Answers customer support questions   # optional
+
+# Input: always one piece of text, $input. App-known facts: $context.<key>.
+# Output: whatever the last step that ran produced (see `done`).
+
+prompts: ./prompts                 # optional — a folder; default ./prompts if it exists
+#   prompts/_system.md             system prompt for every prompt step
+#   prompts/<step>.md              prompt for the step with that name
+#   prompts/<step>.system.md       system prompt for that step only
+
+model: anthropic/claude-haiku-5-5  # uses OPENROUTER_API_KEY by default
+# models:                          # long form, replaces `model`
+#   fast: { use: anthropic/claude-haiku-5-5 }
+#   smart: { use: claude-sonnet-5-5, via: cf, retries: 2, fallback: [fast] }
+# gateways:
+#   cf: { type: cloudflare, account_id: $env.CF_ACCOUNT_ID, gateway_id: support-prod,
+#         provider: anthropic, api_key: $env.ANTHROPIC_API_KEY }
+
+state:                             # optional — only to change how writes combine
+  messages: list of text           # keeps adding
+  tags: unique list of text        # keeps adding, no duplicates
+  cost: total                      # adds numbers up
+  best_score: highest              # keeps the highest number (also: lowest)
+
+types:
+  Review: { ok: yes/no, notes: text }
+  InvoiceLookup: { customer_id: text }
+  RefundRequest: { invoice_id: text, amount: number }
+  Refund:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
+
+tools:                             # every tool the agent may call
+  lookup_invoice:
+    description: Find the latest invoice for a customer
+    input: InvoiceLookup           # optional — validates arguments
+    command: [./bin/invoice, lookup]   # JSON on stdin, result on stdout; no shell
+    env: [BILLING_DB_URL]          # optional — env vars passed through
+    timeout: 10s                   # optional
+  issue_refund:
+    input: RefundRequest
+    http:
+      url: https://billing.internal/refunds
+      headers: { Authorization: "Bearer {{ $env.BILLING_TOKEN }}" }
+    confirm: admin                 # ask a person before every call
+  search_docs:
+    mcp: { server: https://docs.internal/mcp, tool: search }
+  send_email: {}                   # provided by the app
+
+ask:                               # everyone the agent may ask
+  admin:
+    http: { url: https://ops.internal/approvals }
+  billing_lead:
+    email: billing-leads@example.com
+  customer: {}                     # the app delivers it
+
+limits:                            # optional — these are the defaults
+  max_steps: 100
+  timeout: 10m
+  step_timeout: 60s
+  wait_timeout: 30d
+  on_limit: fail
+
+checkpoints: sqlite                # optional — memory (default) | sqlite
+
+steps:
+  topic:                           # first step = entry point
+    classify: $input
+    min_confidence: 0.7            # optional
+    unsure: other                  # optional — default: the last case
+    next:                          # the cases are the categories
+      billing:                     # two lookups in parallel
+        to: [invoice, history]
+        description: Charges, refunds, invoices   # optional — shown to the model
+      tech: { to: tags, description: "Bugs, errors, how-to" }
+      other: reply                 # a category can be just its name
+
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    next: refund
+
+  history:
+    tool: search_docs
+    with: { query: "refund history {{ $context.customer_id }}" }
+    on_error: skip
+    next: refund
+
+  refund:                          # reads both lookups' results, so it waits for both
+    ask: billing_lead
+    question: |
+      Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?
+      Past refunds: {{ $history }}
+    choices: Refund
+    allow_other: true
+    timeout: 24h
+    default: reject
+    next:
+      approve: full_refund
+      partial: partial_refund
+      reject: reply
+      other: reply
+
+  full_refund:
+    tool: issue_refund
+    with: { invoice_id: $invoice.id, amount: $invoice.amount }
+    check:
+      $invoice.id: text
+      $invoice.amount: number > 0
+    next: reply
+
+  partial_refund:
+    tool: issue_refund
+    with: { invoice_id: $invoice.id, amount: $refund.partial.amount }
+    next: reply
+
+  tags:
+    prompt: "List 3 short tags for: {{ $input }}"
+    returns: list of text
+
+  tips:
+    returns: list of text
+    # one tip per tag
+    prompt: "Give one help-center tip for each of these tags: {{ $tags }}"
+
+  reply:
+    prompt: |
+      Customer asked: {{ $input }}
+      Topic: {{ $topic }}
+      {% if $tips %}Tips: {{ $tips }}{% endif %}
+      {% if $refund %}Refund decision: {{ $refund }}{% endif %}
+      {% if $review %}Fix this: {{ $review.notes }}{% endif %}
+    system: Be brief and kind. Answer only what was asked.
+    tools: [lookup_invoice]
+    max_runs: 3                    # `review` can send the run back here
+    on_max: log
+
+  review:
+    prompt: "Is this reply correct and polite? {{ $reply }}"
+    returns: Review
+    match: $review.ok
+    next:
+      yes: log
+      no: reply                    # the cycle
+
+  log:
+    run: log_conversation          # app handler, or HTTP in server mode
+    match: has($context.email)
+    next:
+      yes: send
+      no: done
+
+  send:
+    tool: send_email
+    with: { to: $context.email, body: $reply }
+
+  done:
+    return:
+      reply: $reply
+      topic: $topic

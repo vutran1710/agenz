@@ -1,0 +1,10 @@
+# expect: Parse @ entry
+# There is no `entry` field: a run starts at the first step.
+name: with-entry
+model: anthropic/claude-haiku-5-5
+entry: answer
+steps:
+  intro:
+    prompt: "Introduce yourself."
+  answer:
+    prompt: "Answer: {{ $input }}"

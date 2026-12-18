@@ -1,0 +1,6 @@
+# expect: UnusedPromptFile @ prompts
+# A warning only: prompts/gret.md matches no step (a typo of greet).
+name: unused-prompt
+model: anthropic/claude-haiku-5-5
+steps:
+  greet: {}

@@ -1,0 +1,14 @@
+# `prompts:` as a map: each step's text keyed by step name. Neither step has an action.
+# `save:` puts the second step's result under another name.
+name: faq-bot
+model: anthropic/claude-haiku-5-5
+
+prompts:
+  answer: "Answer this question in two sentences: {{ $input }}"
+  translate: "Translate into French: {{ $answer }}"
+
+steps:
+  answer:
+    next: translate
+  translate:
+    save: french

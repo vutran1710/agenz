@@ -1,0 +1,16 @@
+agent: ../agents/37-parallel-join-on-error.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Why was I charged twice?
+context: { customer_id: c1 }
+mock:
+  steps:
+    question: Why was the customer charged twice?
+    summary: One invoice of 40 EUR and no earlier refunds.
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40 }
+    search_docs: { results: [] }
+expect:
+  status: completed
+  ran: [question, summary]
+  not_ran: [apology]
+  output: One invoice of 40 EUR and no earlier refunds.

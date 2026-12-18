@@ -1,0 +1,18 @@
+# expect: UnjoinedBranches @ steps.start.next
+# The `web` branch reaches a `return` before the branches meet.
+name: unjoined-return
+model: anthropic/claude-haiku-5-5
+steps:
+  start:
+    prompt: "Rewrite as a search query: {{ $input }}"
+    next: [web, docs]
+  web:
+    prompt: "Search the web for {{ $start }}"
+    next: early
+  early:
+    return: { answer: $web }
+  docs:
+    prompt: "Search the docs for {{ $start }}"
+    next: answer
+  answer:
+    prompt: "Answer using {{ $docs }}"

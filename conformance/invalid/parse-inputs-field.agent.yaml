@@ -1,0 +1,9 @@
+# expect: Parse @ inputs
+# There is no `inputs` field: the input is always $input.
+name: with-inputs
+model: anthropic/claude-haiku-5-5
+inputs:
+  question: text
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

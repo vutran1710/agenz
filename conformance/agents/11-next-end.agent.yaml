@@ -1,0 +1,18 @@
+# `next: end` ends the run with this step's result as the output.
+name: quick-or-thorough
+model: anthropic/claude-haiku-5-5
+
+steps:
+  size:
+    classify: $input
+    next:
+      simple: answer
+      complex: research
+  answer:
+    prompt: "Answer briefly: {{ $input }}"
+    next: end
+  research:
+    prompt: "List the facts needed to answer: {{ $input }}"
+    next: report
+  report:
+    prompt: "Answer {{ $input }} using these facts: {{ $research }}"

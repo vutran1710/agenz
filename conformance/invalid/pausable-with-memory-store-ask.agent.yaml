@@ -1,0 +1,12 @@
+# expect: PausableWithMemoryStore @ checkpoints
+# A warning only: the run can pause, but a memory store loses it on restart.
+name: pause-in-memory
+model: anthropic/claude-haiku-5-5
+ask:
+  lead: pause
+checkpoints: memory
+steps:
+  approve:
+    ask: lead
+    question: "Approve {{ $input }}?"
+    choices: yes/no

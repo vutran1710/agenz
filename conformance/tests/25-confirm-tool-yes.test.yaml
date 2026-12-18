@@ -1,0 +1,13 @@
+agent: ../agents/25-confirm-tool.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Refund order A-1
+context: { order: A-1, amount: 30 }
+mock:
+  people:
+    refund.confirm: yes
+  tools:
+    issue_refund: { refund_id: R-1 }
+expect:
+  status: completed
+  ran: [refund, done]
+  output: { refund: { refund_id: R-1 } }

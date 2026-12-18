@@ -1,0 +1,15 @@
+# expect: UnknownStep @ steps.query.next
+name: bad-parallel-target
+model: anthropic/claude-haiku-5-5
+steps:
+  query:
+    prompt: "Rewrite as a search query: {{ $input }}"
+    next: [web, dcos]
+  web:
+    prompt: "Search the web for {{ $query }}"
+    next: answer
+  docs:
+    prompt: "Search the docs for {{ $query }}"
+    next: answer
+  answer:
+    prompt: "Answer using {{ $web }} and {{ $docs }}"

@@ -1,0 +1,12 @@
+# expect: UnknownName @ tools.find_order.input
+name: bad-input-type
+model: anthropic/claude-haiku-5-5
+types:
+  OrderQuery: { order: text }
+tools:
+  find_order:
+    input: OrderQury
+steps:
+  order:
+    tool: find_order
+    with: { order: $input }

@@ -1,0 +1,15 @@
+agent: ../agents/01-smallest.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Ada
+mock:
+  steps:
+    greet: "Hi Ada, nice to meet you!"
+expect:
+  status: completed
+  output: "Hi Ada, nice to meet you!"
+  ran: [greet]
+  runs: { greet: 1 }
+  steps: 1
+  stopped_by: null
+  state:
+    greet: "Hi Ada, nice to meet you!"

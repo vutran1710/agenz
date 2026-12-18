@@ -1,0 +1,28 @@
+# expect: NonExhaustiveMatch @ steps.review.next
+# [yes, no] is not covered.
+name: missing-tuple
+model: anthropic/claude-haiku-5-5
+types:
+  FactCheck: { ok: yes/no, gaps: list of text }
+  StyleCheck: { ok: yes/no, notes: text }
+steps:
+  draft:
+    prompt: "Draft a post about {{ $input }}"
+    next: [facts, style]
+  facts:
+    prompt: "Check the facts: {{ $draft }}"
+    returns: FactCheck
+    next: review
+  style:
+    prompt: "Check the style: {{ $draft }}"
+    returns: StyleCheck
+    next: review
+  review:
+    match: [$facts.ok, $style.ok]
+    next:
+      "yes, yes": publish
+      "no, _": reject
+  publish:
+    return: { published: true }
+  reject:
+    return: { published: false }

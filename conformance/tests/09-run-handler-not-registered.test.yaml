@@ -1,0 +1,9 @@
+# A `run:` handler nobody provides fails the step (`not registered`).
+agent: ../agents/09-run-handler.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: How do I export my data?
+context: { user_id: u1 }
+expect:
+  status: failed
+  error: { kind: host, step: account }
+  not_ran: [greet]

@@ -1,0 +1,14 @@
+agent: ../agents/04-prompts-map.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: What is a VAT number?
+mock:
+  steps:
+    answer: "A VAT number identifies a business for value-added tax."
+    translate: "Un numéro de TVA identifie une entreprise pour la taxe sur la valeur ajoutée."
+expect:
+  status: completed
+  ran: [answer, translate]
+  output: "Un numéro de TVA identifie une entreprise pour la taxe sur la valeur ajoutée."
+  state:
+    answer: "A VAT number identifies a business for value-added tax."
+    french: "Un numéro de TVA identifie une entreprise pour la taxe sur la valeur ajoutée."

@@ -1,0 +1,12 @@
+agent: ../agents/45-step-timeout.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: status of job 7
+mock:
+  tools:
+    primary_api: { status: done }
+    backup_api: { status: done }
+expect:
+  status: completed
+  ran: [primary, done]
+  not_ran: [backup]
+  output: { primary_ok: true, used_backup: false }

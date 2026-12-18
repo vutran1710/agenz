@@ -1,0 +1,12 @@
+agent: ../agents/11-next-end.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: What is the capital of France?
+mock:
+  steps:
+    size: simple
+    answer: Paris.
+expect:
+  status: completed
+  ran: [size, answer]
+  not_ran: [research, report]
+  output: Paris.

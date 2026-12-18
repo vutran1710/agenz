@@ -1,0 +1,18 @@
+agent: ../agents/23-ask-inline.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: My lamp arrived broken.
+context: { email: ada@example.com }
+mock:
+  steps:
+    drafts: ["Thanks, we are on it.", "Sorry about that. A replacement ships today."]
+  tools:
+    send_email: { sent: true }
+expect:
+  status: paused
+  pending: [send.with.body]
+then:
+  - people:
+      send.with.body: "Thanks, we are on it."
+    expect:
+      status: completed
+      output: { sent: true }

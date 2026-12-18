@@ -1,0 +1,17 @@
+# expect: UnboundedCycle @ steps.draft
+name: endless-review
+model: anthropic/claude-haiku-5-5
+types:
+  Verdict: { ok: yes/no, reason: text }
+steps:
+  draft:
+    prompt: "Write a haiku about {{ $input }}"
+  judge:
+    prompt: "Is this a haiku? {{ $draft }}"
+    returns: Verdict
+    match: $judge.ok
+    next:
+      yes: done
+      no: draft
+  done:
+    return: { haiku: $draft }

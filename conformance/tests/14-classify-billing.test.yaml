@@ -1,0 +1,14 @@
+agent: ../agents/14-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice.
+mock:
+  steps:
+    topic: billing
+    billing_reply: "Sorry about that, we will refund the second charge."
+expect:
+  status: completed
+  ran: [topic, billing_reply]
+  not_ran: [tech_reply, handoff]
+  output: "Sorry about that, we will refund the second charge."
+  state:
+    topic: billing

@@ -1,0 +1,17 @@
+# Without `unsure:`, a result below `min_confidence` becomes the last case.
+name: language-router
+model: anthropic/claude-haiku-5-5
+
+steps:
+  language:
+    classify: $input
+    min_confidence: 0.8
+    next:
+      spanish: reply_es
+      english: reply_en
+      other: reply_en
+  reply_es:
+    prompt: "Responde en español: {{ $input }}"
+    next: end
+  reply_en:
+    prompt: "Reply in English: {{ $input }}"

@@ -1,0 +1,14 @@
+# Only mod answers `quick`; with need: any that answer is the result.
+agent: ../agents/24-ask-several.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: the spring catalog
+mock:
+  people:
+    quick@mod: hold
+    everyone@admin: publish
+    everyone@mod: publish
+expect:
+  status: completed
+  output:
+    quick: hold
+    everyone: { admin: publish, mod: publish }

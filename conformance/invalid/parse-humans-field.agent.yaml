@@ -1,0 +1,11 @@
+# expect: Parse @ humans
+# The old `humans:` block is now `ask:`.
+name: with-humans
+model: anthropic/claude-haiku-5-5
+humans:
+  lead: pause
+steps:
+  approve:
+    ask: lead
+    question: "Approve {{ $input }}?"
+    choices: yes/no

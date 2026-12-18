@@ -1,0 +1,13 @@
+# `check` is a routing step with no result, so `next: end` ends the run with the
+# last result, the second poll's.
+agent: ../agents/42-limits-stop.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: export-9
+mock:
+  tool_sequences:
+    poll_job: [{ done: false }, { done: true, file: export.csv }]
+expect:
+  status: completed
+  stopped_by: null
+  steps: 4
+  output: { done: true, file: export.csv }

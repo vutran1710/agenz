@@ -1,0 +1,12 @@
+# expect: UnknownPerson @ steps.quick.ask
+name: bad-group
+model: anthropic/claude-haiku-5-5
+ask:
+  admin: pause
+  mod: pause
+checkpoints: sqlite
+steps:
+  quick:
+    ask: [admin, mdo]
+    question: "Publish {{ $input }}?"
+    choices: yes/no

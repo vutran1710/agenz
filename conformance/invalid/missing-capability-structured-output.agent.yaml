@@ -1,0 +1,10 @@
+# expect: MissingCapability @ steps.review.returns
+# A completion-only model cannot give structured output.
+name: no-structured-output
+model: openai/gpt-3.5-turbo-instruct
+types:
+  Review: { ok: yes/no, notes: text }
+steps:
+  review:
+    prompt: "Review: {{ $input }}"
+    returns: Review

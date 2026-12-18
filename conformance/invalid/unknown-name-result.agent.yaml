@@ -1,0 +1,9 @@
+# expect: UnknownName @ steps.done.return.summary
+# There is no $result: read a step's result by its name.
+name: bad-result-ref
+model: anthropic/claude-haiku-5-5
+steps:
+  summarize:
+    prompt: "Summarize: {{ $input }}"
+  done:
+    return: { summary: $result }

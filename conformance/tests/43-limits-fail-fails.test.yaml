@@ -1,0 +1,16 @@
+agent: ../agents/43-limits-fail.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: tide pools
+mock:
+  steps:
+    outline: Intro, three pools, safety.
+    draft: Tide pools are small worlds.
+    edit: Tide pools are tiny worlds.
+    publish: unused
+expect:
+  status: failed
+  stopped_by: max_steps
+  error: { kind: limit }
+  ran: [outline, draft, edit]
+  not_ran: [publish]
+  steps: 3

@@ -1,0 +1,15 @@
+# expect: TypeMismatch @ steps.score.next.high
+# `score` is a number; `high` is not a number pattern.
+name: wrong-pattern
+model: anthropic/claude-haiku-5-5
+steps:
+  score:
+    prompt: "Score {{ $input }} from 0 to 10"
+    returns: number
+    next:
+      high: celebrate
+      _: improve
+  celebrate:
+    return: { good: true }
+  improve:
+    return: { good: false }

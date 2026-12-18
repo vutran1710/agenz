@@ -1,0 +1,11 @@
+agent: ../agents/20-ask-pick-one.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Ada
+context: { order: A-1 }
+mock:
+  people:
+    refund: { reject: { reason: duplicate request } }
+expect:
+  status: completed
+  ran: [refund, deny]
+  output: { outcome: denied, reason: duplicate request }

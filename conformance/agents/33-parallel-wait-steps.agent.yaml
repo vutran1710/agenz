@@ -1,0 +1,34 @@
+# wait: [steps] waits for the branches that run those steps. The other branch the step
+# reads is detached: its result reads as empty here, and it is cancelled when the run
+# ends.
+name: quorum-profile
+model: anthropic/claude-haiku-5-5
+
+tools:
+  crm: {}
+  billing: {}
+  analytics: {}
+
+steps:
+  start:
+    run: load_customer
+    with: { id: $context.customer_id }
+    next: [crm_lookup, billing_lookup, usage]
+  crm_lookup:
+    tool: crm
+    with: { id: $context.customer_id }
+    next: profile
+  billing_lookup:
+    tool: billing
+    with: { id: $context.customer_id }
+    next: profile
+  usage:
+    tool: analytics
+    with: { id: $context.customer_id }
+    next: profile
+  profile:
+    wait: [crm_lookup, billing_lookup]
+    return:
+      crm: $crm_lookup
+      billing: $billing_lookup
+      has_usage: has($usage)

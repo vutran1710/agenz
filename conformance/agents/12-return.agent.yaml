@@ -1,0 +1,22 @@
+# `return:` ends the run with exactly its value: expressions, a template, literals, a
+# list and a nested record.
+name: refund-summary
+model: anthropic/claude-haiku-5-5
+
+types:
+  Claim: { customer: text, amount: number, items: list of text }
+
+steps:
+  claim:
+    prompt: "Extract the customer, the amount and the items from: {{ $input }}"
+    returns: Claim
+  done:
+    return:
+      customer: $claim.customer
+      amount: $claim.amount
+      item_count: size($claim.items)
+      label: "Refund for {{ $claim.customer }}"
+      channel: email
+      flags: [$claim.customer, manual]
+      first:
+        item: $claim.items[0]

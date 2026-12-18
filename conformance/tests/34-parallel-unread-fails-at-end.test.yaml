@@ -1,0 +1,19 @@
+# Nobody reads `notify`, but the run waits for it before it ends: its failure fails
+# the run.
+agent: ../agents/34-parallel-unread.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Where is order A-1?
+mock:
+  steps:
+    intake: A-1
+    reply: Your order has shipped.
+  tools:
+    lookup_order: { status: shipped }
+  tool_errors:
+    notify_team: chat service is down
+  delays:
+    notify_team: 300ms
+expect:
+  status: failed
+  ran: [intake, order, reply]
+  error: { kind: host }

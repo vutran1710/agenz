@@ -1,0 +1,14 @@
+# poll, check, poll, check, poll: five step runs. The sixth would pass max_steps, so
+# the run stops; `partial` is the last result, the third poll's.
+agent: ../agents/42-limits-stop.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: export-9
+mock:
+  tools:
+    poll_job: { done: false }
+expect:
+  status: stopped
+  stopped_by: max_steps
+  steps: 5
+  runs: { poll: 3, check: 2 }
+  partial: { done: false }

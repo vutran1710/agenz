@@ -1,0 +1,10 @@
+# A prompt step: step_started, one state_updated for its result, then step_ended.
+agent: ../agents/01-smallest.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Ada
+mock:
+  steps:
+    greet: "Hi Ada!"
+expect:
+  status: completed
+  events: [run_started, step_started, state_updated, step_ended, run_ended]

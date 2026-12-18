@@ -1,0 +1,9 @@
+# An app tool nobody provides fails the step when it is called (`not registered`).
+agent: ../agents/06-tool-with.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: A-1
+context: { customer_id: c1 }
+expect:
+  status: failed
+  error: { kind: host, step: order }
+  not_ran: [reply]

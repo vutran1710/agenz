@@ -1,0 +1,21 @@
+# The `signoff` branch pauses; the `assets` branch still runs to the join.
+agent: ../agents/39-ask-in-branch.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: the v2 release
+mock:
+  steps:
+    plan: Ship v2 on Tuesday with a blog post.
+  tools:
+    build_assets: { bundle: launch.zip }
+expect:
+  status: paused
+  pending: [signoff]
+  ran: [plan, assets]
+  not_ran: [launch]
+then:
+  - people:
+      signoff: go
+    expect:
+      status: completed
+      ran: [launch, announce]
+      output: { launched: true, assets: { bundle: launch.zip } }

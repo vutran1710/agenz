@@ -1,0 +1,12 @@
+# $context reads facts the app passes; a missing key reads as empty. $env reads an
+# environment variable (tests set it with `env:`).
+name: regional-profile
+model: anthropic/claude-haiku-5-5
+
+steps:
+  profile:
+    return:
+      region: $env.REGION
+      plan: first_of($context.plan, "free")
+      has_email: has($context.email)
+      greeting: "Hello from {{ $env.REGION }}"

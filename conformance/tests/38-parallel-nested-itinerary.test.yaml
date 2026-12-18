@@ -1,0 +1,22 @@
+agent: ../agents/38-parallel-nested.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: A week in Lisbon in May
+mock:
+  steps:
+    trip: Lisbon
+    best_flight: Airline B at 180 EUR
+    itinerary: Fly Airline B, stay at the Alfama Inn.
+  tools:
+    search_flights: { flights: [TP1, FR2] }
+    quote_airline_a: { price: 220 }
+    quote_airline_b: { price: 180 }
+    search_hotels: { hotels: [Alfama Inn] }
+expect:
+  status: completed
+  ran: [trip, flights, airline_a, best_flight, itinerary]
+  runs: { trip: 1, flights: 1, airline_a: 1, airline_b: 1, best_flight: 1, hotels: 1, itinerary: 1 }
+  steps: 7
+  output: Fly Airline B, stay at the Alfama Inn.
+  state:
+    best_flight: Airline B at 180 EUR
+    hotels: { hotels: [Alfama Inn] }

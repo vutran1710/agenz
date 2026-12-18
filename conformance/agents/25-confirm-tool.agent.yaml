@@ -1,0 +1,23 @@
+# A tool with `confirm:` asks a person before every call; the question can use the
+# tool's input fields. "no" skips the call, and the step's result says it was
+# declined. The ask's key is <step>.confirm.
+name: refund-desk
+model: anthropic/claude-haiku-5-5
+
+types:
+  RefundRequest: { order: text, amount: number }
+
+tools:
+  issue_refund:
+    input: RefundRequest
+    confirm: { ask: admin, question: "Refund {{ $amount }} on order {{ $order }}?" }
+
+ask:
+  admin: pause
+
+steps:
+  refund:
+    tool: issue_refund
+    with: { order: $context.order, amount: $context.amount }
+  done:
+    return: { refund: $refund }

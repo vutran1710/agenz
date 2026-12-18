@@ -1,0 +1,15 @@
+# expect: NonExhaustiveMatch @ steps.review.next
+# A yes/no value needs both `yes` and `no` (or `_`).
+name: missing-no
+model: anthropic/claude-haiku-5-5
+types:
+  Review: { ok: yes/no, notes: text }
+steps:
+  review:
+    prompt: "Review: {{ $input }}"
+    returns: Review
+    match: $review.ok
+    next:
+      yes: done
+  done:
+    return: { ok: true }

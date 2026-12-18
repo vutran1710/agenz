@@ -1,0 +1,15 @@
+agent: ../agents/36-parallel-branch-skip.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Why was I charged twice?
+context: { customer_id: c1 }
+mock:
+  steps:
+    question: Why was the customer charged twice?
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40 }
+    search_docs: { results: [refund-2024-03] }
+expect:
+  status: completed
+  output:
+    invoice: { id: inv_1, amount: 40 }
+    has_history: true

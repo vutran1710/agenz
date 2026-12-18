@@ -1,0 +1,20 @@
+# `web` finishes last, yet its items come first: branch order, not finish order.
+agent: ../agents/31-parallel-all.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: How do I rotate an API key?
+mock:
+  steps:
+    query: rotate api key
+    web: ["https://example.com/rotate", "https://example.com/keys"]
+    docs: [wiki/api-keys]
+    answer: "Create a new key, deploy it, then revoke the old one."
+  delays:
+    web: 300ms
+expect:
+  status: completed
+  ran: [query, web, answer]
+  runs: { query: 1, web: 1, docs: 1, answer: 1 }
+  steps: 4
+  output: "Create a new key, deploy it, then revoke the old one."
+  state:
+    sources: ["https://example.com/rotate", "https://example.com/keys", wiki/api-keys]

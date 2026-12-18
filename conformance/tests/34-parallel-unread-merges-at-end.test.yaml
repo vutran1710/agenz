@@ -1,0 +1,21 @@
+# `reply` does not wait for the slow `notify` branch, but the run does before it
+# ends, and merges its result.
+agent: ../agents/34-parallel-unread.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Where is order A-1?
+mock:
+  steps:
+    intake: A-1
+    reply: Your order has shipped.
+  tools:
+    notify_team: { sent: true }
+    lookup_order: { status: shipped }
+  delays:
+    notify_team: 300ms
+expect:
+  status: completed
+  ran: [intake, order, reply]
+  output: Your order has shipped.
+  state:
+    notify: { sent: true }
+    order: { status: shipped }

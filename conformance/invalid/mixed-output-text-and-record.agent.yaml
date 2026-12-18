@@ -1,0 +1,15 @@
+# expect: MixedOutput @ steps.complaint
+# A warning only: one end gives text, the other a record.
+name: mixed-output
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    classify: $input
+    next:
+      question: answer
+      complaint: complaint
+  answer:
+    prompt: "Answer: {{ $input }}"
+    next: end
+  complaint:
+    return: { ticket: true, text: $input }

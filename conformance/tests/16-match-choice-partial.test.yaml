@@ -1,0 +1,10 @@
+agent: ../agents/16-match-choice.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: One of the two lamps arrived broken.
+mock:
+  steps:
+    decide: { partial: { amount: 15 } }
+expect:
+  status: completed
+  ran: [decide, part]
+  output: { outcome: partial, amount: 15 }

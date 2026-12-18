@@ -1,0 +1,26 @@
+# `choices:` is a type name or yes/no. A `_` case covers the remaining choices.
+name: gift-wrap
+model: anthropic/claude-haiku-5-5
+
+types:
+  Size: one of [small, medium, large]
+
+ask:
+  customer: pause
+
+steps:
+  gift:
+    ask: customer
+    question: "Is this order a gift?"
+    choices: yes/no
+  size:
+    ask: customer
+    question: "Which box size do you need?"
+    choices: Size
+    next:
+      small: envelope
+      _: box
+  envelope:
+    return: { gift: $gift, size: $size, packaging: envelope }
+  box:
+    return: { gift: $gift, size: $size, packaging: box }

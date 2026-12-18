@@ -1,0 +1,8 @@
+agent: ../agents/19-match-literal.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { plan: bronze, orders: [A-1, A-2] }
+expect:
+  status: completed
+  ran: [plan, basic, regular]
+  not_ran: [welcome]
+  output: { perks: [] }

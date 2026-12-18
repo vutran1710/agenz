@@ -1,0 +1,10 @@
+# expect: Parse @ limits.on_limit
+# `on_limit` is `fail` or `stop`.
+name: bad-on-limit
+model: anthropic/claude-haiku-5-5
+limits:
+  max_steps: 10
+  on_limit: retry
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

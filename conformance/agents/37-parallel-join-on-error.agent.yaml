@@ -1,0 +1,27 @@
+# The step waiting on a failed branch fails, and its own on_error decides: here it
+# goes to `apology`.
+name: billing-summary
+model: anthropic/claude-haiku-5-5
+
+tools:
+  lookup_invoice: {}
+  search_docs: {}
+
+steps:
+  question:
+    prompt: "Restate the billing question: {{ $input }}"
+    next: [invoice, history]
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    next: summary
+  history:
+    tool: search_docs
+    with: { query: "refunds for {{ $context.customer_id }}" }
+    next: summary
+  summary:
+    prompt: "Summarize invoice {{ $invoice }} and refund history {{ $history }}"
+    on_error: apology
+    next: end
+  apology:
+    return: { apologized: true }

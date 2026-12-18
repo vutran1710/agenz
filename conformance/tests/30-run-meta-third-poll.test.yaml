@@ -1,0 +1,17 @@
+# poll, check, poll, check, poll, check, finished: seven step runs, finished included.
+agent: ../agents/30-run-meta.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: job-7
+mock:
+  tool_sequences:
+    poll_job: [{ done: false }, { done: false }, { done: true }]
+expect:
+  status: completed
+  runs: { poll: 3, check: 3, finished: 1 }
+  steps: 7
+  not_ran: [gave_up]
+  output:
+    done: true
+    polls: 3
+    steps: 7
+    run_id: { matches: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" }

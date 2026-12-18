@@ -1,0 +1,26 @@
+# Three rounds of note -> link -> tag -> price -> high -> low -> latest; the fourth
+# `note` would pass max_runs, so the run goes to `done`.
+agent: ../agents/28-reducers.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: make the build faster
+mock:
+  sequences:
+    note: [tried caching, tried batching, tried both]
+    link: [["https://a.example"], ["https://b.example", "https://c.example"], []]
+    tag: [[api, cache], [cache, db], [api]]
+    price: [2, 3, 1.5]
+    high: [5, 9, 1]
+    low: [5, 9, 1]
+    latest: [caching helps, batching helps more, both work best]
+expect:
+  status: completed
+  runs: { note: 3, link: 3, latest: 3, done: 1 }
+  steps: 22
+  output:
+    notes: [tried caching, tried batching, tried both]
+    links: ["https://a.example", "https://b.example", "https://c.example"]
+    tags: [api, cache, db]
+    cost: 6.5
+    best: 9
+    worst: 1
+    latest: both work best

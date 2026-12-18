@@ -1,0 +1,24 @@
+# The same results every round: `list of` keeps the repeats, `unique list of` drops
+# them, `total` adds them up.
+agent: ../agents/28-reducers.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: make the build faster
+mock:
+  steps:
+    note: tried caching
+    link: ["https://a.example"]
+    tag: [api, cache]
+    price: 2
+    high: 5
+    low: 5
+    latest: caching helps
+expect:
+  status: completed
+  output:
+    notes: [tried caching, tried caching, tried caching]
+    links: ["https://a.example", "https://a.example", "https://a.example"]
+    tags: [api, cache]
+    cost: 6
+    best: 5
+    worst: 5
+    latest: caching helps

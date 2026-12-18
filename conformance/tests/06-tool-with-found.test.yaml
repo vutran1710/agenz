@@ -1,0 +1,15 @@
+agent: ../agents/06-tool-with.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: A-1
+context: { customer_id: c1 }
+mock:
+  tools:
+    find_order: { status: shipped }
+  steps:
+    reply: "Your order A-1 has shipped."
+expect:
+  status: completed
+  ran: [order, reply]
+  output: "Your order A-1 has shipped."
+  state:
+    order: { status: shipped }

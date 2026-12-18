@@ -1,0 +1,26 @@
+# on_error: skip inside a branch delivers an empty result, so the step waiting on it
+# runs anyway.
+name: billing-lookup-lenient
+model: anthropic/claude-haiku-5-5
+
+tools:
+  lookup_invoice: {}
+  search_docs: {}
+
+steps:
+  question:
+    prompt: "Restate the billing question: {{ $input }}"
+    next: [invoice, history]
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    next: reply
+  history:
+    tool: search_docs
+    with: { query: "refunds for {{ $context.customer_id }}" }
+    on_error: skip
+    next: reply
+  reply:
+    return:
+      invoice: $invoice
+      has_history: has($history)

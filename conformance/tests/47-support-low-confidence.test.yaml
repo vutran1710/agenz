@@ -1,0 +1,21 @@
+# Below min_confidence 0.7 the category is `unsure: other`.
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: hello?
+context: { customer_id: c3 }
+mock:
+  steps:
+    topic: billing
+    reply: Hi! How can we help?
+    review: { ok: true, notes: fine }
+  confidence:
+    topic: 0.5
+  handlers:
+    log_conversation: { logged: true }
+expect:
+  status: completed
+  ran: [topic, reply, review, log, done]
+  not_ran: [invoice, history, refund, tags]
+  output:
+    reply: Hi! How can we help?
+    topic: other

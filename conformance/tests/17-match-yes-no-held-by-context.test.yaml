@@ -1,0 +1,14 @@
+# The review passes, but `not has($context.hold)` is false.
+agent: ../agents/17-match-yes-no.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Can I change my delivery address?
+context: { email: ada@example.com, hold: true }
+mock:
+  steps:
+    reply: "Yes, until the parcel ships."
+    review: { ok: true, notes: fine }
+expect:
+  status: completed
+  ran: [reply, review, held]
+  not_ran: [deliver, send]
+  output: { held: true, notes: fine }

@@ -1,9 +1,0 @@
-# `worst` (min<number>, no identity) was never written and is read without `??`.
-agent: ../agents/43-unset-coalesce.agenz.yaml
-input: {}
-mock:
-  handlers:
-    score_candidates: { best: 4 }
-expect:
-  status: failed
-  error: { kind: eval, step: report }

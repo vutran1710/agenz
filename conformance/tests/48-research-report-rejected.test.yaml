@@ -1,0 +1,17 @@
+agent: ../agents/48-research-report
+env: { OPENROUTER_API_KEY: test, ANTHROPIC_API_KEY: test, SLACK_BOT_TOKEN: xoxb-test }
+input: Heat pumps in cold climates
+mock:
+  steps:
+    plan: { questions: ["How efficient are they in deep cold?"] }
+    research: [{ question: "How efficient are they in deep cold?", answer: Above 2 at -20 C., urls: ["https://a.example/cop"] }]
+    draft: Report v1
+    fact_check: { ok: true, gaps: [] }
+    style_check: { ok: true, notes: "" }
+  people:
+    editor: { reject: { reason: Off topic for this issue } }
+expect:
+  status: completed
+  ran: [editor, rejected]
+  not_ran: [publish, published]
+  output: { status: rejected, reason: Off topic for this issue }

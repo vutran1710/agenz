@@ -1,0 +1,15 @@
+# expect: UnknownPerson @ tools.issue_refund.confirm
+name: bad-confirm
+model: anthropic/claude-haiku-5-5
+ask:
+  admin: pause
+checkpoints: sqlite
+tools:
+  issue_refund:
+    confirm: admn
+steps:
+  refund:
+    tool: issue_refund
+    with: { order: $input }
+  done:
+    return: { refund: $refund }

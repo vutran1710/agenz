@@ -1,0 +1,24 @@
+# The second confirmation is not answered, so the run pauses inside the prompt step.
+agent: ../agents/26-confirm-prompt.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Please cancel orders A-1 and A-2.
+mock:
+  calls:
+    assist:
+      - { tool: cancel_order, input: { order: A-1 } }
+      - { tool: cancel_order, input: { order: A-2 } }
+  tools:
+    cancel_order: { cancelled: true }
+  people:
+    assist.confirm.1: yes
+  steps:
+    assist: "Order A-1 is cancelled; A-2 stays open."
+expect:
+  status: paused
+  pending: [assist.confirm.2]
+then:
+  - people:
+      assist.confirm.2: no
+    expect:
+      status: completed
+      output: "Order A-1 is cancelled; A-2 stays open."

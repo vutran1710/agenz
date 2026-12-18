@@ -1,0 +1,18 @@
+# The primary search fails; on_error: backup runs `backup` instead.
+agent: ../agents/08-on-error.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: reset password
+mock:
+  tools:
+    audit_log: { logged: true }
+    backup_search: { hits: [kb-99] }
+  tool_errors:
+    primary_search: search cluster down
+  steps:
+    answer: "Use the reset link on the sign-in page."
+expect:
+  status: completed
+  ran: [audit, backup, answer]
+  runs: { primary: 1, backup: 1 }
+  state:
+    backup: { hits: [kb-99] }

@@ -1,0 +1,23 @@
+# A tool step. `with:` mixes an expression, a template and a literal, and is checked
+# against the tool's `input:` type. The result is saved under the step name.
+name: order-status
+model: anthropic/claude-haiku-5-5
+
+types:
+  OrderQuery: { customer_id: text, order: text, note: text, limit: number }
+
+tools:
+  find_order:
+    description: Find an order by customer and order number
+    input: OrderQuery              # no runner: the app provides it
+
+steps:
+  order:
+    tool: find_order
+    with:
+      customer_id: $context.customer_id
+      order: $input
+      note: "Lookup for {{ $context.customer_id }}"
+      limit: 1
+  reply:
+    prompt: "Tell the customer that order {{ $input }} is {{ $order.status }}."

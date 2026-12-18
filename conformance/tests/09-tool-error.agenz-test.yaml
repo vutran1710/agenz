@@ -1,8 +1,0 @@
-agent: ../agents/09-tool.agenz.yaml
-input: { invoice_id: INV-1 }
-mock:
-  tool_errors:
-    lookup_invoice: "upstream down"
-expect:
-  status: failed
-  error: { kind: host, step: fetch, message: { contains: "upstream down" } }

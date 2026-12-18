@@ -1,0 +1,18 @@
+# expect: TypeMismatch @ steps.decide.next.maybe
+# `maybe` is not a choice of Decision.
+name: wrong-case
+model: anthropic/claude-haiku-5-5
+types:
+  Decision: one of [approve, reject]
+steps:
+  decide:
+    prompt: "Decide on {{ $input }}"
+    returns: Decision
+    next:
+      approve: yes_reply
+      reject: no_reply
+      maybe: no_reply
+  yes_reply:
+    return: { approved: true }
+  no_reply:
+    return: { approved: false }

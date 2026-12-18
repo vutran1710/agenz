@@ -1,0 +1,11 @@
+# expect: UnknownPerson @ steps.refund.ask
+name: bad-person
+model: anthropic/claude-haiku-5-5
+ask:
+  billing_lead: pause
+checkpoints: sqlite
+steps:
+  refund:
+    ask: bililng_lead
+    question: "Refund {{ $input }}?"
+    choices: yes/no

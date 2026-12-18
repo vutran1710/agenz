@@ -1,0 +1,13 @@
+# No e-mail in the context: has($context.email) is false.
+agent: ../agents/17-match-yes-no.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Can I change my delivery address?
+mock:
+  steps:
+    reply: "Yes, until the parcel ships."
+    review: { ok: true, notes: fine }
+expect:
+  status: completed
+  ran: [reply, review, deliver, shown]
+  not_ran: [send, held]
+  output: { shown: "Yes, until the parcel ships." }

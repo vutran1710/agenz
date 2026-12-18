@@ -1,0 +1,34 @@
+# Matching yes/no values: `match:` on an expression with plain-word operators, with
+# `yes`/`no` case keys, and `true`/`false` keys, which are accepted too.
+name: reply-review
+model: anthropic/claude-haiku-5-5
+
+types:
+  Review: { ok: yes/no, notes: text }
+
+tools:
+  send_email: {}
+
+steps:
+  reply:
+    prompt: "Reply to: {{ $input }}"
+  review:
+    prompt: "Is this reply correct and polite? {{ $reply }}"
+    returns: Review
+    match: $review.ok and not has($context.hold)
+    next:
+      yes: deliver
+      no: held
+  deliver:
+    match: has($context.email)
+    next:
+      true: send
+      false: shown
+  send:
+    tool: send_email
+    with: { to: $context.email, body: $reply }
+    next: end
+  shown:
+    return: { shown: $reply }
+  held:
+    return: { held: true, notes: $review.notes }

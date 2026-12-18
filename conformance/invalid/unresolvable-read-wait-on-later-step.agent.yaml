@@ -1,0 +1,22 @@
+# expect: UnresolvableRead @ steps.answer.wait
+# `answer` waits for `publish`, which can only run after it.
+name: wait-on-later
+model: anthropic/claude-haiku-5-5
+tools:
+  publish_answer: {}
+steps:
+  query:
+    prompt: "Rewrite as a search query: {{ $input }}"
+    next: [web, docs]
+  web:
+    prompt: "Search the web for {{ $query }}"
+    next: answer
+  docs:
+    prompt: "Search the docs for {{ $query }}"
+    next: answer
+  answer:
+    wait: [publish]
+    prompt: "Answer using {{ $web }} and {{ $docs }}"
+  publish:
+    tool: publish_answer
+    with: { text: $answer }

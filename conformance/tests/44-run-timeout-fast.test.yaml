@@ -1,0 +1,12 @@
+agent: ../agents/44-run-timeout.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: all orders
+mock:
+  tools:
+    export_data: { rows: 120 }
+  steps:
+    summary: 120 orders exported.
+expect:
+  status: completed
+  stopped_by: null
+  output: 120 orders exported.

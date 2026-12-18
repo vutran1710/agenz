@@ -1,0 +1,17 @@
+agent: ../agents/29-save-rename.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: a reusable water bottle
+mock:
+  sequences:
+    write: [Drink better., Refill the planet., Carry less plastic.]
+  steps:
+    pick: Refill the planet.
+expect:
+  status: completed
+  runs: { write: 3, pick: 1, done: 1 }
+  output:
+    drafts: [Drink better., Refill the planet., Carry less plastic.]
+    choice: Refill the planet.
+  state:
+    drafts: [Drink better., Refill the planet., Carry less plastic.]
+    choice: Refill the planet.

@@ -1,0 +1,20 @@
+# pick: many with min and max. The answer is { picked: [...] }, plus `other` when
+# allow_other is set and the person writes their own.
+name: newsletter-sections
+model: anthropic/claude-haiku-5-5
+
+types:
+  Section: one of [product, hiring, events, research]
+
+ask:
+  editor: pause
+
+steps:
+  sections:
+    ask: editor
+    question: "Which sections should this week's newsletter cover?"
+    choices: Section
+    pick: many
+    min: 1
+    max: 2
+    allow_other: true

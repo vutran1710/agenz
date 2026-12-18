@@ -1,0 +1,8 @@
+# expect: Parse @ steps.review.returns
+# No inline types: a record shape is defined under `types:` and named.
+name: inline-returns
+model: anthropic/claude-haiku-5-5
+steps:
+  review:
+    prompt: "Review: {{ $input }}"
+    returns: { ok: yes/no, notes: text }

@@ -1,0 +1,10 @@
+# A `run:` step calls a handler the app registers; its value is saved like any result.
+name: account-greeter
+model: anthropic/claude-haiku-5-5
+
+steps:
+  account:
+    run: load_account
+    with: { user_id: $context.user_id }
+  greet:
+    prompt: "Greet {{ $account.name }}, a {{ $account.plan }} customer, and answer: {{ $input }}"

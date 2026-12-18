@@ -1,0 +1,11 @@
+agent: ../agents/22-ask-choices.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+mock:
+  people:
+    gift: true
+    size: small
+expect:
+  status: completed
+  ran: [gift, size, envelope]
+  not_ran: [box]
+  output: { gift: true, size: small, packaging: envelope }

@@ -1,0 +1,10 @@
+# A mocked result is checked against `returns:` like a real one: `email` must be text.
+agent: ../agents/02-prompt-system.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: "Ada Lovelace | 42"
+mock:
+  steps:
+    extract: { name: Ada Lovelace, email: 42 }
+expect:
+  status: failed
+  error: { kind: invalid_output, step: extract }

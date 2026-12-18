@@ -1,0 +1,21 @@
+# expect: NonExhaustiveMatch @ steps.decide.next
+# The `reject` choice has no case and there is no `_`.
+name: missing-choice
+model: anthropic/claude-haiku-5-5
+types:
+  Decision:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
+steps:
+  decide:
+    prompt: "Decide on {{ $input }}"
+    returns: Decision
+    next:
+      approve: full
+      partial: part
+  full:
+    return: { outcome: full }
+  part:
+    return: { outcome: partial }

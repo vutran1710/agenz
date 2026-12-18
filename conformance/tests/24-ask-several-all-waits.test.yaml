@@ -1,0 +1,20 @@
+# need: all waits for mod, so the run pauses with mod's request pending.
+agent: ../agents/24-ask-several.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: the spring catalog
+mock:
+  people:
+    quick@admin: publish
+    everyone@admin: publish
+expect:
+  status: paused
+  pending: [everyone@mod]
+  not_ran: [done]
+then:
+  - people:
+      everyone@mod: hold
+    expect:
+      status: completed
+      output:
+        quick: publish
+        everyone: { admin: publish, mod: hold }

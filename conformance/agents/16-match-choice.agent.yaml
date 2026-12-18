@@ -1,0 +1,26 @@
+# Matching a one-of result by choice name. The picked choice's fields are then read
+# as $decide.partial.amount and $decide.reject.reason.
+name: refund-decider
+model: anthropic/claude-haiku-5-5
+
+types:
+  Decision:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
+
+steps:
+  decide:
+    prompt: "Decide on this refund request: {{ $input }}"
+    returns: Decision
+    next:
+      approve: full
+      partial: part
+      reject: deny
+  full:
+    return: { outcome: full }
+  part:
+    return: { outcome: partial, amount: $decide.partial.amount }
+  deny:
+    return: { outcome: denied, reason: $decide.reject.reason }

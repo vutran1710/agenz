@@ -1,7 +1,0 @@
-agent: ../agents/06-match-bool.agenz.yaml
-input: { amount: 250, tier: vip }
-expect:
-  status: completed
-  visited: [gate, auto_approve]
-  not_visited: [manual_review]
-  output: { decision: auto, needs_review: false }

@@ -1,0 +1,17 @@
+# expect: NonExhaustiveMatch @ steps.priority.next
+# `medium` has no case.
+name: missing-unit-choice
+model: anthropic/claude-haiku-5-5
+types:
+  Priority: one of [low, medium, high]
+steps:
+  priority:
+    prompt: "Rate the priority of {{ $input }}"
+    returns: Priority
+    next:
+      low: later
+      high: now
+  later:
+    return: { queue: later }
+  now:
+    return: { queue: now }

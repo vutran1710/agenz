@@ -1,0 +1,10 @@
+# A mocked category is checked against the step's categories like a real one.
+agent: ../agents/14-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Can I buy more seats?
+mock:
+  steps:
+    topic: sales
+expect:
+  status: failed
+  error: { kind: invalid_output, step: topic }

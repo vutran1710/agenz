@@ -1,7 +1,0 @@
-agent: ../agents/06-match-bool.agenz.yaml
-input: { amount: 250, tier: gold }
-expect:
-  status: completed
-  visited: [gate, manual_review]
-  not_visited: [auto_approve]
-  output: { decision: "manual review", needs_review: true }

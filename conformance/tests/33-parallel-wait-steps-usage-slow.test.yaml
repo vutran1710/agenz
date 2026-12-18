@@ -1,0 +1,21 @@
+# `profile` waits for crm_lookup and billing_lookup only; `usage` is still running,
+# so it is detached and reads as empty.
+agent: ../agents/33-parallel-wait-steps.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { customer_id: c1 }
+mock:
+  handlers:
+    load_customer: { id: c1 }
+  tools:
+    crm: { name: Ada }
+    billing: { plan: pro }
+    analytics: { logins: 12 }
+  delays:
+    analytics: 500ms
+expect:
+  status: completed
+  ran: [start, crm_lookup, profile]
+  output:
+    crm: { name: Ada }
+    billing: { plan: pro }
+    has_usage: false

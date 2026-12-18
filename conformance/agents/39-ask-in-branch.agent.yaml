@@ -1,0 +1,36 @@
+# An ask inside a parallel branch pauses only that branch: the other branch runs on,
+# and the step that reads the answer waits for it.
+name: launch-checklist
+model: anthropic/claude-haiku-5-5
+
+types:
+  Signoff: one of [go, hold]
+
+tools:
+  build_assets: {}
+
+ask:
+  lead: pause
+
+steps:
+  plan:
+    prompt: "Write a launch plan for {{ $input }}"
+    next: [signoff, assets]
+  signoff:
+    ask: lead
+    question: "Sign off on this launch plan? {{ $plan }}"
+    choices: Signoff
+    next: launch
+  assets:
+    tool: build_assets
+    with: { plan: $plan }
+    next: launch
+  launch:
+    match: $signoff
+    next:
+      go: announce
+      hold: postpone
+  announce:
+    return: { launched: true, assets: $assets }
+  postpone:
+    return: { launched: false }

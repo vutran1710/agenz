@@ -1,0 +1,36 @@
+# Parallel branches nest one level: the `flights` branch starts its own two branches,
+# which meet at `best_flight` before the outer branches meet at `itinerary`.
+name: trip-planner
+model: anthropic/claude-haiku-5-5
+
+tools:
+  search_flights: {}
+  quote_airline_a: {}
+  quote_airline_b: {}
+  search_hotels: {}
+
+steps:
+  trip:
+    prompt: "Extract the destination city from: {{ $input }}"
+    next: [flights, hotels]
+  flights:
+    tool: search_flights
+    with: { city: $trip }
+    next: [airline_a, airline_b]
+  airline_a:
+    tool: quote_airline_a
+    with: { flights: $flights }
+    next: best_flight
+  airline_b:
+    tool: quote_airline_b
+    with: { flights: $flights }
+    next: best_flight
+  best_flight:
+    prompt: "Pick the cheaper of {{ $airline_a }} and {{ $airline_b }}"
+    next: itinerary
+  hotels:
+    tool: search_hotels
+    with: { city: $trip }
+    next: itinerary
+  itinerary:
+    prompt: "Write an itinerary with {{ $best_flight }} and {{ $hotels }}"

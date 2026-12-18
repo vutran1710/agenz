@@ -1,0 +1,11 @@
+agent: ../agents/05-returns-shapes.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: "Order A-1 arrived broken."
+mock:
+  steps:
+    summary: Broken item
+    words: four
+expect:
+  status: failed
+  error: { kind: invalid_output, step: words }
+  not_ran: [urgent]

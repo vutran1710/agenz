@@ -1,0 +1,8 @@
+# expect: Parse @ agenz
+# There is no format-version field.
+agenz: 1
+name: versioned
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

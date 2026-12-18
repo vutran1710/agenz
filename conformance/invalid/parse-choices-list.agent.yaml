@@ -1,0 +1,12 @@
+# expect: Parse @ steps.decide.choices
+# `choices:` is a type name or yes/no, not a literal list.
+name: choices-list
+model: anthropic/claude-haiku-5-5
+ask:
+  lead: pause
+checkpoints: sqlite
+steps:
+  decide:
+    ask: lead
+    question: "What should we do with {{ $input }}?"
+    choices: [approve, reject]

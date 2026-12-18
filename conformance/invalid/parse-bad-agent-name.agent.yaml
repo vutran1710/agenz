@@ -1,0 +1,7 @@
+# expect: Parse @ name
+# `name` is lowercase letters, digits and dashes.
+name: Support Bot
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

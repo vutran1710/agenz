@@ -1,0 +1,13 @@
+# expect: UnknownName @ steps.refund.choices
+name: bad-choices-type
+model: anthropic/claude-haiku-5-5
+types:
+  Refund: one of [approve, reject]
+ask:
+  lead: pause
+checkpoints: sqlite
+steps:
+  refund:
+    ask: lead
+    question: "Refund {{ $input }}?"
+    choices: Refnd

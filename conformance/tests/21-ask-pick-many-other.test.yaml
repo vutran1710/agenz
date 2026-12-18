@@ -1,0 +1,8 @@
+agent: ../agents/21-ask-pick-many.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+mock:
+  people:
+    sections: { picked: [hiring], other: Holiday party photos }
+expect:
+  status: completed
+  output: { picked: [hiring], other: Holiday party photos }

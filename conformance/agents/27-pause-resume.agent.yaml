@@ -1,0 +1,29 @@
+# Two asks in a row, each pausing the run until `resume` answers it.
+name: offsite-planner
+model: anthropic/claude-haiku-5-5
+
+types:
+  Budget: one of [low, high]
+
+ask:
+  finance: pause
+  manager: pause
+
+steps:
+  plan:
+    prompt: "Plan a team offsite for: {{ $input }}"
+  budget:
+    ask: finance
+    question: "Which budget fits this plan? {{ $plan }}"
+    choices: Budget
+  approval:
+    ask: manager
+    question: "Approve the {{ $budget }}-budget offsite?"
+    choices: yes/no
+    next:
+      yes: book
+      no: cancelled
+  book:
+    return: { status: booked, budget: $budget }
+  cancelled:
+    return: { status: cancelled, budget: $budget }

@@ -1,0 +1,12 @@
+agent: ../agents/14-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: The app crashes when I open settings.
+mock:
+  steps:
+    topic: tech
+    tech_reply: "Please update to version 2.4, which fixes that crash."
+expect:
+  status: completed
+  ran: [topic, tech_reply]
+  not_ran: [billing_reply, handoff]
+  output: "Please update to version 2.4, which fixes that crash."

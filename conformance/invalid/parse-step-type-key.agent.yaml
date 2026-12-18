@@ -1,0 +1,8 @@
+# expect: Parse @ steps.answer.type
+# Steps have no `type:`: the action key says what a step does.
+name: typed-step
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    type: prompt
+    prompt: "Answer: {{ $input }}"

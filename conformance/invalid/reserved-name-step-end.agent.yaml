@@ -1,0 +1,8 @@
+# expect: ReservedName @ steps.end
+name: step-end
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+  end:
+    prompt: "Say goodbye."

@@ -1,0 +1,14 @@
+# Confidence 0.4 is below min_confidence 0.7, so the result is the `unsure:` category.
+agent: ../agents/14-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: hmm
+mock:
+  steps:
+    topic: billing
+  confidence:
+    topic: 0.4
+expect:
+  status: completed
+  ran: [topic, handoff]
+  not_ran: [billing_reply, tech_reply]
+  output: { handed_off: true, topic: human }

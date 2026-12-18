@@ -1,9 +1,0 @@
-agent: ../agents/38-ask-multi.agenz.yaml
-input: { cities: [Hanoi, Tokyo, Paris] }
-mock:
-  answers:
-    plan.output.route.ask: Hanoi
-    plan.output.route.ask.2: Tokyo
-expect:
-  status: completed
-  output: { route: "Hanoi -> Tokyo" }

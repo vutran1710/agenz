@@ -1,0 +1,16 @@
+# The export takes longer than the run's working time (300ms). Whether the engine
+# stops inside the step or before `summary`, the run stops and `summary` never runs.
+agent: ../agents/44-run-timeout.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: all orders
+mock:
+  tools:
+    export_data: { rows: 120 }
+  steps:
+    summary: unused
+  delays:
+    export_data: 1s
+expect:
+  status: stopped
+  stopped_by: timeout
+  not_ran: [summary]

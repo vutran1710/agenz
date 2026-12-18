@@ -1,0 +1,16 @@
+# `backup` passes its own 1s timeout and has no on_error, so the run fails.
+agent: ../agents/45-step-timeout.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: status of job 7
+mock:
+  tools:
+    primary_api: { status: done }
+    backup_api: { status: done }
+  delays:
+    primary_api: 1s
+    backup_api: 2s
+expect:
+  status: failed
+  stopped_by: timeout:backup
+  error: { kind: timeout, step: backup }
+  not_ran: [done]

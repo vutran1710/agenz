@@ -1,0 +1,13 @@
+# expect: UnboundedCycle @ steps.poll
+name: endless-poll
+model: anthropic/claude-haiku-5-5
+tools:
+  poll_job: {}
+steps:
+  poll:
+    tool: poll_job
+    with: { job: $input }
+    match: $poll.done == true
+    next:
+      yes: end
+      no: poll

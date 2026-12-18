@@ -1,0 +1,23 @@
+# expect: UnjoinedBranches @ steps.left.next
+# The inner group (left_a, left_b) first meets at `final`, the outer join; it must
+# meet before it.
+name: unjoined-nested
+model: anthropic/claude-haiku-5-5
+steps:
+  start:
+    prompt: "Split the task: {{ $input }}"
+    next: [left, right]
+  left:
+    prompt: "Left half of {{ $start }}"
+    next: [left_a, left_b]
+  left_a:
+    prompt: "First quarter of {{ $left }}"
+    next: final
+  left_b:
+    prompt: "Second quarter of {{ $left }}"
+    next: final
+  right:
+    prompt: "Right half of {{ $start }}"
+    next: final
+  final:
+    prompt: "Join {{ $left_a }}, {{ $left_b }} and {{ $right }}"

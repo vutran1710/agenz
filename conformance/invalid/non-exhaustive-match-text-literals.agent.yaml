@@ -1,0 +1,14 @@
+# expect: NonExhaustiveMatch @ steps.plan.next
+# A text result can be anything: literal cases need a `_`.
+name: missing-fallback
+model: anthropic/claude-haiku-5-5
+steps:
+  plan:
+    prompt: "Which plan does this customer mention? {{ $input }}"
+    next:
+      "gold": gold_perks
+      "silver": silver_perks
+  gold_perks:
+    return: { perks: [lounge] }
+  silver_perks:
+    return: { perks: [] }

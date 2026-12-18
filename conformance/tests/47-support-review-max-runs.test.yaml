@@ -1,0 +1,21 @@
+# The review never passes: a fourth `reply` would pass max_runs, so the run goes to
+# on_max (`log`).
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: hello?
+context: { customer_id: c3 }
+mock:
+  steps:
+    topic: other
+    reply: Reply.
+    review: { ok: false, notes: rewrite it }
+  handlers:
+    log_conversation: { logged: true }
+expect:
+  status: completed
+  stopped_by: null
+  runs: { topic: 1, reply: 3, review: 3, log: 1, done: 1 }
+  steps: 9
+  output:
+    reply: Reply.
+    topic: other

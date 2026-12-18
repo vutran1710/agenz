@@ -1,0 +1,33 @@
+# The editor asks for a revision, then approves the second draft. The same ask key,
+# `editor`, is asked again after the first answer was used.
+agent: ../agents/48-research-report
+env: { OPENROUTER_API_KEY: test, ANTHROPIC_API_KEY: test, SLACK_BOT_TOKEN: xoxb-test }
+input: Heat pumps in cold climates
+mock:
+  steps:
+    plan: { questions: ["How efficient are they in deep cold?"] }
+    research: [{ question: "How efficient are they in deep cold?", answer: Above 2 at -20 C., urls: ["https://a.example/cop"] }]
+    fact_check: { ok: true, gaps: [] }
+    style_check: { ok: true, notes: "" }
+  sequences:
+    draft: [Report v1, Report v2]
+  tools:
+    publish: { url: "https://cms.example/reports/5" }
+expect:
+  status: paused
+  pending: [editor]
+  ran: [plan, research, draft, review]
+  not_ran: [publish]
+then:
+  - people:
+      editor: { revise: { notes: Add a cost table. } }
+    expect:
+      status: paused
+      pending: [editor]
+      runs: { draft: 2 }
+  - people:
+      editor: approve
+    expect:
+      status: completed
+      runs: { draft: 2, research: 1 }
+      output: { status: published, url: "https://cms.example/reports/5" }

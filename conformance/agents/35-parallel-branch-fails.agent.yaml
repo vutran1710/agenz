@@ -1,0 +1,23 @@
+# A branch that fails makes the step waiting on its result fail with the same error;
+# that step has no on_error, so the run fails.
+name: billing-lookup
+model: anthropic/claude-haiku-5-5
+
+tools:
+  lookup_invoice: {}
+  search_docs: {}
+
+steps:
+  question:
+    prompt: "Restate the billing question: {{ $input }}"
+    next: [invoice, history]
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    next: reply
+  history:
+    tool: search_docs
+    with: { query: "refunds for {{ $context.customer_id }}" }
+    next: reply
+  reply:
+    prompt: "Answer {{ $question }} using invoice {{ $invoice }} and history {{ $history }}"

@@ -1,0 +1,34 @@
+# expect: NestingTooDeep @ steps.left_a.next
+# A branch of a branch forks again.
+name: too-deep
+model: anthropic/claude-haiku-5-5
+steps:
+  start:
+    prompt: "Split the task: {{ $input }}"
+    next: [left, right]
+  left:
+    prompt: "Left half of {{ $start }}"
+    next: [left_a, left_b]
+  left_a:
+    prompt: "First quarter of {{ $left }}"
+    next: [deep_x, deep_y]
+  deep_x:
+    prompt: "Part x of {{ $left_a }}"
+    next: deep_join
+  deep_y:
+    prompt: "Part y of {{ $left_a }}"
+    next: deep_join
+  deep_join:
+    prompt: "Join {{ $deep_x }} and {{ $deep_y }}"
+    next: left_join
+  left_b:
+    prompt: "Second quarter of {{ $left }}"
+    next: left_join
+  left_join:
+    prompt: "Join {{ $deep_join }} and {{ $left_b }}"
+    next: final
+  right:
+    prompt: "Right half of {{ $start }}"
+    next: final
+  final:
+    prompt: "Join {{ $left_join }} and {{ $right }}"

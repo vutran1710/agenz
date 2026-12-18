@@ -1,0 +1,12 @@
+# expect: UnknownStep @ steps.lookup.on_error
+name: bad-on-error
+model: anthropic/claude-haiku-5-5
+tools:
+  search: {}
+steps:
+  lookup:
+    tool: search
+    with: { q: $input }
+    on_error: fallback
+  reply:
+    prompt: "Answer {{ $input }} using {{ $lookup }}"

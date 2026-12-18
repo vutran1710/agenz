@@ -1,0 +1,11 @@
+# expect: UnreachableStep @ steps.extra
+# A warning only: `done` ends the run, so `extra` never runs.
+name: after-return
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+  done:
+    return: { answer: $answer }
+  extra:
+    prompt: "Add a footnote to {{ $answer }}"

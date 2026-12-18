@@ -1,0 +1,39 @@
+# One step per result shape: text (the default), number, yes/no, list of text, a
+# one-of type, and a record type with a list of records and an optional field.
+name: ticket-facts
+model: anthropic/claude-haiku-5-5
+
+types:
+  Priority: one of [low, medium, high]
+  Order: { id: text, total: number }
+  Customer:
+    name: text
+    orders: list of Order
+    vip: yes/no?
+
+steps:
+  summary:
+    prompt: "Summarize this ticket in one line: {{ $input }}"
+  words:
+    prompt: "How many words are in this ticket? {{ $input }}"
+    returns: number
+  urgent:
+    prompt: "Is this ticket urgent? {{ $input }}"
+    returns: yes/no
+  labels:
+    prompt: "Label this ticket: {{ $input }}"
+    returns: list of text
+  priority:
+    prompt: "Rate the priority of this ticket: {{ $input }}"
+    returns: Priority
+  customer:
+    prompt: "Who wrote this ticket, and which orders do they mention? {{ $input }}"
+    returns: Customer
+  done:
+    return:
+      summary: $summary
+      words: $words
+      urgent: $urgent
+      labels: $labels
+      priority: $priority
+      customer: $customer

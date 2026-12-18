@@ -1,0 +1,16 @@
+# Without `unsure:`, a low-confidence result becomes the last case, `other`.
+agent: ../agents/15-classify-default-unsure.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Ola, preciso de ajuda.
+mock:
+  steps:
+    language: spanish
+    reply_en: "Hello! How can we help?"
+  confidence:
+    language: 0.5
+expect:
+  status: completed
+  ran: [language, reply_en]
+  not_ran: [reply_es]
+  state:
+    language: other

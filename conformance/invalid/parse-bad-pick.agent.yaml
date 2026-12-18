@@ -1,0 +1,15 @@
+# expect: Parse @ steps.sections.pick
+# `pick:` is `one` or `many`.
+name: bad-pick
+model: anthropic/claude-haiku-5-5
+types:
+  Section: one of [product, hiring, events]
+ask:
+  editor: pause
+checkpoints: sqlite
+steps:
+  sections:
+    ask: editor
+    question: "Which sections?"
+    choices: Section
+    pick: several

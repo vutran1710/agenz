@@ -1,0 +1,14 @@
+# Confidence equal to min_confidence is not below it.
+agent: ../agents/14-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Is my invoice paid?
+mock:
+  steps:
+    topic: billing
+    billing_reply: "Yes, it was paid on March 3."
+  confidence:
+    topic: 0.7
+expect:
+  status: completed
+  ran: [topic, billing_reply]
+  not_ran: [handoff]
