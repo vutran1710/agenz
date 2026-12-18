@@ -1,0 +1,8 @@
+# expect: InvalidName @ state.Notes
+name: t
+model: anthropic/claude-haiku-5-5
+state:
+  Notes: list of text
+steps:
+  a:
+    prompt: Hi

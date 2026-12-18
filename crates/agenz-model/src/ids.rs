@@ -177,6 +177,45 @@ pub fn is_ident(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// The most words and characters a declared name may have.
+pub const NAME_MAX_WORDS: usize = 3;
+pub const NAME_MAX_CHARS: usize = 24;
+
+/// Why `s` is not a valid declared name (a step, field, choice, category, tool or
+/// person), or `None`: `snake_case`, starting with a letter, at most 3 words and 24
+/// characters.
+pub fn name_problem(s: &str) -> Option<String> {
+    let snake = s.split('_').all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+        && s.starts_with(|c: char| c.is_ascii_lowercase());
+    if !snake {
+        return Some(
+            "is not snake_case: lowercase letters and digits, words joined by `_`, starting with a letter".into(),
+        );
+    }
+    limits(s.split('_').count(), s.len(), "a name")
+}
+
+/// Why `s` is not a valid type name, or `None`: PascalCase, at most 3 words and 24
+/// characters.
+pub fn type_name_problem(s: &str) -> Option<String> {
+    let pascal = s.starts_with(|c: char| c.is_ascii_uppercase()) && s.chars().all(|c| c.is_ascii_alphanumeric());
+    if !pascal {
+        return Some("is not PascalCase: letters and digits, starting with a capital".into());
+    }
+    limits(s.chars().filter(char::is_ascii_uppercase).count(), s.len(), "a type name")
+}
+
+fn limits(words: usize, chars: usize, what: &str) -> Option<String> {
+    let rule = format!("{what} is at most {NAME_MAX_WORDS} words and {NAME_MAX_CHARS} characters");
+    if words > NAME_MAX_WORDS {
+        Some(format!("is {words} words; {rule}"))
+    } else if chars > NAME_MAX_CHARS {
+        Some(format!("is {chars} characters; {rule}"))
+    } else {
+        None
+    }
+}
+
 /// Whether `s` is a valid agent name: `[a-z0-9-]+`.
 pub fn is_agent_name(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -186,6 +225,35 @@ pub fn is_agent_name(s: &str) -> bool {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::one_word("topic", None)]
+    #[case::three_words("out_of_stock", None)]
+    #[case::at_24_chars("abcdefghij_klmnopqrst_uv", None)]
+    #[case::four_words("not_my_order_today", Some("is 4 words; a name is at most 3 words and 24 characters"))]
+    #[case::too_long(
+        "abcdefghijklmnopqrstuvwxy",
+        Some("is 25 characters; a name is at most 3 words and 24 characters")
+    )]
+    #[case::uppercase("Topic", Some(NOT_SNAKE))]
+    #[case::leading_underscore("_x", Some(NOT_SNAKE))]
+    #[case::double_underscore("a__b", Some(NOT_SNAKE))]
+    #[case::dash("bill-leader", Some(NOT_SNAKE))]
+    fn name_rule(#[case] name: &str, #[case] problem: Option<&str>) {
+        assert_eq!(name_problem(name).as_deref(), problem);
+    }
+
+    const NOT_SNAKE: &str =
+        "is not snake_case: lowercase letters and digits, words joined by `_`, starting with a letter";
+
+    #[rstest]
+    #[case::pascal("RefundRequest", None)]
+    #[case::single_letter("L", None)]
+    #[case::four_words("RefundRequestForOrder", Some("is 4 words; a type name is at most 3 words and 24 characters"))]
+    #[case::snake("refund_request", Some("is not PascalCase: letters and digits, starting with a capital"))]
+    fn type_name_rule(#[case] name: &str, #[case] problem: Option<&str>) {
+        assert_eq!(type_name_problem(name).as_deref(), problem);
+    }
 
     #[test]
     fn run_id_roundtrip() {

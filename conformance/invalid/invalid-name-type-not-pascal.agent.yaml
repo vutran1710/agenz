@@ -1,0 +1,8 @@
+# expect: InvalidName @ types.order_ref
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  order_ref: { order_id: text }
+steps:
+  a:
+    prompt: Hi

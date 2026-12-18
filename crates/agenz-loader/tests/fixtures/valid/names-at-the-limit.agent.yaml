@@ -1,0 +1,15 @@
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  RefundRequestNow: { order_id_number: text }
+  Decision: one of [approve_this_one, reject]
+ask:
+  bill_leader_now: pause
+tools:
+  lookup_the_orders: {}
+steps:
+  abcdefghij_klmnopqrst_uv:
+    prompt: Hi
+    returns: RefundRequestNow
+  b:
+    tool: lookup_the_orders

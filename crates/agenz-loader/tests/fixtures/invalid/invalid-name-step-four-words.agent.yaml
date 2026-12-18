@@ -1,0 +1,6 @@
+# expect: InvalidName @ steps.look_up_the_order
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  look_up_the_order:
+    prompt: Hi

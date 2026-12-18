@@ -1,0 +1,9 @@
+# expect: InvalidName @ types.OrderRef.OrderId
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  OrderRef: { OrderId: text }
+steps:
+  a:
+    prompt: Hi
+    returns: OrderRef

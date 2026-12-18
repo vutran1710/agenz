@@ -1,0 +1,11 @@
+# expect: InvalidName @ steps.topic.next.refund_unless_more_please
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    classify: $input
+    next:
+      refund_unless_more_please: a
+      other: a
+  a:
+    prompt: Hi

@@ -1,0 +1,8 @@
+# expect: InvalidName @ tools.lookupordersandinvoicesnow
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  lookupordersandinvoicesnow: {}
+steps:
+  a:
+    tool: lookupordersandinvoicesnow

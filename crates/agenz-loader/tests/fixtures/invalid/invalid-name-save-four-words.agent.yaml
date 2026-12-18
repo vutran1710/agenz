@@ -1,0 +1,7 @@
+# expect: InvalidName @ steps.a.save
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: Hi
+    save: the_first_draft_text

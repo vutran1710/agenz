@@ -45,6 +45,8 @@ pub enum DiagCode {
     UnknownName,
     /// No step or field named `input`, `context`, `run`, `env`, `result` or `end`.
     ReservedName,
+    /// Declared names are `snake_case` (types PascalCase), at most 3 words and 24 characters.
+    InvalidName,
     /// Steps and prompt `tools:` use only tools in `tools:`.
     UnknownTool,
     /// `ask:` and `confirm:` use only people in `ask:` (or the implicit `user`).
@@ -124,6 +126,7 @@ impl DiagCode {
             DiagCode::PausableWithMemoryStore => "PausableWithMemoryStore",
             DiagCode::UnknownModelCaps => "UnknownModelCaps",
             DiagCode::UnusedPromptFile => "UnusedPromptFile",
+            DiagCode::InvalidName => "InvalidName",
         }
     }
 
@@ -137,6 +140,7 @@ impl DiagCode {
             UnknownStep,
             UnknownName,
             ReservedName,
+            InvalidName,
             UnknownTool,
             UnknownPerson,
             NonExhaustiveMatch,

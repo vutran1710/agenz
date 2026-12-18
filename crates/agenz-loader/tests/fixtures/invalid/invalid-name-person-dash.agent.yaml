@@ -1,0 +1,8 @@
+# expect: InvalidName @ ask.bill-leader
+name: t
+model: anthropic/claude-haiku-5-5
+ask:
+  bill-leader: pause
+steps:
+  a:
+    prompt: Hi

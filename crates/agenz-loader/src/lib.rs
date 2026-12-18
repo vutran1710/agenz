@@ -9,6 +9,7 @@ mod diags;
 mod env;
 mod graph;
 pub mod mermaid;
+mod names;
 mod prompts;
 mod steps;
 mod types;
@@ -233,6 +234,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
     };
 
     let mut types = types::types_block(root.get("types"), d);
+    names::check_names(&root, &types, d);
     let people = decls::people(root.get("ask"), opts, d);
     let mut gateways = decls::gateways(root.get("gateways"), opts, d);
     let models = decls::models(&root, &mut gateways, opts, d);

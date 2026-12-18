@@ -1,0 +1,9 @@
+# expect: InvalidName @ types.Decision.refund_the_whole_order
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Decision: one of [refund_the_whole_order, reject]
+steps:
+  a:
+    prompt: Hi
+    returns: Decision
