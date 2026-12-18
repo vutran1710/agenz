@@ -30,7 +30,7 @@
       <div class="hero-text">
         <h1>Agents you can read end to end.</h1>
         <div>
-          <p class="lede">An Agenz agent is a YAML file: its steps, the branches between them, a limit on every loop, and the questions it may put to a person. Agenz runs that file inside your Python, Node or Rust application. The model chooses only where the file gives it a choice.</p>
+          <p class="lede">An Agenz agent is a YAML file: its steps, the branches between them, a limit on every loop, and the questions it may put to a person. Agenz runs it inside your Python, Node or Rust app, and the model chooses only where the file lets it.</p>
 
           <div class="install" data-tabs>
             <div class="tabs" role="tablist" aria-label="Install">
@@ -89,19 +89,23 @@
           </div>
         </div>
         <figcaption id="demo-cap">
-          <span>The <code>refund-desk</code> agent shown below, slowed down. Every event is recorded from a real run of it, with its tools and model replaced by stand-ins.</span>
+          <span>The <code>refund-desk</code> agent below, slowed down. Every event is recorded from a real run, with its tools and model replaced by stand-ins.</span>
           <button class="replay" type="button" hidden>Run it again</button>
         </figcaption>
       </figure>
     </section>
 
-    <section class="file" aria-labelledby="file-h">
-      <h2 id="file-h">The file is the whole map</h2>
-      <p>Each step goes only where its <code>next</code> or <code>cases</code> point. Nothing else can move a run, so the route map at the top of this page is drawn from the file alone, and <code>agenz graph</code> draws it for any agent.</p>
-      <div class="file-pair">
-        <div>
-          <p class="filename">refund-desk.agenz.yaml, its steps</p>
-<pre><code><span class="k">entry</span>: lookup
+    <section class="code-section" aria-labelledby="code-h">
+      <h2 id="code-h">The file, and the code that runs it</h2>
+      <p>The demo above runs these steps. A run moves only along <code>next</code> and <code>cases</code>, and <code>ask(...)</code> pauses it until a person answers. Your code provides the tools and starts runs. <a href="https://github.com/vutran1710/agenz/blob/main/examples/web/agents/refund-desk.agenz.yaml">The whole file</a> also declares inputs, state types, tools and limits.</p>
+      <div class="code" data-tabs>
+        <div class="tabs" role="tablist" aria-label="The agent file and the code that runs it">
+          <button role="tab" id="t-e-yaml" aria-controls="p-e-yaml" aria-selected="true">Agent file</button>
+          <button role="tab" id="t-e-py" aria-controls="p-e-py" aria-selected="false" tabindex="-1">Python</button>
+          <button role="tab" id="t-e-ts" aria-controls="p-e-ts" aria-selected="false" tabindex="-1">TypeScript</button>
+          <button role="tab" id="t-e-rs" aria-controls="p-e-rs" aria-selected="false" tabindex="-1">Rust</button>
+        </div>
+<pre role="tabpanel" id="p-e-yaml" class="yaml" aria-labelledby="t-e-yaml"><code><span class="k">entry</span>: lookup
 <span class="k">steps</span>:
   <span class="k">lookup</span>:
     <span class="k">type</span>: tool
@@ -122,67 +126,17 @@
     <span class="k">type</span>: match
     <span class="k">on</span>: <span class="s">'ask("Refund {{ $order.amount }} USD for order {{ $input.order_id }}?", Decision, timeout: 1h)'</span>
     <span class="k">output</span>: $decision
-    <span class="k">cases</span>:
-      <span class="k">Approve</span>: refund
-      <span class="k">Reject</span>: rejected
+    <span class="k">cases</span>: { <span class="k">Approve</span>: refund, <span class="k">Reject</span>: rejected }
   <span class="k">refund</span>:
     <span class="k">type</span>: tool
     <span class="k">tool</span>: issue_refund
     <span class="k">input</span>: { <span class="k">order_id</span>: $input.order_id, <span class="k">amount</span>: $order.amount }
     <span class="k">next</span>: approved
-  <span class="k">approved</span>:
-    <span class="k">type</span>: end
-    <span class="k">output</span>: { <span class="k">reply</span>: $draft, <span class="k">refunded</span>: true }
+  <span class="k">approved</span>: { <span class="k">type</span>: end, <span class="k">output</span>: { <span class="k">reply</span>: $draft, <span class="k">refunded</span>: true } }
   <span class="k">rejected</span>:
     <span class="k">type</span>: end
     <span class="k">output</span>: { <span class="k">reply</span>: <span class="s">'"Sorry, no refund: " + $decision.reason'</span>, <span class="k">refunded</span>: false }</code></pre>
-        </div>
-        <ul class="notes">
-          <li><code>entry</code> is where every run starts.</li>
-          <li><code>next</code> and <code>cases</code> are the only edges. A <code>match</code> on a model&#8217;s or a person&#8217;s answer picks one of the cases you listed, never a step you did not.</li>
-          <li><code>ask(...)</code> with the type <code>Decision</code> puts a typed question to a person. The answer is checked against the type before the run moves on.</li>
-          <li><code>end</code> steps say what a run returns. Both endings here return the same output type.</li>
-          <li>The rest of the file declares the inputs, the state and its types, the tools the host provides, and the limits. <a href="https://github.com/vutran1710/agenz/blob/main/examples/web/agents/refund-desk.agenz.yaml">Read the whole file</a>.</li>
-        </ul>
-      </div>
-    </section>
-
-    <section class="declares" aria-labelledby="declares-h">
-      <h2 id="declares-h">What the file holds</h2>
-      <dl>
-        <div>
-          <dt>Steps and the edges between them</dt>
-          <dd><code>llm</code>, <code>classify</code>, <code>match</code>, <code>tool</code>, <code>custom</code>, <code>parallel</code>, <code>map</code> and <code>end</code>. Control moves only along the edges you wrote, and a cycle without a visit limit fails to load.</dd>
-        </div>
-        <div>
-          <dt>Typed state</dt>
-          <dd>Every field has a type and a reducer, so writes from parallel branches merge the same way every time, and a merge that could not is rejected when the file loads.</dd>
-        </div>
-        <div>
-          <dt>Questions for people</dt>
-          <dd><code>ask("Refund 40 USD?", Decision)</code> pauses the run, saves a checkpoint and returns. Resume it with the answer later, from this process or another one.</dd>
-        </div>
-        <div>
-          <dt>Limits</dt>
-          <dd>Steps per run, visits per step, and run and step timeouts, each with a declared outcome when it is reached.</dd>
-        </div>
-        <div>
-          <dt>Models</dt>
-          <dd>OpenAI-compatible APIs, Anthropic, OpenRouter and Cloudflare AI Gateway built in, with retries and fallbacks, or a function you provide.</dd>
-        </div>
-      </dl>
-    </section>
-
-    <section class="embed" aria-labelledby="embed-h">
-      <h2 id="embed-h">Run it inside your app</h2>
-      <p>Load the file, register the tools it names, and run it. The same engine sits under every language, so an agent behaves the same in each.</p>
-      <div class="code" data-tabs>
-        <div class="tabs" role="tablist" aria-label="Language">
-          <button role="tab" id="t-e-py" aria-controls="p-e-py" aria-selected="true">Python</button>
-          <button role="tab" id="t-e-ts" aria-controls="p-e-ts" aria-selected="false" tabindex="-1">TypeScript</button>
-          <button role="tab" id="t-e-rs" aria-controls="p-e-rs" aria-selected="false" tabindex="-1">Rust</button>
-        </div>
-<pre role="tabpanel" id="p-e-py" aria-labelledby="t-e-py"><code>import agenz
+<pre role="tabpanel" id="p-e-py" aria-labelledby="t-e-py" hidden><code>import agenz
 
 desk = agenz.agent(
     "refund-desk.agenz.yaml",
@@ -190,14 +144,15 @@ desk = agenz.agent(
 )
 
 @desk.tool("lookup_order")
-async def lookup_order(order_id: str) -> dict:
+async def lookup_order(order_id: str) -&gt; dict:
     return await orders.get(order_id)
 # ...and issue_refund and the model, the same way
 
 result = await desk.run(order_id="A-1", message="I was charged twice")
 if result.status == "paused":
-    # later, in any worker that opens the same store
-    result = await desk.resume(result.run_id, {"decide.on.ask": "Approve"})</code></pre>
+    # later, in any process on the same store
+    answers = {"decide.on.ask": "Approve"}
+    result = await desk.resume(result.run_id, answers)</code></pre>
 <pre role="tabpanel" id="p-e-ts" aria-labelledby="t-e-ts" hidden><code>import { agent } from "agenz";
 
 const desk = await agent("refund-desk.agenz.yaml", {
@@ -209,74 +164,39 @@ desk.tool("lookup_order", ({ order_id }) =&gt; orders.get(order_id));
 
 let result = await desk.run({ order_id: "A-1", message: "I was charged twice" });
 if (result.status === "paused") {
-  // later, in any worker that opens the same store
-  result = await desk.resume(result.runId, { "decide.on.ask": "Approve" });
+  // later, in any process on the same store
+  const answers = { "decide.on.ask": "Approve" };
+  result = await desk.resume(result.runId, answers);
 }</code></pre>
 <pre role="tabpanel" id="p-e-rs" aria-labelledby="t-e-rs" hidden><code>use agenz::{Agent, Checkpoints};
 use serde_json::json;
 
 let desk = Agent::from_file("refund-desk.agenz.yaml")
     .checkpoints(Checkpoints::Uri("sqlite:///var/lib/app/runs.db".into()))
-    .tool("lookup_order", |input, _cx| async move { orders::get(&amp;input["order_id"]).await })
+    .tool("lookup_order", |input, _cx| async move {
+        orders::get(&amp;input["order_id"]).await
+    })
     // ...and issue_refund and the model, the same way
     .build()?;
 
 let result = desk.run(json!({ "order_id": "A-1", "message": "I was charged twice" })).await?;
-// later, in any worker that opens the same store
+// later, in any process on the same store
 let done = desk.resume(result.run_id, answers).await?;</code></pre>
       </div>
-      <p>With the sqlite store, any number of processes share runs. One starts a run, another resumes it, and when two try to resume the same pause, exactly one does. The repository has a working app for each stack:</p>
-      <ul class="apps">
-        <li><a href="docs/web-fastapi.html">FastAPI</a>, with three uvicorn workers and runs started in separate processes</li>
-        <li><a href="docs/web-nextjs.html">Next.js</a>, with the agent in a worker process next to the server</li>
-        <li><a href="docs/web-axum.html">axum</a>, with several server processes on one database</li>
-      </ul>
+      <p class="aside">With the sqlite store, any number of processes share runs, and when two resume the same pause, exactly one does. Working apps: <a href="docs/web-fastapi.html">FastAPI</a> with several workers, <a href="docs/web-nextjs.html">Next.js</a> with a worker process, and <a href="docs/web-axum.html">axum</a>.</p>
     </section>
 
-    <section class="test" aria-labelledby="test-h">
-      <h2 id="test-h">Test it without calling a model</h2>
-      <p>Test files mock model replies, tool results and answers, then check the route the run took and what it returned. <code>agenz test</code> runs them in parallel, on a virtual clock, so timeouts are exact.</p>
-      <div class="pair">
-<pre><code><span class="k">agent</span>: ../agents/refund-desk.agenz.yaml
-<span class="k">input</span>: { <span class="k">order_id</span>: A-2, <span class="k">message</span>: <span class="s">"Refund please"</span> }
-<span class="k">mock</span>:
-  <span class="k">steps</span>: { <span class="k">draft</span>: <span class="s">"Let me check."</span> }
-  <span class="k">tools</span>:
-    <span class="k">lookup_order</span>: { <span class="k">status</span>: shipped, <span class="k">amount</span>: 99 }
-  <span class="k">answers</span>:
-    <span class="k">decide.on.ask</span>: { <span class="k">Reject</span>: { <span class="k">reason</span>: <span class="s">"already shipped"</span> } }
-<span class="k">expect</span>:
-  <span class="k">status</span>: completed
-  <span class="k">not_visited</span>: [refund]</code></pre>
-<pre class="terminal"><code>$ agenz test tests/
-ok   approve
-ok   reject
-
-2 tests: 2 passed, 0 failed, 0 skipped in 0.02s</code></pre>
-      </div>
-    </section>
-
-    <section class="serve" aria-labelledby="serve-h">
-      <h2 id="serve-h">Or serve it</h2>
-      <p><code>agenz serve</code> puts a directory of agents behind HTTP: REST with server-sent events, AG-UI for chat front ends, and A2A for other agents. Tools become HTTP calls or MCP servers from configuration, and runs pause and resume through webhooks.</p>
-<pre><code>$ agenz serve --config server.agenz.yaml
-
-$ curl localhost:8080/v1/agents/refund-desk/runs?stream=true \
-    -H "authorization: Bearer $KEY" \
-    -d '{"input": {"order_id": "A-1", "message": "I was charged twice"}}'</code></pre>
-    </section>
-
-    <section class="docs-index" aria-labelledby="docs-h">
-      <h2 id="docs-h">Documentation</h2>
+    <nav class="next" aria-labelledby="next-h">
+      <h2 id="next-h">Documentation</h2>
       <ul>
-        <li><a href="docs/">Overview</a>: the command line, embedding, and how the repository is laid out</li>
-        <li><a href="docs/agent-file.html">Agent file reference</a>: the full v1 specification</li>
-        <li><a href="docs/python.html">Python</a> and <a href="docs/node.html">Node.js</a> APIs</li>
-        <li><a href="docs/test-format.html">Test file format</a></li>
-        <li><a href="docs/protocols.html">Server and protocols</a>: REST and SSE, AG-UI, A2A, model gateways, MCP</li>
-        <li><a href="docs/decisions.html">Design decisions</a> made while building v1</li>
+        <li><a href="docs/agent-file.html">Agent file reference</a></li>
+        <li><a href="docs/python.html">Python</a></li>
+        <li><a href="docs/node.html">Node.js</a></li>
+        <li><a href="docs/test-format.html">Testing with mocks</a></li>
+        <li><a href="docs/protocols.html">Serving over HTTP</a></li>
+        <li><a href="docs/">All docs</a></li>
       </ul>
-    </section>
+    </nav>
   </main>
 
   <footer class="foot">

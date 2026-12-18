@@ -315,21 +315,8 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
 }
 .replay:hover { border-color: var(--blue); }
 
-/* The file */
-.filename { margin: 0 0 0.5rem; font: 600 0.8rem/1 var(--mono); color: var(--slate); }
-.file-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 1.5rem 3rem;
-  margin-top: 1.75rem;
-  align-items: start;
-}
-.file-pair pre { font-size: 0.74rem; }
-.notes { margin: 1.6rem 0 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
-.notes li { padding: 0.8rem 0; border-bottom: 1px solid var(--rule); }
-
-/* Sections */
-main > section:not(.hero) { padding: 3.5rem 0 0.5rem; }
+/* Below the demo: the file and the code that runs it, then the docs */
+.code-section, .next { padding-top: 4rem; }
 main h2 {
   margin: 0 0 1rem;
   font-size: 1.9rem;
@@ -337,33 +324,17 @@ main h2 {
   line-height: 1.15;
   letter-spacing: -0.02em;
 }
-main section > p, .apps { max-width: var(--measure); }
-main section > pre { max-width: 46rem; }
+main section > p { max-width: var(--measure); }
+.code { margin-top: 1.5rem; }
+.code pre { font-size: 0.74rem; }
+.aside { max-width: var(--measure); margin: 1rem 0 0; font-size: 0.9rem; color: var(--slate); }
 
-.declares dl { margin: 0; border-top: 1px solid var(--rule); }
-.declares dl > div {
-  display: grid;
-  grid-template-columns: 15rem minmax(0, var(--measure));
-  gap: 0.5rem 2.5rem;
-  padding: 1.1rem 0;
-  border-bottom: 1px solid var(--rule);
-}
-.declares dt { font-weight: 800; line-height: 1.4; }
-.declares dd { margin: 0; }
-
-.code { max-width: 46rem; margin: 1.5rem 0; }
-.apps { padding-left: 1.2rem; }
-.apps li { margin: 0.35rem 0; }
-
-.pair { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.25rem; margin-top: 1.5rem; align-items: start; }
-.terminal { background: var(--ink); color: #e8edf3; }
-
-.docs-index ul { padding-left: 1.2rem; max-width: var(--measure); }
-.docs-index li { margin: 0.4rem 0; }
+.next h2 { font-size: 1.1rem; margin-bottom: 0.6rem; }
+.next ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; margin: 0; padding: 0; list-style: none; font-weight: 600; }
 
 .foot {
   max-width: 72rem;
-  margin: 4rem auto 0;
+  margin: 3.5rem auto 0;
   padding: 1.5rem var(--gutter) 3rem;
   border-top: 1px solid var(--rule);
   color: var(--slate);
@@ -415,10 +386,6 @@ main section > pre { max-width: 46rem; }
   .route-map { order: 2; }
   .app-pane { order: 3; min-height: 21rem; }
   .events { order: 4; margin: 0; height: 14rem; }
-  .file-pair { grid-template-columns: minmax(0, 1fr); }
-  .notes { margin-top: 0; }
-  .declares dl > div { grid-template-columns: minmax(0, 1fr); }
-  .pair { grid-template-columns: minmax(0, 1fr); }
   .docs { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .docs-nav { position: static; border-bottom: 1px solid var(--rule); padding-bottom: 1rem; }
   .docs-nav ul { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
@@ -432,7 +399,7 @@ main section > pre { max-width: 46rem; }
   .route-map text.kind, .route-map .branch-label { font-size: 20px; }
   .events li { grid-template-columns: minmax(0, 1fr); }
   .events li + li { margin-top: 0.3rem; }
-  .file-pair pre { font-size: 0.66rem; }
+  .code pre { font-size: 0.66rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
