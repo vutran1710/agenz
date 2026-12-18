@@ -31,7 +31,6 @@ steered from the agent file.
 - Ready-made types defined by apps or plugins. Only Agenz ships them.
 - A `judge` type (its criteria would be instruction text). Authors use a prompt step that returns
   `{ ok, reason }`.
-- Translating the fixed questions people are asked. They are English in 0.2.0.
 - Non-model classifiers (embeddings, rules): still the spec's open question 4.
 - `agenz migrate` rules for the removed `classify:` action. Old files fail to load with a message
   that says what to write instead.
@@ -108,6 +107,7 @@ steps:
 | `from:` | classify, extract, guard, summarize | The one value the step works on: a single `$` reference, no template. Non-text values are given to the model as compact JSON. | `$input` |
 | `using:` | reply | The facts the reply may use: a `$` reference or a list of them | none |
 | `ask:` | classify, extract | Who is asked when the step is stuck: a declared person (or `user` when the agent declares none) | nobody: classify takes its last case, extract fails |
+| `language:` | classify, extract | The language of the question and choice labels a person sees: a code such as `vi`, `fr`, `pt-BR` | English |
 | `model:` | all | A name from `models:`, as on a prompt step | the agent's model |
 | `min_confidence:` | classify | Below this, the model counts as unsure | `0.6` |
 | `returns:` | extract (required) | The record type to fill | — |
@@ -189,6 +189,10 @@ in 0.2.0: categories are names only (descriptions and `unsure:` are gone), and i
   value (`from: $ticket.body`, or `ask: billing_lead`), and the engine can't know who did. So the
   question always quotes the value under the fixed text. This needs no new request field.
   *(My call.)*
+- **Language.** With `language:`, one model call translates the fixed question and the choice
+  labels before the first ask. It is kept in the step's progress, so later asks and resumes reuse
+  it. Answer values stay the category names, and the quoted value is shown as written. Mocked tests
+  skip the call and use English. *(Owner asked for it; the mechanics are my call.)*
 - **Asks** use the existing machinery: the request names the step, `to:` is the `ask:` person,
   and `kind` is `ask`. For the first ask in a step run, the key is the step name (`topic`); for
   later ones, the builder picks a scheme consistent with existing keys (`<step>.confirm.<n>`).
