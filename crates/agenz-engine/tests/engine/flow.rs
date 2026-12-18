@@ -76,7 +76,7 @@ fn failed(agent: Agent, mocks: Mocks, steps: &'static [&'static str], kind: Erro
         S::ret("u", lit(json!("U"))),
         S::ret("o", lit(json!("O"))),
     ]),
-    Mocks::new().on("kind", MockReply { confidence: Some(0.5), ..MockReply::value(json!("refund")) }),
+    Mocks::new().on("kind", MockReply { confidence: vec![0.5], ..MockReply::value(json!("refund")) }),
     &["kind", "u"], json!("U")))]
 #[case::cases_on_a_value(ok(
     Agent::new(vec![

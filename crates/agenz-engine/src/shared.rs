@@ -112,6 +112,28 @@ pub(crate) struct Progress {
     /// A prompt step's conversation, kept across confirmations that paused it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptProgress>,
+    /// A ready-made step's work so far, kept across the asks that paused it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<ReadyProgress>,
+}
+
+/// What a ready-made step learned before it paused, so a resumed step repeats no
+/// model call.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ReadyProgress {
+    /// Model calls made (the next call's index, for mocks).
+    pub calls: u32,
+    /// Classify: questions asked so far.
+    pub asks: u32,
+    /// Extract: the record filled so far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Value>,
+    /// Extract: questions asked so far, per field.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub field_asks: IndexMap<String, u32>,
+    /// With `language:`: `{"question", "labels"}` in that language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated: Option<Value>,
 }
 
 impl Progress {

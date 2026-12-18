@@ -1,0 +1,11 @@
+agent: ../agents/50-ready-guard.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Where is my order?
+mock:
+  steps:
+    screen: safe
+    answer: It ships tomorrow.
+expect:
+  status: completed
+  ran: [screen, answer]
+  output: It ships tomorrow.

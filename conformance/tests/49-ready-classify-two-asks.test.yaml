@@ -1,0 +1,14 @@
+# Still unsure after two asks: the result is the last case.
+agent: ../agents/49-ready-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: hmm
+mock:
+  steps: { topic: damaged }
+  confidence: { topic: 0.3 }
+  people:
+    topic: { other: not sure }
+    topic.2: { other: still not sure }
+expect:
+  status: completed
+  ran: [topic, refuse]
+  output: I can only help with refunds.

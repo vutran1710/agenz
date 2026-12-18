@@ -27,6 +27,8 @@ use crate::llm;
 use crate::scope::{ThreadScope, eval_value};
 use crate::shared::{AskLog, CallProgress, DriverMsg, Progress, PromptProgress, Shared};
 
+mod ready;
+
 /// What a step task needs from its thread, as a snapshot.
 pub(crate) struct StepJob {
     /// Identifies this execution to the driver.
@@ -319,9 +321,10 @@ impl StepRun {
                 None => return Ok(Body::Paused),
             },
             Action::Classify(ca) => (Some(self.classify(ca, &locals).await?), false),
-            Action::Ready(_) => {
-                return Err(RunError::new(ErrorKind::Internal, "ready-made steps run from Task 5 on"));
-            }
+            Action::Ready(ra) => match self.ready(ra, &locals).await? {
+                Some(v) => (Some(v), false),
+                None => return Ok(Body::Paused),
+            },
             Action::Ask(aa) => {
                 let decl = self.decl(&aa.ask)?;
                 match self.ask(decl, aa.ask.as_str(), AskKind::Ask, &locals).await? {
@@ -456,6 +459,7 @@ impl StepRun {
             }
             // Deliver.
             let deadline = decl.timeout.map(|t| now + t.as_millis());
+            let translated = self.progress().ready.as_ref().and_then(|r| r.translated.clone());
             let req = {
                 let site = RequestSite {
                     key: key.clone(),
@@ -464,6 +468,7 @@ impl StepRun {
                     to: person,
                     kind: kind.clone(),
                     deadline_ms: deadline,
+                    translated: translated.as_ref().filter(|_| decl.site == agenz_model::AskSite::Ready),
                 };
                 ask::build_request(p, &self.sh.inner.compiled, decl, site, &self.scope(locals))
                     .map_err(RunError::from)?
@@ -898,10 +903,10 @@ impl StepRun {
                     tokio::time::sleep(d).await;
                 }
                 match m.value.clone().map_err(|e| RunError::new(ErrorKind::Gateway, e))? {
-                    Value::String(s) => (s, m.confidence.unwrap_or(1.0)),
+                    Value::String(s) => (s, m.confidence_at(0)),
                     Value::Object(o) => (
                         o.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
-                        o.get("confidence").and_then(Value::as_f64).or(m.confidence).unwrap_or(1.0),
+                        o.get("confidence").and_then(Value::as_f64).unwrap_or(m.confidence_at(0)),
                     ),
                     other => {
                         return Err(RunError::new(

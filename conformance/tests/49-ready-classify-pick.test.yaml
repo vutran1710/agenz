@@ -1,0 +1,16 @@
+# Unsure: the customer is asked, and their pick is the result.
+agent: ../agents/49-ready-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: hmm
+mock:
+  steps: { topic: damaged }
+  confidence: { topic: 0.3 }
+expect:
+  status: paused
+  pending: [topic]
+then:
+  - people:
+      topic: never_arrived
+    expect:
+      status: completed
+      output: { topic: never_arrived }

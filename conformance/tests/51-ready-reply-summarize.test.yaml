@@ -1,0 +1,13 @@
+agent: ../agents/51-ready-reply-summarize.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Where is order A-1?
+context: { notes: Packed on Monday. Shipped Tuesday by courier., order: { id: A-1 } }
+mock:
+  steps:
+    notes: Shipped Tuesday.
+    answer: Order A-1 shipped on Tuesday.
+expect:
+  status: completed
+  ran: [notes, answer]
+  state: { notes: Shipped Tuesday. }
+  output: Order A-1 shipped on Tuesday.

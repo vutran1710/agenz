@@ -1,0 +1,13 @@
+# type: summarize shortens a value; type: reply answers the input using only the
+# `using:` facts.
+name: order-answer
+model: anthropic/claude-haiku-5-5
+
+steps:
+  notes:
+    type: summarize
+    from: $context.notes
+    length: short
+  answer:
+    type: reply
+    using: [$notes, $context.order]

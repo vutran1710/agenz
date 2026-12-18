@@ -4,8 +4,8 @@ use agenz_expr::{Compiled, Scope};
 use agenz_model::json::{compact, json_eq};
 use agenz_model::schema::{SchemaMode, record_schema, schema_for};
 use agenz_model::{
-    AskDecl, AskKind, AskRequest, Channel, Choice, ChoiceSource, EvalError, PersonDecl, Pick, Program, RunId, StepId,
-    Ty, USER, channel_kind,
+    AskDecl, AskKind, AskRequest, AskSite, Channel, Choice, ChoiceSource, EvalError, PersonDecl, Pick, Program, RunId,
+    StepId, Ty, USER, channel_kind,
 };
 use serde_json::{Map, Value, json};
 
@@ -50,7 +50,8 @@ fn choices(
                 .iter()
                 .map(|(v, payload)| Choice {
                     value: Value::String(v.clone()),
-                    label: v.clone(),
+                    // A ready-made step's choices are names: shown in words.
+                    label: if decl.site == AskSite::Ready { agenz_model::ready::words(v) } else { v.clone() },
                     description: None,
                     form: payload.as_ref().map(|r| record_schema(types, r, SchemaMode::Standard)),
                 })
@@ -131,6 +132,8 @@ pub(crate) struct RequestSite<'a> {
     pub to: &'a str,
     pub kind: AskKind,
     pub deadline_ms: Option<u64>,
+    /// A ready-made step's question and labels in its `language:`.
+    pub translated: Option<&'a Value>,
 }
 
 /// Build the request for one person.
@@ -141,8 +144,11 @@ pub(crate) fn build_request(
     site: RequestSite<'_>,
     scope: &dyn Scope,
 ) -> Result<AskRequest, EvalError> {
-    let question = compiled.render(decl.question.id, scope)?;
-    let choices = choices(program, compiled, decl, scope)?;
+    let mut question = compiled.render(decl.question.id, scope)?;
+    let mut choices = choices(program, compiled, decl, scope)?;
+    if let Some(t) = site.translated {
+        translate(&mut question, &mut choices, t);
+    }
     let answer_schema = answer_schema(program, decl, &choices);
     Ok(AskRequest {
         ask_id: decl.id.clone(),
@@ -160,6 +166,27 @@ pub(crate) fn build_request(
         answer_schema,
         deadline_ms: site.deadline_ms,
     })
+}
+
+/// A ready-made step's question in its `language:`: the fixed sentence (the first
+/// line) and the choice labels are replaced; the quoted value and the choice values stay.
+fn translate(question: &mut String, choices: &mut [Choice], t: &Value) {
+    if let Some(q) = t.get("question").and_then(Value::as_str) {
+        let rest = question.split_once("\n\n").map(|(_, r)| r.to_string());
+        *question = match rest {
+            Some(r) => format!("{q}\n\n{r}"),
+            None => q.to_string(),
+        };
+    }
+    if let Some(labels) = t.get("labels").and_then(Value::as_array)
+        && labels.len() == choices.len()
+    {
+        for (c, l) in choices.iter_mut().zip(labels) {
+            if let Some(l) = l.as_str() {
+                c.label = l.to_string();
+            }
+        }
+    }
 }
 
 fn yes_no_value(v: &Value) -> Option<bool> {

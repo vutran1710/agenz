@@ -1,0 +1,16 @@
+# type: guard checks whether a message is safe to act on: `safe`, or `unsafe` with
+# its kind (injection, abuse or private_data).
+name: screened-desk
+model: anthropic/claude-haiku-5-5
+
+steps:
+  screen:
+    type: guard
+    next:
+      safe: answer
+      unsafe: refuse
+  answer:
+    type: reply
+    next: end
+  refuse:
+    return: { refused: $screen.unsafe.kind }

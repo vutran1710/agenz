@@ -30,6 +30,23 @@ pub struct MockCall {
     pub input: Value,
 }
 
+/// `mock.confidence` of one step: one value, or a list read per model call.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Confidence {
+    One(f64),
+    PerCall(Vec<f64>),
+}
+
+impl Confidence {
+    fn values(&self) -> Vec<f64> {
+        match self {
+            Confidence::One(c) => vec![*c],
+            Confidence::PerCall(v) => v.clone(),
+        }
+    }
+}
+
 /// The `mock:` block of a test file (also the `--mocks` file of `agenz run`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,9 +57,10 @@ pub struct Mocks {
     /// Step -> answers for its successive runs (the last repeats).
     #[serde(default)]
     pub sequences: IndexMap<String, Vec<Value>>,
-    /// Classify step -> confidence of the mocked category.
+    /// Classify step -> confidence of the mocked category: one value, or one per model
+    /// call in the step run (the last repeats).
     #[serde(default)]
-    pub confidence: IndexMap<String, f64>,
+    pub confidence: IndexMap<String, Confidence>,
     /// Prompt step -> tool calls the model makes before answering.
     #[serde(default)]
     pub calls: IndexMap<String, Vec<MockCall>>,
@@ -117,7 +135,7 @@ impl StepMocks for StepMockTable {
         }?;
         Some(MockReply {
             value: Ok(value),
-            confidence: m.confidence.get(step).copied(),
+            confidence: m.confidence.get(step).map(Confidence::values).unwrap_or_default(),
             delay: m.delay(step),
             calls: m
                 .calls

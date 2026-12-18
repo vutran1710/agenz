@@ -63,8 +63,9 @@ pub struct MockReply {
     /// classify category (or `{"class", "confidence"}`). `Err` fails the model call
     /// with that message.
     pub value: Result<Value, String>,
-    /// Confidence of a mocked category (default 1.0).
-    pub confidence: Option<f64>,
+    /// Confidence of a mocked category, per model call in the step run (the last
+    /// repeats; empty: 1.0).
+    pub confidence: Vec<f64>,
     /// Simulated latency, counted toward the step timeout.
     pub delay: Option<Duration>,
     /// Tool calls the mocked model makes in its first round, before answering
@@ -75,12 +76,17 @@ pub struct MockReply {
 impl MockReply {
     /// A mocked answer.
     pub fn value(v: Value) -> Self {
-        MockReply { value: Ok(v), confidence: None, delay: None, calls: vec![] }
+        MockReply { value: Ok(v), confidence: vec![], delay: None, calls: vec![] }
     }
 
     /// A mocked model failure.
     pub fn error(message: impl Into<String>) -> Self {
-        MockReply { value: Err(message.into()), confidence: None, delay: None, calls: vec![] }
+        MockReply { value: Err(message.into()), confidence: vec![], delay: None, calls: vec![] }
+    }
+
+    /// The confidence of the `call`-th model call (0-based) of the step run.
+    pub fn confidence_at(&self, call: u32) -> f64 {
+        self.confidence.get(call as usize).or(self.confidence.last()).copied().unwrap_or(1.0)
     }
 }
 

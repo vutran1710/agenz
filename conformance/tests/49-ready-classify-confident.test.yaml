@@ -1,0 +1,10 @@
+# A confident result goes straight on; nobody is asked.
+agent: ../agents/49-ready-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for order A-1.
+mock:
+  steps: { topic: charged_twice }
+expect:
+  status: completed
+  ran: [topic, refund]
+  output: { topic: charged_twice }
