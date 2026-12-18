@@ -58,8 +58,15 @@ async def test_cancelling_a_streaming_task_stops_the_run(write) -> None:
         async for e in s:
             seen.append(e)
 
+    async def first_event() -> None:
+        while not seen:
+            await asyncio.sleep(0.01)
+
     task = asyncio.create_task(consume())
     await asyncio.wait_for(ev["started"].wait(), 5)
+    # The step can start before the consumer has pulled `run_started` off the stream:
+    # cancel only once it has, so the cancel lands while it iterates.
+    await asyncio.wait_for(first_event(), 5)
     run_id = s.run_id
     assert run_id is not None
     task.cancel()
