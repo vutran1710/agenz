@@ -1,524 +1,518 @@
-//! Phase 2: control-flow analyses over the step graph.
-//!
-//! Contexts: every step is reached in one or more contexts — the main flow, inside a
-//! `call`, at the base of a parallel branch or map body, or inside a call made from a
-//! branch. The context decides what `return`, `end` and a missing `next` mean:
-//!
-//! | Context       | `return`              | `end` / end step   | no `next`          |
-//! |---------------|-----------------------|--------------------|--------------------|
-//! | main          | `ReturnWithoutCall`   | run ends           | run ends           |
-//! | call          | back to `then`        | run ends           | run ends           |
-//! | branch base   | branch finishes       | `BranchReachesEnd` | branch finishes    |
-//! | branch call   | back to `then`        | `BranchReachesEnd` | branch finishes    |
+//! Graph checks over the steps: reachability, cycles, parallel joins, what each branch
+//! may write, nesting, overwrites, reads that cannot be satisfied, and the warnings
+//! about how runs end.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
-use agenz_model::{DiagCode, FieldType, StepId, Target};
-use indexmap::{IndexMap, IndexSet};
+use agenz_model::{Action, DiagCode, FieldType, Next, OnMax, Span, Step, StepId, Target, ToolDecl, TypeTable};
+use indexmap::IndexMap;
 
-use crate::diags::Diags;
-use crate::steps::{DKind, Draft};
+use crate::diags::{Diags, join};
+use crate::steps::Reads;
+use crate::util::{shape, word};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Ctx {
-    Main,
-    Call,
-    /// At the base of a branch of the fork step with this index.
-    Branch(usize),
-    /// Inside the `{ call }` that is itself a branch (its `return` finishes the branch).
-    BranchTail(usize),
-    /// Inside a call with `then` made within a branch.
-    BranchCall(usize),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+    /// No `next:`: the step written after.
+    Default,
+    /// `next: x` or `next: [a, b]`.
+    To,
+    /// A case of `next:`.
+    Case,
+    OnError,
+    OnMax,
 }
 
-impl Ctx {
-    pub fn fork(self) -> Option<usize> {
-        match self {
-            Ctx::Branch(f) | Ctx::BranchTail(f) | Ctx::BranchCall(f) => Some(f),
-            _ => None,
-        }
+/// A `next: [a, b]` site: the step, which case (if any), and the branch heads.
+struct Fork {
+    step: usize,
+    case: Option<usize>,
+    heads: Vec<usize>,
+    join: Option<usize>,
+    /// Per branch: the steps it runs before the join.
+    regions: Vec<BTreeSet<usize>>,
+}
+
+struct Graph {
+    n: usize,
+    succ: Vec<Vec<(usize, Edge)>>,
+}
+
+impl Graph {
+    const fn exit(&self) -> usize {
+        self.n
     }
-}
 
-pub(crate) struct Graph {
-    pub index: HashMap<String, usize>,
-    pub contexts: Vec<IndexSet<Ctx>>,
-    /// Fork index -> steps whose value finishes a branch (the branch result).
-    pub finishers: HashMap<usize, IndexSet<usize>>,
-    /// Steps after which the run may end implicitly (no `next`, or `next: end`).
-    pub implicit_ends: IndexSet<usize>,
-    /// Payload narrowing in force on entry to each step: field path -> variant.
-    pub narrowed: Vec<IndexMap<String, String>>,
-}
-
-fn idx_of(index: &HashMap<String, usize>, s: &StepId) -> Option<usize> {
-    index.get(s.as_str()).copied()
-}
-
-pub(crate) fn analyze(drafts: &[Draft], entry: usize, global_gotos: &[StepId], d: &mut Diags) -> Graph {
-    let index: HashMap<String, usize> =
-        drafts.iter().enumerate().map(|(i, s)| (s.id.as_str().to_string(), i)).collect();
-    let n = drafts.len();
-    let mut g = Graph {
-        index,
-        contexts: vec![IndexSet::new(); n],
-        finishers: HashMap::new(),
-        implicit_ends: IndexSet::new(),
-        narrowed: vec![IndexMap::new(); n],
-    };
-
-    // --- contexts
-    let mut work: Vec<(usize, Ctx)> = vec![(entry, Ctx::Main)];
-    for s in global_gotos {
-        if let Some(i) = idx_of(&g.index, s) {
-            work.push((i, Ctx::Main));
+    /// Nodes reachable from `start` (inclusive) without entering `blocked`.
+    fn reach_without(&self, start: usize, blocked: Option<usize>) -> HashSet<usize> {
+        let mut seen = HashSet::new();
+        if Some(start) == blocked {
+            return seen;
         }
-    }
-    let mut seen: HashSet<(usize, Ctx)> = HashSet::new();
-    while let Some((i, ctx)) = work.pop() {
-        if !seen.insert((i, ctx)) {
-            continue;
-        }
-        g.contexts[i].insert(ctx);
-        let s = &drafts[i];
-        let in_branch = ctx.fork().is_some();
-        if in_branch && matches!(s.kind, DKind::End { .. }) {
-            let f = &drafts[ctx.fork().unwrap_or(i)];
-            d.push(
-                DiagCode::BranchReachesEnd,
-                &s.path,
-                Some(s.span),
-                format!(
-                    "`end` step reachable inside a branch of `{}`; branches finish with `return` or no `next`",
-                    f.id
-                ),
-            );
-        }
-        if s.kind.is_fork() {
-            if let Some(f) = ctx.fork() {
-                d.push(
-                    DiagCode::NestedParallel,
-                    &s.path,
-                    Some(s.span),
-                    format!(
-                        "`{}` step inside a branch of `{}`: nested parallel or map is not supported in v1",
-                        s.kind.type_name(),
-                        drafts[f].id
-                    ),
-                );
-            } else {
-                for t in s.fork_targets() {
-                    handle(&mut g, drafts, &mut work, t, Ctx::Branch(i), true, i, d);
+        let mut q = VecDeque::from([start]);
+        seen.insert(start);
+        while let Some(x) = q.pop_front() {
+            if x == self.exit() {
+                continue;
+            }
+            for &(y, _) in &self.succ[x] {
+                if Some(y) != blocked && seen.insert(y) {
+                    q.push_back(y);
                 }
             }
         }
-        for t in s.flow_targets() {
-            handle(&mut g, drafts, &mut work, t, ctx, false, i, d);
-        }
-        for t in s.limit_gotos() {
-            if let Some(j) = idx_of(&g.index, t) {
-                work.push((j, ctx));
-            }
-        }
-        if s.falls_through() {
-            match ctx.fork() {
-                Some(f) => {
-                    g.finishers.entry(f).or_default().insert(i);
-                }
-                None => {
-                    g.implicit_ends.insert(i);
-                }
-            }
-        }
+        seen
     }
 
-    // --- unreachable steps
-    for (i, s) in drafts.iter().enumerate() {
-        if g.contexts[i].is_empty() {
-            d.push(
-                DiagCode::UnreachableStep,
-                &s.path,
-                Some(s.span),
-                format!("step `{}` is not reachable from the entry", s.id),
-            );
-        }
-    }
-
-    // --- subroutines that never return
-    let mut reported: HashSet<usize> = HashSet::new();
-    for (i, s) in drafts.iter().enumerate() {
-        let mut targets = s.flow_targets();
-        targets.extend(s.fork_targets());
-        for t in targets {
-            if let Target::Call { target, then: Some(then) } = t
-                && let Some(ti) = idx_of(&g.index, target)
-                && !can_return(drafts, &g.index, ti)
-                && reported.insert(i)
-            {
-                d.push(
-                    DiagCode::MissingReturn,
-                    &s.path,
-                    Some(s.span),
-                    format!("`{target}` never reaches `return`, so `then: {then}` is never used"),
-                );
+    /// Nodes reachable from `start` by a path of one edge or more.
+    fn reach_after(&self, start: usize) -> HashSet<usize> {
+        let mut seen = HashSet::new();
+        let mut q: VecDeque<usize> = self.succ[start].iter().map(|(y, _)| *y).collect();
+        while let Some(x) = q.pop_front() {
+            if !seen.insert(x) || x == self.exit() {
+                continue;
+            }
+            for &(y, _) in &self.succ[x] {
+                q.push_back(y);
             }
         }
+        seen
     }
 
-    unbounded_cycles(drafts, &g.index, d);
-    g.narrowed = narrowing(drafts, &g.index, entry, global_gotos);
-    g
+    /// Whether every path from `h` to the end goes through `j` (and `h` can reach it).
+    fn post_dominates(&self, j: usize, h: usize) -> bool {
+        if j == h {
+            return true;
+        }
+        let free = self.reach_without(h, Some(j));
+        !free.contains(&self.exit()) && self.reach_without(h, None).contains(&j)
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle(
-    g: &mut Graph,
-    drafts: &[Draft],
-    work: &mut Vec<(usize, Ctx)>,
-    t: &Target,
-    ctx: Ctx,
-    base: bool,
-    from: usize,
-    d: &mut Diags,
-) {
-    let s = &drafts[from];
+fn targets(t: &Target, index: &IndexMap<StepId, usize>, exit: usize, kind: Edge, out: &mut Vec<(usize, Edge)>) {
     match t {
-        Target::Step { step } => {
-            if let Some(j) = idx_of(&g.index, step) {
-                work.push((j, ctx));
-            }
+        Target::Step { step } => out.extend(index.get(step).map(|&i| (i, kind))),
+        Target::End => out.push((exit, kind)),
+        Target::Parallel { branches, .. } => {
+            out.extend(branches.iter().filter_map(|b| index.get(b).map(|&i| (i, kind))))
         }
-        Target::End => match ctx.fork() {
-            Some(f) => d.push(
-                DiagCode::BranchReachesEnd,
-                &s.path,
-                Some(s.span),
-                format!(
-                    "`end` reachable inside a branch of `{}`; branches finish with `return` or no `next`",
-                    drafts[f].id
-                ),
-            ),
-            None => {
-                g.implicit_ends.insert(from);
-            }
-        },
-        Target::Return => match ctx {
-            Ctx::Main => d.push(
-                DiagCode::ReturnWithoutCall,
-                &s.path,
-                Some(s.span),
-                format!("`return` from `{}` is reachable from the entry without an enclosing `call`", s.id),
-            ),
-            Ctx::Call | Ctx::BranchCall(_) => {}
-            Ctx::Branch(f) | Ctx::BranchTail(f) => {
-                g.finishers.entry(f).or_default().insert(from);
-            }
-        },
-        Target::Call { target, then } => {
-            let inner = match (ctx, then.is_none() && base) {
-                (Ctx::Main | Ctx::Call, _) => Ctx::Call,
-                (Ctx::Branch(f), true) => Ctx::BranchTail(f),
-                (Ctx::Branch(f) | Ctx::BranchTail(f) | Ctx::BranchCall(f), _) => Ctx::BranchCall(f),
-            };
-            if let Some(j) = idx_of(&g.index, target) {
-                work.push((j, inner));
-            }
-            match then {
-                Some(then) => {
-                    if let Some(j) = idx_of(&g.index, then) {
-                        work.push((j, ctx));
+    }
+}
+
+fn build(steps: &IndexMap<StepId, Step>) -> (Graph, Vec<Fork>) {
+    let n = steps.len();
+    let index: IndexMap<StepId, usize> = steps.keys().enumerate().map(|(i, k)| (k.clone(), i)).collect();
+    let mut succ = vec![vec![]; n];
+    let mut forks = vec![];
+    for (i, s) in steps.values().enumerate() {
+        let out = &mut succ[i];
+        if matches!(s.action, Action::Return { .. }) {
+            out.push((n, Edge::To));
+        } else {
+            match &s.next {
+                Next::Default { to } => {
+                    out.push((to.as_ref().and_then(|t| index.get(t).copied()).unwrap_or(n), Edge::Default))
+                }
+                Next::To { target } => {
+                    targets(target, &index, n, Edge::To, out);
+                    if let Target::Parallel { branches, .. } = target {
+                        forks.push(fork(i, None, branches, &index));
                     }
                 }
-                None if base => {}
-                None => d.push(
-                    DiagCode::MissingReturn,
-                    &s.path,
-                    Some(s.span),
-                    format!(
-                        "`{{ call: {target} }}` needs `then: <step>` (only a parallel branch or map body may omit it)"
-                    ),
-                ),
-            }
-        }
-    }
-}
-
-/// Whether some path from step `start` reaches `return` at the same call depth.
-fn can_return(drafts: &[Draft], index: &HashMap<String, usize>, start: usize) -> bool {
-    let mut stack = vec![start];
-    let mut seen = HashSet::new();
-    while let Some(i) = stack.pop() {
-        if !seen.insert(i) {
-            continue;
-        }
-        let s = &drafts[i];
-        for t in s.flow_targets() {
-            match t {
-                Target::Return => return true,
-                Target::Step { step } => stack.extend(idx_of(index, step)),
-                Target::Call { then: Some(then), .. } => stack.extend(idx_of(index, then)),
-                Target::Call { then: None, .. } | Target::End => {}
-            }
-        }
-        stack.extend(s.limit_gotos().into_iter().filter_map(|t| idx_of(index, t)));
-    }
-    false
-}
-
-/// Every edge of the step graph, for cycle detection.
-fn edges(s: &Draft, index: &HashMap<String, usize>) -> Vec<usize> {
-    let mut out = vec![];
-    let mut targets = s.flow_targets();
-    targets.extend(s.fork_targets());
-    for t in targets {
-        for id in t.step_ids() {
-            out.extend(idx_of(index, id));
-        }
-    }
-    out.extend(s.limit_gotos().into_iter().filter_map(|t| idx_of(index, t)));
-    out
-}
-
-/// Tarjan's strongly connected components; every cycle needs a `loop` bound.
-fn unbounded_cycles(drafts: &[Draft], index: &HashMap<String, usize>, d: &mut Diags) {
-    let n = drafts.len();
-    let adj: Vec<Vec<usize>> = drafts.iter().map(|s| edges(s, index)).collect();
-    let mut idx = vec![usize::MAX; n];
-    let mut low = vec![0usize; n];
-    let mut on_stack = vec![false; n];
-    let mut stack: Vec<usize> = vec![];
-    let mut counter = 0usize;
-    let mut sccs: Vec<Vec<usize>> = vec![];
-
-    // Iterative Tarjan.
-    for root in 0..n {
-        if idx[root] != usize::MAX {
-            continue;
-        }
-        let mut call: Vec<(usize, usize)> = vec![(root, 0)];
-        idx[root] = counter;
-        low[root] = counter;
-        counter += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (v, ref mut ei)) = call.last_mut() {
-            if *ei < adj[v].len() {
-                let w = adj[v][*ei];
-                *ei += 1;
-                if idx[w] == usize::MAX {
-                    idx[w] = counter;
-                    low[w] = counter;
-                    counter += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    call.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(idx[w]);
-                }
-            } else {
-                call.pop();
-                if let Some(&(parent, _)) = call.last() {
-                    low[parent] = low[parent].min(low[v]);
-                }
-                if low[v] == idx[v] {
-                    let mut comp = vec![];
-                    while let Some(w) = stack.pop() {
-                        on_stack[w] = false;
-                        comp.push(w);
-                        if w == v {
-                            break;
+                Next::Cases { cases } => {
+                    for (k, c) in cases.iter().enumerate() {
+                        targets(&c.target, &index, n, Edge::Case, out);
+                        if let Target::Parallel { branches, .. } = &c.target {
+                            forks.push(fork(i, Some(k), branches, &index));
                         }
                     }
-                    sccs.push(comp);
                 }
             }
         }
+        if let agenz_model::OnError::Goto(t) = &s.on_error
+            && let Some(&j) = index.get(t)
+        {
+            out.push((j, Edge::OnError));
+        }
+        if let Some(m) = &s.max_runs {
+            match &m.on_max {
+                OnMax::Goto(t) => out.extend(index.get(t).map(|&j| (j, Edge::OnMax))),
+                OnMax::Stop => out.push((n, Edge::OnMax)),
+                OnMax::Fail => {}
+            }
+        }
     }
-    for mut comp in sccs {
-        let cyclic = comp.len() > 1 || adj[comp[0]].contains(&comp[0]);
-        if !cyclic {
-            continue;
+    (Graph { n, succ }, forks)
+}
+
+fn fork(step: usize, case: Option<usize>, branches: &[StepId], index: &IndexMap<StepId, usize>) -> Fork {
+    Fork {
+        step,
+        case,
+        heads: branches.iter().filter_map(|b| index.get(b).copied()).collect(),
+        join: None,
+        regions: vec![],
+    }
+}
+
+fn names(ids: &[&StepId], set: impl IntoIterator<Item = usize>) -> Vec<String> {
+    set.into_iter().filter(|&i| i < ids.len()).map(|i| format!("`{}`", ids[i])).collect()
+}
+
+/// Run every graph check, and fill in each parallel target's join and `may_write`.
+pub(crate) fn analyze(
+    steps: &mut IndexMap<StepId, Step>,
+    reads: &[Reads],
+    state: &IndexMap<String, FieldType>,
+    tools: &IndexMap<String, ToolDecl>,
+    types: &TypeTable,
+    next_spans: &[Option<Span>],
+    d: &mut Diags,
+) {
+    if steps.is_empty() {
+        return;
+    }
+    let (g, mut forks) = build(steps);
+    let ids: Vec<StepId> = steps.keys().cloned().collect();
+    let id_refs: Vec<&StepId> = ids.iter().collect();
+    let path = |i: usize| join("steps", ids[i].as_str());
+    let span = |i: usize| Some(steps[i].span);
+    // Diagnostics about a parallel group point at the step's `next:`.
+    let next_span = |i: usize| next_spans.get(i).copied().flatten().or(Some(steps[i].span));
+    let exit = g.exit();
+
+    // Reachability.
+    let reachable = g.reach_without(0, None);
+    for (i, id) in ids.iter().enumerate().take(g.n) {
+        if !reachable.contains(&i) {
+            d.push(
+                DiagCode::UnreachableStep,
+                &path(i),
+                span(i),
+                format!(
+                    "step `{id}` can never run: no `next:` leads to it and it does not follow a step that falls through"
+                ),
+            );
         }
-        if comp.iter().any(|&i| drafts[i].loop_spec.is_some()) {
-            continue;
-        }
-        comp.sort();
-        let names: Vec<String> = comp.iter().map(|&i| drafts[i].id.to_string()).collect();
-        let first = &drafts[comp[0]];
+    }
+
+    // Cycles: every cycle needs a step with `max_runs`.
+    let bounded: Vec<bool> = steps.values().map(|s| s.max_runs.is_some()).collect();
+    for scc in sccs(&g, &bounded) {
+        let first = *scc.iter().min().expect("non-empty");
+        let mut order: Vec<usize> = scc.into_iter().collect();
+        order.sort();
         d.push(
             DiagCode::UnboundedCycle,
-            &first.path,
-            Some(first.span),
+            &path(first),
+            span(first),
             format!(
-                "cycle through {} has no `loop: {{ max_visits: n }}` on any step",
-                names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                "steps {} form a cycle with no `max_runs`: add `max_runs:` (and `on_max:`) to one of them so the loop ends",
+                names(&id_refs, order).join(", ")
             ),
         );
     }
-}
 
-type Facts = IndexMap<String, String>;
-
-fn kill(facts: &mut Facts, field: &str) {
-    let prefix = format!("{field}.");
-    facts.retain(|k, _| k != field && !k.starts_with(&prefix));
-}
-
-fn meet(a: &Facts, b: &Facts) -> Facts {
-    a.iter().filter(|(k, v)| b.get(*k) == Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect()
-}
-
-/// Forward dataflow: which sum-typed paths are known to hold one variant on entry to
-/// each step (D-9).
-fn narrowing(drafts: &[Draft], index: &HashMap<String, usize>, entry: usize, global_gotos: &[StepId]) -> Vec<Facts> {
-    let n = drafts.len();
-    let mut ins: Vec<Option<Facts>> = vec![None; n];
-    let mut work: Vec<usize> = vec![];
-    let feed = |ins: &mut Vec<Option<Facts>>, work: &mut Vec<usize>, j: usize, f: Facts| {
-        let new = match &ins[j] {
-            None => f,
-            Some(old) => meet(old, &f),
+    // Joins and branch regions.
+    for f in forks.iter_mut() {
+        let candidates: Vec<usize> = (0..g.n).filter(|&j| f.heads.iter().all(|&h| g.post_dominates(j, h))).collect();
+        let nearest =
+            candidates.iter().copied().find(|&j| candidates.iter().all(|&k| k == j || g.post_dominates(k, j)));
+        let where_ = match f.case {
+            Some(_) => format!("the parallel steps of a case of `{}`", ids[f.step]),
+            None => format!("the parallel steps of `{}`", ids[f.step]),
         };
-        if ins[j].as_ref() != Some(&new) {
-            ins[j] = Some(new);
-            work.push(j);
-        }
-    };
-    feed(&mut ins, &mut work, entry, Facts::new());
-    for g in global_gotos {
-        if let Some(j) = idx_of(index, g) {
-            feed(&mut ins, &mut work, j, Facts::new());
-        }
-    }
-    while let Some(i) = work.pop() {
-        let s = &drafts[i];
-        let inn = ins[i].clone().unwrap_or_default();
-        let mut out = inn.clone();
-        match &s.kind {
-            DKind::Custom { .. } | DKind::Parallel { .. } | DKind::Map { .. } => out.clear(),
-            k => {
-                if let Some(f) = k.output() {
-                    kill(&mut out, f);
-                }
-            }
-        }
-        let send = |t: &Target, facts: Facts, ins: &mut Vec<Option<Facts>>, work: &mut Vec<usize>| match t {
-            Target::Step { step } => {
-                if let Some(j) = idx_of(index, step) {
-                    feed(ins, work, j, facts);
-                }
-            }
-            Target::Call { target, then } => {
-                if let Some(j) = idx_of(index, target) {
-                    feed(ins, work, j, facts);
-                }
-                if let Some(j) = then.as_ref().and_then(|t| idx_of(index, t)) {
-                    feed(ins, work, j, Facts::new());
-                }
-            }
-            Target::End | Target::Return => {}
-        };
-        if let Some(t) = &s.next {
-            send(t, out.clone(), &mut ins, &mut work);
-        }
-        match &s.kind {
-            DKind::Match { cases, on_path, output, .. } => {
-                for arm in cases {
-                    let mut f = out.clone();
-                    let is_variant = !matches!(arm.key.as_str(), "_" | "true" | "false" | "custom");
-                    if is_variant {
-                        if let Some(p) = on_path {
-                            f.insert(p.clone(), arm.key.clone());
-                        }
-                        if let Some(o) = output {
-                            f.insert(o.clone(), arm.key.clone());
-                        }
-                    }
-                    send(&arm.target, f, &mut ins, &mut work);
-                }
-            }
-            DKind::Classify { cases, on_low_confidence, .. } => {
-                for arm in cases {
-                    send(&arm.target, out.clone(), &mut ins, &mut work);
-                }
-                if let Some(t) = on_low_confidence {
-                    send(t, out.clone(), &mut ins, &mut work);
-                }
-            }
-            _ => {}
-        }
-        for t in s.fork_targets() {
-            send(t, inn.clone(), &mut ins, &mut work);
-        }
-        for t in s.limit_gotos() {
-            if let Some(j) = idx_of(index, t) {
-                feed(&mut ins, &mut work, j, out.clone());
+        let heads_shown = names(&id_refs, f.heads.iter().copied()).join(", ");
+        match nearest {
+            None => d.push(
+                DiagCode::UnjoinedBranches,
+                &join(&path(f.step), "next"),
+                next_span(f.step),
+                format!(
+                    "{where_} ({heads_shown}) never meet at one step before the run can end: give them a common `next:` step"
+                ),
+            ),
+            Some(j) if f.heads.contains(&j) => d.push(
+                DiagCode::UnjoinedBranches,
+                &join(&path(f.step), "next"),
+                next_span(f.step),
+                format!(
+                    "{where_}: `{}` is one of the parallel steps and also comes after the others; run it after them instead (`next:` it from each)",
+                    ids[j]
+                ),
+            ),
+            Some(j) => {
+                f.join = Some(j);
+                f.regions = f
+                    .heads
+                    .iter()
+                    .map(|&h| g.reach_without(h, Some(j)).into_iter().filter(|&x| x != exit).collect())
+                    .collect();
             }
         }
     }
-    ins.into_iter().map(Option::unwrap_or_default).collect()
-}
 
-/// Fields written by the steps reachable from `start` inside one branch.
-fn branch_writes(drafts: &[Draft], index: &HashMap<String, usize>, start: &Target) -> IndexSet<String> {
-    let mut out = IndexSet::new();
-    let mut stack: Vec<usize> = start.step_ids().into_iter().filter_map(|s| idx_of(index, s)).collect();
-    let mut seen = HashSet::new();
-    while let Some(i) = stack.pop() {
-        if !seen.insert(i) {
+    // Nesting: at most one level, and an inner group meets before the outer join.
+    for (a, inner) in forks.iter().enumerate() {
+        let outers: Vec<(usize, usize)> = forks
+            .iter()
+            .enumerate()
+            .filter(|(b, _)| *b != a)
+            .filter_map(|(b, o)| o.regions.iter().position(|r| r.contains(&inner.step)).map(|k| (b, k)))
+            .collect();
+        if outers.len() >= 2 {
+            d.push(
+                DiagCode::NestingTooDeep,
+                &join(&path(inner.step), "next"),
+                next_span(inner.step),
+                format!(
+                    "`{}` starts parallel steps inside parallel steps inside parallel steps; parallel steps nest one level at most",
+                    ids[inner.step]
+                ),
+            );
             continue;
         }
-        let s = &drafts[i];
-        if s.kind.is_fork() {
-            continue;
-        }
-        if let Some(f) = s.kind.output() {
-            out.insert(f.to_string());
-        }
-        for t in s.flow_targets() {
-            stack.extend(t.step_ids().into_iter().filter_map(|x| idx_of(index, x)));
-        }
-        stack.extend(s.limit_gotos().into_iter().filter_map(|t| idx_of(index, t)));
-    }
-    out
-}
-
-/// `NonCommutativeParallel`: fields written by two or more branches need a commutative
-/// reducer. Every field written in a map body is written by every item's branch.
-pub(crate) fn check_parallel_writes(drafts: &[Draft], g: &Graph, state: &IndexMap<String, FieldType>, d: &mut Diags) {
-    for s in drafts {
-        let (sets, is_map): (Vec<IndexSet<String>>, bool) = match &s.kind {
-            DKind::Parallel { branches, .. } => {
-                (branches.iter().map(|b| branch_writes(drafts, &g.index, b)).collect(), false)
-            }
-            DKind::Map { body: Some(b), .. } => (vec![branch_writes(drafts, &g.index, b)], true),
-            _ => continue,
-        };
-        let mut count: IndexMap<String, usize> = IndexMap::new();
-        for set in &sets {
-            for f in set {
-                *count.entry(f.clone()).or_default() += if is_map { 2 } else { 1 };
-            }
-        }
-        for (f, c) in count {
-            if c < 2 {
-                continue;
-            }
-            if let Some(ft) = state.get(&f)
-                && !ft.commutative()
-            {
-                let who =
-                    if is_map { "every item of the map body".to_string() } else { "two or more branches".to_string() };
+        if let (Some(&(b, k)), Some(ij)) = (outers.first(), inner.join) {
+            let outer = &forks[b];
+            if !outer.regions[k].contains(&ij) {
+                let oj = outer.join.map(|j| ids[j].to_string()).unwrap_or_default();
                 d.push(
-                    DiagCode::NonCommutativeParallel,
-                    &s.path,
-                    Some(s.span),
+                    DiagCode::UnjoinedBranches,
+                    &join(&path(inner.step), "next"),
+                    next_span(inner.step),
                     format!(
-                        "state field `{f}` is written by {who} of `{}`, but its reducer is not commutative (use set, sum, max, min or a map of those)",
-                        s.id
+                        "the parallel steps of `{}` meet at `{}`, but they must meet before `{oj}`, where the parallel steps of `{}` meet",
+                        ids[inner.step], ids[ij], ids[outer.step]
                     ),
                 );
             }
         }
     }
+
+    // What each branch may write, and overwrites.
+    let saves: Vec<Option<String>> = steps.values().map(|s| s.save.clone()).collect();
+    let mut may_writes: Vec<Vec<Vec<String>>> = vec![];
+    for f in &forks {
+        let mw: Vec<Vec<String>> = f
+            .regions
+            .iter()
+            .map(|r| {
+                let mut v: Vec<String> = vec![];
+                for &i in r {
+                    if let Some(s) = &saves[i]
+                        && !v.contains(s)
+                    {
+                        v.push(s.clone());
+                    }
+                }
+                v
+            })
+            .collect();
+        let mut reported = HashSet::new();
+        for x in 0..mw.len() {
+            for y in x + 1..mw.len() {
+                for field in mw[x].iter().filter(|f| mw[y].contains(f)) {
+                    if let Some(FieldType::Last { of }) = state.get(field)
+                        && reported.insert(field.clone())
+                    {
+                        d.push(
+                            DiagCode::ParallelOverwrite,
+                            &join(&path(f.step), "next"),
+                            next_span(f.step),
+                            format!(
+                                "`{field}` is written by two parallel steps and would keep only one. Use `list of {}` to keep both (under `state:`)",
+                                word(of)
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        may_writes.push(mw);
+    }
+
+    // Reads that can never be satisfied.
+    let after: Vec<HashSet<usize>> = (0..g.n).map(|i| g.reach_after(i)).collect();
+    for (si, r) in reads.iter().enumerate().take(g.n) {
+        if !reachable.contains(&si) {
+            continue;
+        }
+        for (field, in_match) in r.before.iter().map(|f| (f, false)).chain(r.in_match.iter().map(|f| (f, true))) {
+            if in_match && r.before.contains(field) {
+                continue;
+            }
+            let writers: Vec<usize> = (0..g.n).filter(|&w| saves[w].as_deref() == Some(field.as_str())).collect();
+            let ok = writers.iter().any(|&w| after[w].contains(&si) || (in_match && w == si));
+            if ok {
+                continue;
+            }
+            let msg = if writers.is_empty() {
+                format!("step `{}` reads `${field}`, but no step saves to it", ids[si])
+            } else {
+                format!(
+                    "step `{}` reads `${field}`, but no step that saves it ({}) can run before it",
+                    ids[si],
+                    names(&id_refs, writers).join(", ")
+                )
+            };
+            d.push(DiagCode::UnresolvableRead, &path(si), span(si), msg);
+        }
+    }
+
+    // How runs end.
+    let mut ends: Vec<(usize, &'static str)> = vec![];
+    for (i, s) in steps.values().enumerate() {
+        let ends_here = g.succ[i].iter().any(|&(y, k)| y == exit && k != Edge::OnMax);
+        if !ends_here || !reachable.contains(&i) {
+            continue;
+        }
+        if let Action::Tool(t) = &s.action
+            && tools.get(&t.tool).is_some_and(|t| t.confirm.is_some())
+        {
+            d.push(
+                DiagCode::EndsOnConfirmedTool,
+                &path(i),
+                span(i),
+                format!(
+                    "a run can end right after `{}`, whose tool `{}` asks for confirmation; if the call is declined the run ends with the declined result",
+                    ids[i], t.tool
+                ),
+            );
+        }
+        if matches!(s.action, Action::Route) {
+            continue;
+        }
+        if let Some(k) = shape(types, &s.result_ty) {
+            ends.push((i, k));
+        }
+    }
+    let kinds: BTreeSet<&str> = ends.iter().map(|(_, k)| *k).collect();
+    if kinds.len() > 1 {
+        let shown: Vec<String> = ends.iter().map(|(i, k)| format!("`{}` gives {k}", ids[*i])).collect();
+        let first = ends[0].0;
+        d.push(
+            DiagCode::MixedOutput,
+            &path(first),
+            span(first),
+            format!(
+                "runs can end with different kinds of results ({}); end every path with a `return:` of one shape",
+                shown.join(", ")
+            ),
+        );
+    }
+
+    // Falling through after a case.
+    let mut preds: Vec<Vec<Edge>> = vec![vec![]; g.n];
+    for (x, out) in g.succ.iter().enumerate() {
+        if !reachable.contains(&x) {
+            continue;
+        }
+        for &(y, k) in out {
+            if y < g.n {
+                preds[y].push(k);
+            }
+        }
+    }
+    for (i, s) in steps.values().enumerate() {
+        if i == 0 || matches!(s.action, Action::Return { .. }) {
+            continue;
+        }
+        if let Next::Default { to: Some(t) } = &s.next
+            && !preds[i].is_empty()
+            && preds[i].iter().all(|k| *k == Edge::Case)
+        {
+            d.push(
+                DiagCode::FallthroughAfterBranch,
+                &path(i),
+                span(i),
+                format!(
+                    "step `{}` is reached only from a case and falls through to `{t}`, the next step written; add `next: {t}` (or `next: end`) to be explicit",
+                    ids[i]
+                ),
+            );
+        }
+    }
+
+    // Fill in joins and may_write.
+    for (f, mw) in forks.iter().zip(may_writes) {
+        let Some(j) = f.join else { continue };
+        let step = &mut steps[f.step];
+        let target = match (&mut step.next, f.case) {
+            (Next::To { target }, None) => target,
+            (Next::Cases { cases }, Some(k)) => &mut cases[k].target,
+            _ => continue,
+        };
+        if let Target::Parallel { join, may_write, .. } = target {
+            *join = ids[j].clone();
+            *may_write = mw;
+        }
+    }
+}
+
+/// Strongly connected parts of the graph without bounded steps that contain a cycle.
+fn sccs(g: &Graph, bounded: &[bool]) -> Vec<BTreeSet<usize>> {
+    // Tarjan, iterative enough for agent-sized graphs (recursion depth = steps).
+    struct T<'a> {
+        g: &'a Graph,
+        bounded: &'a [bool],
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        on: Vec<bool>,
+        stack: Vec<usize>,
+        next: usize,
+        out: Vec<BTreeSet<usize>>,
+    }
+    impl T<'_> {
+        fn succ(&self, v: usize) -> Vec<usize> {
+            self.g.succ[v].iter().map(|(y, _)| *y).filter(|&y| y < self.g.n && !self.bounded[y]).collect()
+        }
+        fn visit(&mut self, v: usize) {
+            self.index[v] = Some(self.next);
+            self.low[v] = self.next;
+            self.next += 1;
+            self.stack.push(v);
+            self.on[v] = true;
+            for w in self.succ(v) {
+                match self.index[w] {
+                    None => {
+                        self.visit(w);
+                        self.low[v] = self.low[v].min(self.low[w]);
+                    }
+                    Some(iw) if self.on[w] => self.low[v] = self.low[v].min(iw),
+                    _ => {}
+                }
+            }
+            if Some(self.low[v]) == self.index[v] {
+                let mut comp = BTreeSet::new();
+                while let Some(w) = self.stack.pop() {
+                    self.on[w] = false;
+                    comp.insert(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                let cyclic = comp.len() > 1 || self.succ(v).contains(&v);
+                if cyclic {
+                    self.out.push(comp);
+                }
+            }
+        }
+    }
+    let n = g.n;
+    let mut t = T {
+        g,
+        bounded,
+        index: vec![None; n],
+        low: vec![0; n],
+        on: vec![false; n],
+        stack: vec![],
+        next: 0,
+        out: vec![],
+    };
+    for v in 0..n {
+        if !t.bounded[v] && t.index[v].is_none() {
+            t.visit(v);
+        }
+    }
+    t.out
 }

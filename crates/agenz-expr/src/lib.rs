@@ -1,12 +1,24 @@
 //! Agenz expressions and templates.
 //!
 //! * Expressions are a type-checked subset of CEL in which `$name` references state
-//!   fields, `$input`, `$run`, `$env` and branch-local bindings. They are parsed and
-//!   checked once at load ([`Compiler::expr`]) and evaluated by a small tree-walking
+//!   fields, `$input`, `$context`, `$run`, `$env` and local bindings. They are parsed
+//!   and checked once at load ([`Compiler::expr`]) and evaluated by a small tree-walking
 //!   interpreter over JSON values ([`Compiled::eval`]). The interpreter has no I/O and
 //!   cannot call anything but the built-in functions listed in the design docs.
-//! * `ask(...)` calls are cut out of expression text first ([`ask::extract_asks`]).
+//!   Plain-word `not`, `and`, `or` work alongside `!`, `&&`, `||`. An unset field and a
+//!   `$context` key the app did not pass read as null, and null is false in a
+//!   condition. Reading a key a value does not have, or any key of null, is an
+//!   [`EvalError::Missing`] naming the path (D-68); `has()`, `first_of()` and `??`
+//!   never fail on one, and a choice that was not picked (`$refund.partial`) reads as
+//!   null (`false` for a choice without fields).
+//! * Inline asks, `ask.<person>("question", choices, ...)`, are cut out of expression
+//!   text first ([`ask::extract_asks`]).
 //! * Templates are minijinja with the same `$name` references ([`Compiler::template`]).
+//!   Null renders as empty text and non-text values as compact JSON. A missing path is
+//!   false in `{% if %}`, skipped by `has()`/`first_of()`, and an error when printed
+//!   or filtered.
+//!   Extra functions `size`, `has`, `first_of`; extra filters `truncate`, `json`,
+//!   `yaml`, `bullet`.
 
 pub mod ask;
 pub mod ast;
@@ -63,8 +75,8 @@ pub(crate) fn ids_like(s: &str) -> bool {
     agenz_model::ids::is_ident(s)
 }
 
-/// D-5: whether a string in a value position is an expression: it contains an `ask(` or `ask:name(`
-/// call, or a `$` reference outside `{{ }}`. (Otherwise a string with `{{` is a
+/// D-5: whether a string in a value position is an expression: it contains an
+/// `ask.<person>(` call, or a `$` reference outside `{{ }}`. (Otherwise a string with `{{` is a
 /// template, and anything else a literal.)
 pub fn is_expression_text(s: &str) -> bool {
     let b = s.as_bytes();
@@ -128,8 +140,14 @@ struct TemplateInfo {
     roots: Vec<String>,
     /// `$env.X` variables read.
     env_vars: Vec<String>,
-    /// Roots that are sum values narrowed to a variant: rendered as their payload.
-    payload_roots: Vec<String>,
+    /// Reference paths as written, without `$` (`invoice.amount`), to name a missing
+    /// one in an error.
+    paths: Vec<String>,
+    /// Paths that are a choice of a `one of` value (`refund.partial`): empty, not
+    /// missing, when another choice was picked.
+    choices: Vec<String>,
+    /// `$context` keys read: a key the app did not pass reads as null.
+    context_keys: Vec<String>,
 }
 
 /// Accumulates compiled expressions and templates of one program.
@@ -145,15 +163,35 @@ impl Default for Compiler {
     }
 }
 
-const JINJA_GLOBALS: &[&str] =
-    &["range", "dict", "namespace", "debug", "loop", "self", "super", "caller", "varargs", "kwargs"];
+/// Names a template may use without `$`: minijinja's own and Agenz's functions.
+const JINJA_GLOBALS: &[&str] = &[
+    "range",
+    "dict",
+    "namespace",
+    "debug",
+    "loop",
+    "self",
+    "super",
+    "caller",
+    "varargs",
+    "kwargs",
+    "size",
+    "has",
+    "first_of",
+    "true",
+    "false",
+    "none",
+    "True",
+    "False",
+    "None",
+];
 
 impl Compiler {
     pub fn new() -> Self {
         Compiler { exprs: vec![], templates: vec![], env: jinja_env() }
     }
 
-    /// Parse and type-check an expression (already free of `ask(...)`).
+    /// Parse and type-check an expression (already free of inline asks).
     pub fn expr(&mut self, src: &str, env: &TypeEnv) -> Result<(ExprId, Ty), ExprDiag> {
         let mut ast = parser::parse(src)?;
         let ty = check::Checker::new(env).check(&mut ast)?;
@@ -162,19 +200,31 @@ impl Compiler {
         Ok((id, ty))
     }
 
-    /// Compile a template and check its references.
+    /// Compile a template and check its references. `{% include %}` must already be
+    /// expanded (the loader does it from the prompts folder).
     pub fn template(&mut self, src: &str, env: &TypeEnv) -> Result<TemplateId, ExprDiag> {
-        let rewritten = template::rewrite(src);
+        let mut rewritten = template::rewrite(src);
         let name = format!("t{}", self.templates.len());
-        self.env
-            .add_template_owned(name.clone(), rewritten)
-            .map_err(|e| ExprDiag::new(format!("template: {}", jinja_msg(&e)), 0, src.len()))?;
-        let tmpl = self.env.get_template(&name).map_err(|e| ExprDiag::new(jinja_msg(&e), 0, src.len()))?;
-        let mut paths: Vec<String> = tmpl.undeclared_variables(true).into_iter().collect();
-        paths.sort();
+        let paths = {
+            let mut probe = minijinja::Environment::new();
+            probe
+                .add_template_owned(name.clone(), rewritten.clone())
+                .map_err(|e| ExprDiag::new(format!("template: {}", jinja_msg(&e)), 0, src.len()))?;
+            let tmpl = probe.get_template(&name).map_err(|e| ExprDiag::new(jinja_msg(&e), 0, src.len()))?;
+            let mut paths: Vec<String> = tmpl.undeclared_variables(true).into_iter().collect();
+            paths.sort();
+            paths
+        };
         let mut roots = IndexSet::new();
         let mut env_vars = IndexSet::new();
-        let mut payload_roots = IndexSet::new();
+        let mut context_keys = IndexSet::new();
+        // Paths ending in a choice without fields (`$refund.approve`), rendered as a
+        // comparison with the picked choice.
+        let mut unit_choices: Vec<(String, String, String)> = vec![];
+        // Paths through a choice with fields (`$refund.partial.amount`): the choice
+        // reads as its fields when picked and as empty otherwise.
+        let mut payload_choices: IndexSet<(String, String, String)> = IndexSet::new();
+        let mut shown_paths = vec![];
         for p in paths {
             let mut segs = p.split('.');
             let root = segs.next().unwrap_or_default();
@@ -205,30 +255,66 @@ impl Compiler {
                 end: src.len(),
                 kind: e.kind,
             })?;
-            let mut has_payload = false;
+            if let Kind::Variant { unit: true, name, .. } = &ast.kind {
+                let full = format!("__{}", &p[2..]);
+                let parent = full[..full.len() - name.len() - 1].to_string();
+                unit_choices.push((full, parent, name.clone()));
+            }
             ast.walk(&mut |n| {
-                if matches!(n.kind, Kind::PayloadSelect(..)) {
-                    has_payload = true;
+                if let Kind::Variant { unit: false, of, name } = &n.kind {
+                    let at = |e: &Expr| format!("__{}", &eval::path_text(e)[1..]);
+                    payload_choices.insert((at(n), at(of.as_ref()), name.clone()));
                 }
             });
-            if has_payload && !rest.is_empty() {
-                payload_roots.insert(r.to_string());
+            if r == "env"
+                && let Some(v) = rest.first()
+            {
+                env_vars.insert(v.to_string());
             }
-            if r == "env" {
-                if let Some(v) = rest.first() {
-                    env_vars.insert(v.to_string());
-                }
+            if r == "context"
+                && let Some(k) = rest.first()
+            {
+                context_keys.insert(k.to_string());
             }
+            shown_paths.push(text[1..].to_string());
             roots.insert(r.to_string());
         }
+        for (full, parent, choice) in &unit_choices {
+            rewritten = template::replace_path(&rewritten, full, &format!("({parent} == {choice:?})"));
+        }
+        let mut payload: Vec<_> = payload_choices.iter().collect();
+        payload.sort_by_key(|(full, _, _)| std::cmp::Reverse(full.len()));
+        for (full, parent, choice) in &payload {
+            rewritten = template::replace_path_prefix(&rewritten, full, &format!("__choice({parent}, {choice:?})"));
+        }
+        self.env
+            .add_template_owned(name.clone(), rewritten)
+            .map_err(|e| ExprDiag::new(format!("template: {}", jinja_msg(&e)), 0, src.len()))?;
         let id = TemplateId(self.templates.len() as u32);
         self.templates.push(TemplateInfo {
             name,
             roots: roots.into_iter().collect(),
             env_vars: env_vars.into_iter().collect(),
-            payload_roots: payload_roots.into_iter().collect(),
+            paths: shown_paths,
+            choices: payload_choices.into_iter().map(|(full, _, _)| full[2..].to_string()).collect(),
+            context_keys: context_keys.into_iter().collect(),
         });
         Ok(id)
+    }
+
+    /// The root references (without `$`) of an expression compiled so far.
+    pub fn expr_roots(&self, id: ExprId) -> IndexSet<String> {
+        self.exprs.get(id.0 as usize).map(|e| expr_roots(&e.ast)).unwrap_or_default()
+    }
+
+    /// The root references (without `$`) of a template compiled so far.
+    pub fn template_roots(&self, id: TemplateId) -> &[String] {
+        self.templates.get(id.0 as usize).map(|t| t.roots.as_slice()).unwrap_or(&[])
+    }
+
+    /// The `$env.X` variables a template compiled so far reads.
+    pub fn template_env_vars(&self, id: TemplateId) -> &[String] {
+        self.templates.get(id.0 as usize).map(|t| t.env_vars.as_slice()).unwrap_or(&[])
     }
 
     pub fn finish(self) -> Compiled {
@@ -248,29 +334,136 @@ fn jinja_msg(e: &minijinja::Error) -> String {
     }
 }
 
+/// The error detail of printing a missing path; `render` replaces it with the path.
+const MISSING: &str = "a missing value was printed";
+
+/// The first path of a template that does not resolve in `ctx`, as an error naming it.
+fn missing_path(ctx: &BTreeMap<String, Value>, t: &TemplateInfo) -> Option<EvalError> {
+    for p in &t.paths {
+        let mut segs = p.split('.');
+        let root = segs.next().unwrap_or_default();
+        if root == "env" {
+            continue;
+        }
+        let Some(mut cur) = ctx.get(&format!("__{root}")) else { continue };
+        let mut at = format!("${root}");
+        for seg in segs {
+            let here = format!("{}.{seg}", &at[1..]);
+            if t.choices.contains(&here) {
+                // A choice reads as its fields when picked: `{"partial": {...}}`.
+                match cur {
+                    Value::Object(o) if o.len() == 1 && o.contains_key(seg) => cur = &o[seg],
+                    Value::String(s) if s == seg => break,
+                    _ => {
+                        if p.len() > here.len() {
+                            return Some(EvalError::Missing(format!("`${p}`: `{here}` was not picked")));
+                        }
+                        break;
+                    }
+                }
+            } else {
+                match cur {
+                    Value::Object(o) if o.contains_key(seg) => cur = &o[seg],
+                    other => return Some(eval::missing_key(&at, seg, Some(other)).with_path(p)),
+                }
+            }
+            at = format!("${here}");
+        }
+    }
+    None
+}
+
+trait WithPath {
+    fn with_path(self, full: &str) -> EvalError;
+}
+
+impl WithPath for EvalError {
+    /// Name the whole path read (`$a.b.c`), not only its first missing part.
+    fn with_path(self, full: &str) -> EvalError {
+        match self {
+            EvalError::Missing(m) => match m.split_once("`: ") {
+                Some((_, why)) => EvalError::Missing(format!("`${full}`: {why}")),
+                None => EvalError::Missing(m),
+            },
+            other => other,
+        }
+    }
+}
+
 fn jinja_env() -> minijinja::Environment<'static> {
+    use minijinja::value::{Rest, Value as JValue};
     use minijinja::{Error, ErrorKind, UndefinedBehavior};
     let mut env = minijinja::Environment::new();
-    env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
+    // D-68: a missing path is false in `{% if %}`, skipped by `has()` and `first_of()`,
+    // and an error when printed or passed to a filter; null prints as empty text.
+    env.set_undefined_behavior(UndefinedBehavior::Chainable);
     env.set_formatter(|out, _state, value| {
+        let write = |out: &mut minijinja::Output, s: &str| {
+            out.write_str(s).map_err(|_| Error::new(ErrorKind::WriteFailure, "write failed"))
+        };
         if value.is_undefined() {
-            return Err(Error::new(ErrorKind::UndefinedError, "undefined value"));
+            return Err(Error::new(ErrorKind::UndefinedError, MISSING));
         }
-        if let Some(s) = value.as_str() {
-            out.write_str(s).map_err(|_| Error::new(ErrorKind::WriteFailure, "write failed"))?;
+        if value.is_none() {
             return Ok(());
         }
+        if let Some(s) = value.as_str() {
+            return write(out, s);
+        }
         let text = serde_json::to_string(value).map_err(|e| Error::new(ErrorKind::BadSerialization, e.to_string()))?;
-        out.write_str(&text).map_err(|_| Error::new(ErrorKind::WriteFailure, "write failed"))
+        write(out, &text)
     });
-    env.add_filter("json", |v: minijinja::Value| -> Result<String, Error> {
+    let present = |v: &JValue| !v.is_undefined() && !v.is_none();
+    let defined = |v: &JValue| -> Result<(), Error> {
+        if v.is_undefined() { Err(Error::new(ErrorKind::UndefinedError, MISSING)) } else { Ok(()) }
+    };
+    env.add_function("size", move |v: JValue| -> Result<usize, Error> {
+        defined(&v)?;
+        if v.is_none() {
+            return Ok(0);
+        }
+        if let Some(s) = v.as_str() {
+            return Ok(s.chars().count());
+        }
+        v.len().ok_or_else(|| Error::new(ErrorKind::InvalidOperation, format!("size() of {}", v.kind())))
+    });
+    env.add_function("has", move |v: JValue| present(&v));
+    env.add_function("first_of", move |args: Rest<JValue>| -> JValue {
+        args.iter().find(|v| present(v)).cloned().unwrap_or(JValue::from(()))
+    });
+    // `$refund.partial` in a template: the choice's fields when picked, else null.
+    env.add_function("__choice", |v: JValue, name: String| -> JValue {
+        if v.as_str() == Some(name.as_str()) {
+            return JValue::from(BTreeMap::<String, JValue>::new());
+        }
+        if v.len() == Some(1)
+            && let Ok(inner) = v.get_attr(&name)
+            && !inner.is_undefined()
+        {
+            return inner;
+        }
+        JValue::from(())
+    });
+    env.add_filter("truncate", move |v: JValue, n: usize| -> Result<String, Error> {
+        defined(&v)?;
+        let s = match v.as_str() {
+            Some(s) => s.to_string(),
+            None if v.is_none() => String::new(),
+            None => serde_json::to_string(&v).unwrap_or_default(),
+        };
+        Ok(template::truncate(&s, n))
+    });
+    env.add_filter("json", move |v: JValue| -> Result<String, Error> {
+        defined(&v)?;
         serde_json::to_string(&v).map_err(|e| Error::new(ErrorKind::BadSerialization, e.to_string()))
     });
-    env.add_filter("yaml", |v: minijinja::Value| -> Result<String, Error> {
+    env.add_filter("yaml", move |v: JValue| -> Result<String, Error> {
+        defined(&v)?;
         let j = serde_json::to_value(&v).map_err(|e| Error::new(ErrorKind::BadSerialization, e.to_string()))?;
         Ok(template::to_yaml(&j))
     });
-    env.add_filter("bullet", |v: minijinja::Value| -> Result<String, Error> {
+    env.add_filter("bullet", move |v: JValue| -> Result<String, Error> {
+        defined(&v)?;
         let j = serde_json::to_value(&v).map_err(|e| Error::new(ErrorKind::BadSerialization, e.to_string()))?;
         Ok(template::to_bullets(&j))
     });
@@ -302,6 +495,11 @@ impl Compiled {
         self.exprs.get(id.0 as usize).map(|e| expr_roots(&e.ast)).unwrap_or_default()
     }
 
+    /// The root references a template reads.
+    pub fn template_roots(&self, id: TemplateId) -> &[String] {
+        self.templates.get(id.0 as usize).map(|t| t.roots.as_slice()).unwrap_or(&[])
+    }
+
     /// Evaluate an expression.
     pub fn eval(&self, id: ExprId, scope: &dyn Scope) -> Result<Value, EvalError> {
         let e = self.exprs.get(id.0 as usize).ok_or_else(|| EvalError::Type(format!("unknown expression {}", id.0)))?;
@@ -309,16 +507,14 @@ impl Compiled {
         ev.eval(&e.ast).map(eval::V::into_value)
     }
 
-    /// Render a template.
+    /// Render a template. Null renders as empty text; printing a missing path or a
+    /// missing environment variable is an error.
     pub fn render(&self, id: TemplateId, scope: &dyn Scope) -> Result<String, EvalError> {
         let t = self
             .templates
             .get(id.0 as usize)
             .ok_or_else(|| EvalError::Template(format!("unknown template {}", id.0)))?;
         let mut ctx: BTreeMap<String, Value> = BTreeMap::new();
-        // Unset state fields stay undefined, as in Jinja: `{% if $x %}` and
-        // `$x is defined` work, while printing one fails (D-13 for templates).
-        let mut unset: Vec<&str> = vec![];
         for r in &t.roots {
             let v: Value = match r.as_str() {
                 _ if scope.local(r).is_some() => scope.local(r).map(Cow::into_owned).unwrap_or(Value::Null),
@@ -341,35 +537,25 @@ impl Compiled {
                     }
                     Value::Object(m)
                 }
-                f => match scope.field(f) {
-                    Some(v) => v.into_owned(),
-                    None => {
-                        unset.push(f);
-                        continue;
-                    }
-                },
-            };
-            let v = if t.payload_roots.contains(r) {
-                match v {
-                    Value::Object(mut o) if o.len() == 1 => {
-                        let k = o.keys().next().cloned().unwrap_or_default();
-                        o.remove(&k).unwrap_or(Value::Null)
-                    }
-                    other => other,
-                }
-            } else {
-                v
+                // A field nothing has written reads as null: false in `{% if %}` and
+                // empty when printed.
+                f => scope.field(f).map(Cow::into_owned).unwrap_or(Value::Null),
             };
             ctx.insert(format!("__{r}"), v);
         }
+        if let Some(Value::Object(c)) = ctx.get_mut("__context") {
+            for k in &t.context_keys {
+                c.entry(k.clone()).or_insert(Value::Null);
+            }
+        }
         let tmpl = self.env.get_template(&t.name).map_err(|e| EvalError::Template(jinja_msg(&e)))?;
         tmpl.render(minijinja::Value::from(minijinja::value::Serde(&ctx))).map_err(|e| {
-            if e.kind() == minijinja::ErrorKind::UndefinedError && !unset.is_empty() {
-                let names: Vec<String> = unset.iter().map(|f| format!("`${f}`")).collect();
-                EvalError::Missing(format!("{} is not set", names.join(", ")))
-            } else {
-                EvalError::Template(jinja_msg(&e))
+            if e.kind() == minijinja::ErrorKind::UndefinedError
+                && let Some(named) = missing_path(&ctx, t)
+            {
+                return named;
             }
+            EvalError::Template(jinja_msg(&e))
         })
     }
 }

@@ -1,0 +1,18 @@
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  send_email: {}
+steps:
+  draft:
+    prompt: "Reply to {{ $input }}"
+  route:
+    match: has($context.email) and not startsWith($context.email, 'noreply')
+    next:
+      yes: send
+      no: done
+  send:
+    tool: send_email
+    with: { to: $context.email, body: $draft }
+    next: done
+  done:
+    return: { reply: $draft, sent: has($send) }

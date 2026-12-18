@@ -1,0 +1,17 @@
+# expect: NonExhaustiveMatch @ steps.r.next
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  C: { ok: yes/no }
+steps:
+  a:
+    prompt: hi
+    returns: C
+  b:
+    prompt: bye
+    returns: C
+  r:
+    match: [$a.ok, $b.ok]
+    next:
+      "no, _": end
+      "yes, yes": end

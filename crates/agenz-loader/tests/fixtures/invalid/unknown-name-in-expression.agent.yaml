@@ -1,0 +1,10 @@
+# expect: UnknownName @ steps.a.match
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    match: $answr == 'x'
+    next:
+      yes: end
+      no: end

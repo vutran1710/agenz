@@ -1,0 +1,9 @@
+# expect: TypeMismatch @ steps.a.returns
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Review: { ok: yes/no }
+steps:
+  a:
+    prompt: hi
+    returns: Revew

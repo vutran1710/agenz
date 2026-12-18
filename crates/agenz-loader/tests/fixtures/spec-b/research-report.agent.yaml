@@ -1,0 +1,118 @@
+# Spec appendix B, verbatim.
+name: research-report
+version: 0.1.0
+description: Researches a topic, drafts a report, and publishes it after review
+
+prompts: ./prompts                 # _system.md applies to every prompt step
+
+models:
+  fast:
+    use: anthropic/claude-haiku-5-5
+  smart:
+    use: claude-sonnet-5-5
+    via: anthropic
+    fallback: [fast]
+
+types:
+  Plan: { questions: list of text }
+  Finding: { question: text, answer: text, urls: list of text }
+  FactCheck: { ok: yes/no, gaps: list of text }
+  StyleCheck: { ok: yes/no, notes: text }
+  EditorDecision:
+    one of:
+      - approve
+      - revise: { notes: text }
+      - reject: { reason: text }
+  SearchQuery: { query: text }
+  PageRequest: { url: text }
+
+state:
+  findings: list of Finding        # a list field: each research round appends
+  cost: total
+
+tools:
+  web_search:
+    description: Search the web and return the top results with URLs
+    input: SearchQuery
+    mcp: { server: https://search.internal/mcp, tool: search }
+    retries: 2
+  fetch_page:
+    description: Download a page and return its readable text
+    input: PageRequest
+    command: [./bin/fetch-readable]
+    timeout: 20s
+    retries: 1
+  publish: {}                      # provided by the app (writes to the CMS)
+
+ask:
+  editor:
+    slack: { channel: "#research-editors", token: $env.SLACK_BOT_TOKEN }
+
+limits:
+  max_steps: 200
+  timeout: 30m
+  wait_timeout: 3d
+
+checkpoints: sqlite
+
+steps:
+  plan:                            # prompts/plan.md
+    model: smart
+    returns: Plan
+
+  research:                        # prompts/research.md: the plan's questions, later the gaps
+    tools: [web_search, fetch_page]
+    max_tool_rounds: 12
+    model: fast
+    returns: list of Finding
+    save: findings                 # appends this round's answers
+    max_runs: 3                    # review can send the run back here
+    on_max: draft
+
+  draft:                           # prompts/draft.md
+    model: smart
+    max_runs: 4
+    on_max: editor
+    next: [fact_check, style_check]   # two reviews in parallel
+
+  fact_check:                      # prompts/fact_check.md
+    model: smart
+    returns: FactCheck
+    next: review
+
+  style_check:                     # prompts/style_check.md
+    model: fast
+    returns: StyleCheck
+    next: review
+
+  review:                          # routing step: reads both reviews, so it waits for both
+    match: [$fact_check.ok, $style_check.ok]
+    next:
+      "no, _": research            # research reads $fact_check.gaps
+      "yes, no": draft
+      "yes, yes": editor
+
+  editor:
+    ask: editor
+    question: |
+      Report on "{{ $input }}" is ready ({{ size($findings) }} findings).
+      {{ $draft | truncate(1500) }}
+    choices: EditorDecision
+    timeout: 48h
+    default: reject
+    next:
+      approve: publish
+      revise: draft
+      reject: rejected
+
+  publish:
+    tool: publish
+    with: { title: $input, body: $draft, sources: $findings }
+    check:
+      $draft: text
+
+  published:
+    return: { status: published, url: $publish.url }
+
+  rejected:
+    return: { status: rejected, reason: $editor.reject.reason }

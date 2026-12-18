@@ -1,0 +1,15 @@
+# warn: MixedOutput @ steps.a
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  R: { ok: yes/no }
+steps:
+  a:
+    prompt: hi
+    returns: R
+    match: $a.ok
+    next:
+      yes: end
+      no: b
+  b:
+    prompt: plain text

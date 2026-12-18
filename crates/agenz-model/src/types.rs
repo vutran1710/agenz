@@ -30,7 +30,7 @@ pub enum Ty {
     Record(Arc<RecordTy>),
     /// A declared record or sum type.
     Named(String),
-    /// `One<T>` of an `ask` with `custom: true`: a `T` or `{"custom": string}`.
+    /// The answer of an ask with `allow_other: true`: a `T` or `{"other": text}`.
     OrCustom(Box<Ty>),
     /// `Result<T, Error>`: `{"Ok": T}` or `{"Err": {kind, message, step}}`.
     Result(Box<Ty>),
@@ -211,11 +211,11 @@ impl TypeTable {
             Ty::OrCustom(t) => {
                 if let Value::Object(o) = &value
                     && o.len() == 1
-                    && let Some(c) = o.get("custom")
+                    && let Some(c) = o.get(crate::ask::OTHER)
                 {
                     return match c {
                         Value::String(_) => Ok(value),
-                        other => Err(TypeErr::new(&join(path, "custom"), "string", kind_name(other))),
+                        other => Err(TypeErr::new(&join(path, crate::ask::OTHER), "string", kind_name(other))),
                     };
                 }
                 self.conform_at(t, value, path, depth + 1)
@@ -535,7 +535,7 @@ mod tests {
     #[case::record_complete(named("Message"), json!({"role": "user", "text": "hi"}))]
     #[case::sum_variant_with_payload(named("Decision"), json!({"Reject": {"reason": "dup"}}))]
     #[case::map_with_sum_key(route_map(), json!({"billing": 1}))]
-    #[case::or_custom_free_text(or_custom_decision(), json!({"custom": "free text"}))]
+    #[case::or_custom_free_text(or_custom_decision(), json!({"other": "free text"}))]
     #[case::or_custom_variant(or_custom_decision(), json!("Approve"))]
     fn conform_accepts(table: TypeTable, #[case] ty: Ty, #[case] input: Value) {
         assert!(table.conform(&ty, input).is_ok());
@@ -547,7 +547,7 @@ mod tests {
     #[case::sum_payload_missing_field(named("Decision"), json!({"Reject": {}}))]
     #[case::sum_unknown_variant(named("Decision"), json!("Maybe"))]
     #[case::map_unknown_sum_key(route_map(), json!({"sales": 1}))]
-    #[case::or_custom_non_string(or_custom_decision(), json!({"custom": 1}))]
+    #[case::or_custom_non_string(or_custom_decision(), json!({"other": 1}))]
     fn conform_rejects(table: TypeTable, #[case] ty: Ty, #[case] input: Value) {
         assert!(table.conform(&ty, input).is_err());
     }

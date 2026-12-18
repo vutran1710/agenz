@@ -1,0 +1,8 @@
+# expect: UnresolvableRead @ steps.a
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: "Use {{ $b }}"
+  b:
+    prompt: hi

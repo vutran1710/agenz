@@ -1,0 +1,15 @@
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    classify: $input
+    min_confidence: 0.6
+    next:
+      billing: { to: bill, description: Charges and refunds }
+      tech: { to: help }
+      other: help
+  bill:
+    prompt: "Billing: {{ $input }}"
+    next: end
+  help:
+    prompt: "Help with {{ $topic }}: {{ $input }}"

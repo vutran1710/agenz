@@ -1,0 +1,8 @@
+# expect: ReservedName @ state.run
+name: t
+model: anthropic/claude-haiku-5-5
+state:
+  run: total
+steps:
+  a:
+    prompt: hi

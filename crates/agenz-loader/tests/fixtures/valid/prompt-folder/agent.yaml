@@ -1,0 +1,10 @@
+# warn: UnusedPromptFile @ prompts
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Plan: { questions: list of text }
+steps:
+  plan:
+    returns: Plan
+  write:
+    model: default

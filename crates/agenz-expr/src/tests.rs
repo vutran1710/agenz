@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use agenz_model::{RecordTy, SumTy, Ty, TypeDef, TypeTable};
+use agenz_model::{EvalError, RecordTy, SumTy, Ty, TypeDef, TypeTable};
 use indexmap::{IndexMap, IndexSet};
 use rstest::rstest;
 use serde_json::{Map, Value, json};
@@ -10,6 +10,7 @@ use super::*;
 struct S {
     state: Map<String, Value>,
     input: Value,
+    context: Value,
     locals: Map<String, Value>,
 }
 
@@ -20,21 +21,21 @@ impl Scope for S {
     fn input(&self) -> &Value {
         &self.input
     }
+    fn context(&self) -> &Value {
+        &self.context
+    }
     fn run_id(&self) -> String {
         "r1".into()
     }
     fn steps(&self) -> u32 {
         4
     }
-    fn caller(&self) -> Option<String> {
-        Some("main".into())
+    fn runs(&self, step: &str) -> u32 {
+        if step == "reply" { 2 } else { 0 }
     }
-    fn visits(&self, step: &str) -> u32 {
-        if step == "check" { 2 } else { 0 }
-    }
-    fn all_visits(&self) -> Map<String, Value> {
+    fn all_runs(&self) -> Map<String, Value> {
         let mut m = Map::new();
-        m.insert("check".into(), json!(2));
+        m.insert("reply".into(), json!(2));
         m
     }
     fn env(&self, name: &str) -> Option<String> {
@@ -45,23 +46,20 @@ impl Scope for S {
     }
 }
 
+fn record(fields: &[(&str, Ty)]) -> RecordTy {
+    RecordTy { fields: fields.iter().map(|(k, t)| (k.to_string(), t.clone())).collect() }
+}
+
 fn types() -> TypeTable {
     let mut defs = IndexMap::new();
+    defs.insert("Doc".to_string(), TypeDef::Record(record(&[("title", Ty::String), ("score", Ty::Number)])));
     defs.insert(
-        "Doc".to_string(),
-        TypeDef::Record(RecordTy {
-            fields: [("title".to_string(), Ty::String), ("score".to_string(), Ty::Number)].into_iter().collect(),
-        }),
-    );
-    defs.insert(
-        "Decision".to_string(),
+        "Refund".to_string(),
         TypeDef::Sum(SumTy {
             variants: [
-                ("Approve".to_string(), None),
-                (
-                    "Reject".to_string(),
-                    Some(RecordTy { fields: [("reason".to_string(), Ty::String)].into_iter().collect() }),
-                ),
+                ("approve".to_string(), None),
+                ("partial".to_string(), Some(record(&[("amount", Ty::Number)]))),
+                ("reject".to_string(), Some(record(&[("reason", Ty::String)]))),
             ]
             .into_iter()
             .collect(),
@@ -73,45 +71,63 @@ fn types() -> TypeTable {
 struct Fixture {
     types: TypeTable,
     state: IndexMap<String, Ty>,
-    inputs: IndexMap<String, Ty>,
     steps: IndexSet<String>,
 }
 
 fn fixture() -> Fixture {
     let state: IndexMap<String, Ty> = [
-        ("critique".to_string(), Ty::record([("pass".to_string(), Ty::Bool), ("notes".to_string(), Ty::String)])),
+        ("review".to_string(), Ty::record([("ok".to_string(), Ty::Bool), ("notes".to_string(), Ty::String)])),
         ("docs".to_string(), Ty::list(Ty::Named("Doc".into()))),
         ("total".to_string(), Ty::Int),
         ("tier".to_string(), Ty::String),
-        ("decision".to_string(), Ty::Named("Decision".into())),
+        ("refund".to_string(), Ty::Named("Refund".into())),
+        ("other_refund".to_string(), Ty::Named("Refund".into())),
+        ("unit_refund".to_string(), Ty::Named("Refund".into())),
         ("maybe".to_string(), Ty::optional(Ty::String)),
         ("blob".to_string(), Ty::Json),
         ("tags".to_string(), Ty::list(Ty::String)),
+        ("unset".to_string(), Ty::String),
+        ("unset_review".to_string(), Ty::record([("ok".to_string(), Ty::Bool)])),
+        ("gaps".to_string(), Ty::list(Ty::String)),
+        ("null_review".to_string(), Ty::record([("ok".to_string(), Ty::Bool), ("notes".to_string(), Ty::String)])),
+        ("null_docs".to_string(), Ty::list(Ty::Named("Doc".into()))),
+        ("null_refund".to_string(), Ty::Named("Refund".into())),
     ]
     .into_iter()
     .collect();
-    let inputs: IndexMap<String, Ty> = [("message".to_string(), Ty::String)].into_iter().collect();
-    let steps: IndexSet<String> = ["check".to_string(), "answer".to_string()].into_iter().collect();
-    Fixture { types: types(), state, inputs, steps }
+    let steps: IndexSet<String> = ["reply".to_string(), "answer".to_string()].into_iter().collect();
+    Fixture { types: types(), state, steps }
 }
 
 fn scope() -> S {
     let state = json!({
-        "critique": {"pass": false, "notes": "no source"},
+        "review": {"ok": false, "notes": "no source"},
         "docs": [{"title": "a", "score": 0.5}, {"title": "b", "score": 0.9}],
         "total": 120,
         "tier": "gold",
-        "decision": {"Reject": {"reason": "dup"}},
+        "refund": {"partial": {"amount": 40}},
+        "other_refund": {"reject": {"reason": "dup"}},
+        "unit_refund": "approve",
         "maybe": null,
         "blob": {"x": [1, 2, 3]},
         "tags": ["b", "a"],
+        "gaps": ["why?"],
+        // Declared fields the engine reports as null before anything writes them.
+        "null_review": null,
+        "null_docs": null,
+        "null_refund": null,
     });
-    S { state: state.as_object().unwrap().clone(), input: json!({"message": "refund order 123"}), locals: Map::new() }
+    S {
+        state: state.as_object().unwrap().clone(),
+        input: json!("refund order 123"),
+        context: json!({"customer_id": "c-9", "email": "a@b.c"}),
+        locals: Map::new(),
+    }
 }
 
 fn run(src: &str) -> Value {
     let f = fixture();
-    let env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
     let mut c = Compiler::new();
     let (id, _) = c.expr(src, &env).unwrap_or_else(|e| panic!("{src}: {e}"));
     let compiled = c.finish();
@@ -120,15 +136,25 @@ fn run(src: &str) -> Value {
 
 fn ty(src: &str) -> Result<Ty, ExprDiag> {
     let f = fixture();
-    let env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
     check_expr(src, &env)
 }
 
+fn render(src: &str) -> String {
+    let f = fixture();
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
+    let mut c = Compiler::new();
+    let t = c.template(src, &env).unwrap_or_else(|e| panic!("{src}: {e}"));
+    c.finish().render(t, &scope()).unwrap_or_else(|e| panic!("{src}: {e}"))
+}
+
 #[rstest]
-#[case::and_short_circuits_false("$critique.pass && $run.visits.check < 3", json!(false))]
-#[case::negated_and("!$critique.pass && $run.visits.check < 3", json!(true))]
-#[case::comparison_and_membership(r#"$total > 100 && $tier in ["gold", "vip"]"#, json!(true))]
-fn evaluates_spec_examples(#[case] src: &str, #[case] expected: Value) {
+#[case::symbols("!$review.ok && $run.runs.reply < 3", json!(true))]
+#[case::words("not $review.ok and $run.runs.reply < 3", json!(true))]
+#[case::word_not_negates_comparison("not $total == 120", json!(false))]
+#[case::word_or("$review.ok or $tier == 'gold'", json!(true))]
+#[case::comparison_and_membership(r#"$total > 100 and $tier in ["gold", "vip"]"#, json!(true))]
+fn conditions(#[case] src: &str, #[case] expected: Value) {
     assert_eq!(run(src), expected);
 }
 
@@ -138,10 +164,15 @@ fn evaluates_spec_examples(#[case] src: &str, #[case] expected: Value) {
 #[case::float_division("$total / 7.0 > 17.1", json!(true))]
 #[case::modulo("$total % 7", json!(1))]
 #[case::string_concat("'a' + 'b'", json!("ab"))]
-#[case::contains("$input.message.contains('refund')", json!(true))]
-#[case::starts_and_ends_with("$input.message.startsWith('ref') && $input.message.endsWith('123')", json!(true))]
-#[case::regex_matches("$input.message.matches('[0-9]+')", json!(true))]
-#[case::string_size("size($input.message)", json!(16))]
+#[case::contains_method("$input.contains('refund')", json!(true))]
+#[case::contains_function("contains($input, 'refund')", json!(true))]
+#[case::contains_in_list("contains($tags, 'a')", json!(true))]
+#[case::list_contains_method("$tags.contains('z')", json!(false))]
+#[case::starts_with_function("startsWith($input, 'ref') and $input.endsWith('123')", json!(true))]
+#[case::regex_matches("$input.matches('[0-9]+')", json!(true))]
+#[case::regex_matches_function("matches($input, '^refund')", json!(true))]
+#[case::string_size("size($input)", json!(16))]
+#[case::list_size("size($tags)", json!(2))]
 #[case::upper_ascii("$tier.upperAscii()", json!("GOLD"))]
 #[case::join("$tags.join(',')", json!("b,a"))]
 fn arithmetic_and_strings(#[case] src: &str, #[case] expected: Value) {
@@ -155,64 +186,108 @@ fn arithmetic_and_strings(#[case] src: &str, #[case] expected: Value) {
 #[case::map("$docs.map(d, d.title)", json!(["a", "b"]))]
 #[case::filter_then_map("$docs.filter(d, d.score > 0.6).map(d, d.title)", json!(["b"]))]
 #[case::map_with_filter("$docs.map(d, d.score > 0.6, d.title)", json!(["b"]))]
-#[case::has("has($critique.notes)", json!(true))]
 fn macros(#[case] src: &str, #[case] expected: Value) {
     assert_eq!(run(src), expected);
 }
 
+// D-68: an unset field and a key the app did not pass read as null; `has`,
+// `first_of` and `??` never fail.
 #[rstest]
-#[case::null_field_falls_back("$maybe ?? 'none'", json!("none"))]
-#[case::set_env_wins("$env.REGION ?? 'us'", json!("eu"))]
-#[case::missing_env_falls_back("$env.MISSING ?? 'us'", json!("us"))]
+#[case::has_present_field("has($review.notes)", json!(true))]
+#[case::has_context_key("has($context.email)", json!(true))]
+#[case::has_missing_context_key("has($context.phone)", json!(false))]
+#[case::has_unset_field("has($unset)", json!(false))]
+#[case::has_null_field("has($maybe)", json!(false))]
+#[case::has_path_into_unset("has($unset_review.ok)", json!(false))]
+#[case::has_missing_json_path("has($blob.y.z)", json!(false))]
+#[case::has_guards_a_path("has($null_review) and $null_review.ok", json!(false))]
+#[case::unset_field_is_null("$unset", json!(null))]
+#[case::null_field_is_null("$null_review", json!(null))]
+#[case::missing_context_key_is_null("$context.phone", json!(null))]
+#[case::first_of_skips_null("first_of($unset, $maybe, $tier)", json!("gold"))]
+#[case::first_of_skips_missing_path("first_of($unset_review.ok, $gaps)", json!(["why?"]))]
+#[case::first_of_all_null("first_of($unset, $maybe)", json!(null))]
+#[case::coalesce("$maybe ?? 'none'", json!("none"))]
+#[case::coalesce_missing_path("$null_review.notes ?? 'none'", json!("none"))]
+#[case::env_set("$env.REGION ?? 'us'", json!("eu"))]
+#[case::env_missing_is_null("$env.MISSING ?? 'us'", json!("us"))]
 #[case::null_equals_null("$maybe == null", json!(true))]
-fn coalesce_and_optionals(#[case] src: &str, #[case] expected: Value) {
+#[case::size_of_unset("size($unset)", json!(0))]
+#[case::size_of_null_field("size($null_docs)", json!(0))]
+#[case::unset_choice_is_not_picked("$null_refund.approve", json!(false))]
+#[case::unset_choice_payload_is_null("$null_refund.partial", json!(null))]
+fn missing_values_read_as_null(#[case] src: &str, #[case] expected: Value) {
     assert_eq!(run(src), expected);
+}
+
+// D-68: reading a key a value does not have, or any key of null or of a non-object,
+// is a step error naming the path.
+#[rstest]
+#[case::path_into_unset("$unset_review.ok", "`$unset_review.ok`: `unset_review` is not set")]
+#[case::path_into_null_field("$null_review.notes", "`$null_review.notes`: `null_review` is not set")]
+#[case::missing_key("$blob.y", "`$blob.y`: `blob` has no `y`")]
+#[case::key_of_a_list("$blob.x.y", "`$blob.x.y`: `blob.x` is list, which has no fields")]
+#[case::index_into_null("$null_docs[0]", "`$null_docs[0]`: `null_docs` is not set")]
+#[case::through_a_missing_context_key("$context.phone.area", "`$context.phone.area`: `context.phone` is not set")]
+#[case::fields_of_another_choice("$refund.reject.reason", "`$refund.reject.reason`: `refund.reject` is not set")]
+#[case::in_a_condition("not $unset_review.ok", "`$unset_review.ok`")]
+#[case::macro_variable("$blob.x.exists(v, v.a == 1)", "`v.a`: `v` is int, which has no fields")]
+fn missing_paths_are_errors(#[case] src: &str, #[case] message: &str) {
+    let f = fixture();
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
+    let mut c = Compiler::new();
+    let (id, _) = c.expr(src, &env).unwrap_or_else(|e| panic!("{src}: {e}"));
+    match c.finish().eval(id, &scope()) {
+        Err(EvalError::Missing(m)) => assert!(m.contains(message), "{src}: {m}"),
+        other => panic!("{src}: expected a missing-path error, got {other:?}"),
+    }
 }
 
 #[rstest]
 #[case::id("$run.id", json!("r1"))]
 #[case::steps("$run.steps", json!(4))]
-#[case::caller("$run.caller", json!("main"))]
-#[case::unvisited_step("$run.visits.answer", json!(0))]
-fn run_metadata(#[case] src: &str, #[case] expected: Value) {
+#[case::runs_of_step("$run.runs.reply", json!(2))]
+#[case::step_not_run("$run.runs.answer", json!(0))]
+#[case::input_is_text("$input", json!("refund order 123"))]
+#[case::context_path("$context.customer_id", json!("c-9"))]
+fn references(#[case] src: &str, #[case] expected: Value) {
     assert_eq!(run(src), expected);
 }
 
 #[rstest]
-#[case::matching_variant(r#"is($decision, "Reject")"#, json!(true))]
-#[case::other_variant(r#"is($decision, "Approve")"#, json!(false))]
-fn sum_types(#[case] src: &str, #[case] expected: Value) {
+#[case::picked_choice_is_its_fields("$refund.partial", json!({"amount": 40}))]
+#[case::picked_choice_field("$refund.partial.amount", json!(40))]
+#[case::other_choice_is_null("$refund.reject", json!(null))]
+#[case::choice_as_condition("$refund.partial and $refund.partial.amount > 10", json!(true))]
+#[case::other_choice_as_condition("not $refund.reject", json!(true))]
+#[case::unit_choice_picked("$unit_refund.approve", json!(true))]
+#[case::unit_choice_not_picked("$refund.approve", json!(false))]
+#[case::unit_choice_compare_text("$unit_refund == 'approve'", json!(true))]
+#[case::is_function(r#"is($other_refund, "reject")"#, json!(true))]
+fn choices(#[case] src: &str, #[case] expected: Value) {
     assert_eq!(run(src), expected);
-}
-
-#[test]
-fn payload_needs_narrowing() {
-    let f = fixture();
-    let mut env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
-    let e = check_expr("$decision.reason", &env).unwrap_err();
-    assert!(e.message.contains("only available inside a `match` case"), "{}", e.message);
-    env.narrowed.insert("decision".into(), "Reject".into());
-    let mut c = Compiler::new();
-    let (id, t) = c.expr("$decision.reason", &env).unwrap();
-    assert_eq!(t, Ty::String);
-    assert_eq!(c.finish().eval(id, &scope()).unwrap(), json!("dup"));
 }
 
 /// `kind: None` means the expression must be rejected, whatever the diagnostic kind.
 #[rstest]
 #[case::unknown_state_field("$nope", Some(DiagKind::UnknownField))]
-#[case::unknown_record_field("$critique.missing", Some(DiagKind::UnknownField))]
-#[case::unknown_step("$run.visits.nostep", Some(DiagKind::UnknownStep))]
+#[case::unknown_record_field("$review.missing", Some(DiagKind::TypeMismatch))]
+#[case::unknown_choice("$refund.maybe", Some(DiagKind::TypeMismatch))]
+#[case::field_of_unit_choice("$refund.approve.x", Some(DiagKind::TypeMismatch))]
+#[case::unknown_step("$run.runs.nostep", Some(DiagKind::UnknownStep))]
 #[case::int_plus_string("$total + 'x'", Some(DiagKind::TypeMismatch))]
-#[case::string_in_and("$tier && true", Some(DiagKind::TypeMismatch))]
+#[case::text_as_condition("$tier and true", Some(DiagKind::TypeMismatch))]
+#[case::field_of_text("$input.nope", Some(DiagKind::TypeMismatch))]
 #[case::bare_identifier("nope", None)]
 #[case::unknown_function("unknownfn(1)", None)]
 #[case::invalid_regex_literal("$tier.matches('[')", None)]
-#[case::unknown_sum_variant(r#"is($decision, "Maybe")"#, None)]
+#[case::unknown_choice_in_is(r#"is($refund, "maybe")"#, None)]
+#[case::first_of_without_values("first_of()", None)]
+#[case::dangling_word_operator("$review.ok and", None)]
 fn type_errors(#[case] src: &str, #[case] kind: Option<DiagKind>) {
     let e = ty(src).unwrap_err();
     if let Some(kind) = kind {
-        assert_eq!(e.kind, kind);
+        assert_eq!(e.kind, kind, "{src}: {}", e.message);
     }
 }
 
@@ -220,6 +295,13 @@ fn type_errors(#[case] src: &str, #[case] kind: Option<DiagKind>) {
 #[case::json_arithmetic_stays_json("$blob.x[0] + 1", Ty::Json)]
 #[case::list_index_then_field("$docs[0].title", Ty::String)]
 #[case::conditional("$total > 1 ? 'a' : 'b'", Ty::String)]
+#[case::input("$input", Ty::String)]
+#[case::context("$context.anything.at.all", Ty::Json)]
+#[case::unit_choice("$refund.approve", Ty::Bool)]
+#[case::choice_fields("$refund.partial", Ty::optional(Ty::record([("amount".to_string(), Ty::Number)])))]
+#[case::choice_field("$refund.partial.amount", Ty::Number)]
+#[case::first_of_lists("first_of($gaps, $tags)", Ty::optional(Ty::list(Ty::String)))]
+#[case::has("has($context.email)", Ty::Bool)]
 fn infers_types(#[case] src: &str, #[case] expected: Ty) {
     assert_eq!(ty(src).unwrap(), expected);
 }
@@ -227,14 +309,14 @@ fn infers_types(#[case] src: &str, #[case] expected: Ty) {
 #[test]
 fn runtime_errors() {
     let f = fixture();
-    let env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
     let mut c = Compiler::new();
     let (a, _) = c.expr("$total / 0", &env).unwrap();
     let (b, _) = c.expr("$docs[5]", &env).unwrap();
-    let (d, _) = c.expr("false && $total / 0 > 1", &env).unwrap();
+    let (d, _) = c.expr("false and $total / 0 > 1", &env).unwrap();
     let compiled = c.finish();
-    assert_eq!(compiled.eval(a, &scope()).unwrap_err(), agenz_model::EvalError::DivisionByZero);
-    assert!(matches!(compiled.eval(b, &scope()).unwrap_err(), agenz_model::EvalError::Index { .. }));
+    assert_eq!(compiled.eval(a, &scope()).unwrap_err(), EvalError::DivisionByZero);
+    assert!(matches!(compiled.eval(b, &scope()).unwrap_err(), EvalError::Index { .. }));
     assert_eq!(compiled.eval(d, &scope()).unwrap(), json!(false));
 }
 
@@ -251,33 +333,77 @@ fn durations_and_timestamps(#[case] src: &str, #[case] expected: Value) {
 
 #[rstest]
 #[case::bullet_filter(
-    "Answer {{ $input.message }} using:\n{{ $docs | bullet }}",
+    "Answer {{ $input }} using:\n{{ $docs | bullet }}",
     "Answer refund order 123 using:\n- {\"score\":0.5,\"title\":\"a\"}\n- {\"score\":0.9,\"title\":\"b\"}"
 )]
-#[case::default_and_json_filter(
-    "{{ $critique }} / {{ $total }} / {{ $tags | json }}",
-    "{\"notes\":\"no source\",\"pass\":false} / 120 / [\"b\",\"a\"]"
+#[case::compact_json(
+    "{{ $review }} / {{ $total }} / {{ $tags | json }}",
+    "{\"notes\":\"no source\",\"ok\":false} / 120 / [\"b\",\"a\"]"
 )]
-#[case::yaml_filter("{{ $critique | yaml }}", "notes: no source\npass: false")]
+#[case::yaml_filter("{{ $review | yaml }}", "notes: no source\nok: false")]
 #[case::for_loop_and_env("{% for d in $docs %}{{ d.title }};{% endfor %} {{ $env.REGION }}", "a;b; eu")]
+#[case::size_function("{{ size($docs) }} docs, {{ size($input) }} chars", "2 docs, 16 chars")]
+#[case::truncate_filter("{{ $input | truncate(6) }}", "refun…")]
+#[case::truncate_short_text("{{ $tier | truncate(10) }}", "gold")]
+#[case::unset_prints_empty("[{{ $unset }}][{{ $context.phone }}][{{ $maybe }}]", "[][][]")]
+#[case::if_on_missing("{% if $unset %}x{% else %}none{% endif %}", "none")]
+#[case::word_operators("{% if $review and not $review.ok %}fix: {{ $review.notes }}{% endif %}", "fix: no source")]
+#[case::has_function("{% if has($context.email) %}mail{% endif %}{% if has($unset) %}!{% endif %}", "mail")]
+#[case::first_of_loop("{% for q in first_of($unset_review.ok, $gaps) %}- {{ q }}{% endfor %}", "- why?")]
+#[case::payload_choice("{% if $refund.partial %}{{ $refund.partial.amount }}{% endif %}", "40")]
+#[case::other_payload_choice("{% if $refund.reject %}no{% else %}[{{ $refund.reject }}]{% endif %}", "[]")]
+#[case::picked_payload_printed("{{ $refund.partial }}", "{\"amount\":40}")]
+#[case::missing_path_in_if("{% if $blob.y.z %}x{% else %}none{% endif %}", "none")]
+#[case::has_on_missing_path("{% if has($blob.y.z) %}x{% endif %}{% if has($blob.x) %}ok{% endif %}", "ok")]
+#[case::first_of_skips_missing("{{ first_of($blob.y, $tier) }}", "gold")]
+#[case::unit_choice_picked("{% if $unit_refund.approve %}yes{% endif %}", "yes")]
+#[case::unit_choice_not_picked("{% if $refund.approve %}yes{% else %}no{% endif %}", "no")]
+#[case::unit_choice_value("{{ $unit_refund }}", "approve")]
+#[case::choice_compare("{% if $unit_refund == 'approve' %}ok{% endif %}", "ok")]
+#[case::run_metadata("{{ $run.id }}:{{ $run.runs.reply }}", "r1:2")]
+#[case::null_field_prints_empty("[{{ $null_review }}][{{ $null_docs }}]", "[][]")]
+#[case::if_on_null_field("{% if $null_review %}x{% else %}none{% endif %}", "none")]
+#[case::if_on_path_into_null("{% if $null_review.ok %}x{% else %}none{% endif %}", "none")]
+#[case::for_over_null_field("[{% for d in $null_docs %}{{ d.title }}{% endfor %}]", "[]")]
+#[case::truncate_null_field("[{{ $null_review | truncate(5) }}]", "[]")]
+#[case::size_of_null_field("{{ size($null_docs) }}", "0")]
+#[case::choice_of_null_field("{% if $null_refund.partial %}x{% else %}none{% endif %}", "none")]
 fn templates_render(#[case] src: &str, #[case] expected: &str) {
+    assert_eq!(render(src), expected);
+}
+
+// D-68 in templates: printing a missing path (or passing it to a filter) is an error
+// naming it.
+#[rstest]
+#[case::path_into_unset("{{ $unset_review.ok }}", "`$unset_review.ok`: `unset_review` is not set")]
+#[case::missing_key("[{{ $blob.y }}]", "`$blob.y`: `blob` has no `y`")]
+#[case::fields_of_another_choice(
+    "{{ $refund.reject.reason }}",
+    "`$refund.reject.reason`: `refund.reject` was not picked"
+)]
+#[case::through_a_filter("{{ $blob.y | truncate(3) }}", "`$blob.y`")]
+#[case::through_size("{{ size($blob.y) }}", "`$blob.y`")]
+fn template_missing_paths_are_errors(#[case] src: &str, #[case] message: &str) {
     let f = fixture();
-    let env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
     let mut c = Compiler::new();
-    let t = c.template(src, &env).unwrap();
-    let compiled = c.finish();
-    assert_eq!(compiled.render(t, &scope()).unwrap(), expected);
+    let t = c.template(src, &env).unwrap_or_else(|e| panic!("{src}: {e}"));
+    match c.finish().render(t, &scope()) {
+        Err(EvalError::Missing(m)) => assert!(m.contains(message), "{src}: {m}"),
+        other => panic!("{src}: expected a missing-path error, got {other:?}"),
+    }
 }
 
 /// `kind: None` means the template must be rejected, whatever the diagnostic kind.
 #[rstest]
 #[case::unknown_state_field("{{ $nope }}", Some(DiagKind::UnknownField))]
-#[case::unknown_input_field("{{ $input.nope }}", Some(DiagKind::UnknownField))]
+#[case::unknown_record_field("{{ $review.nope }}", Some(DiagKind::TypeMismatch))]
+#[case::unknown_choice("{% if $refund.maybe %}{% endif %}", Some(DiagKind::TypeMismatch))]
 #[case::bare_identifier("{{ bare }}", None)]
 #[case::unclosed_tag("{{ $x ", None)]
 fn template_errors(#[case] src: &str, #[case] kind: Option<DiagKind>) {
     let f = fixture();
-    let env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
     let mut c = Compiler::new();
     let e = c.template(src, &env).unwrap_err();
     if let Some(kind) = kind {
@@ -286,15 +412,41 @@ fn template_errors(#[case] src: &str, #[case] kind: Option<DiagKind>) {
 }
 
 #[test]
+fn missing_env_var_in_template_is_an_error() {
+    let f = fixture();
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
+    let mut c = Compiler::new();
+    let t = c.template("Bearer {{ $env.TOKEN }}", &env).unwrap();
+    assert_eq!(c.template_env_vars(t), ["TOKEN".to_string()]);
+    match c.finish().render(t, &scope()) {
+        Err(EvalError::Missing(m)) => assert!(m.contains("TOKEN"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn roots_are_reported() {
+    let f = fixture();
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
+    let mut c = Compiler::new();
+    let (e, _) = c.expr("first_of($gaps, $tags) != null and has($context.email)", &env).unwrap();
+    let t = c.template("{% for d in $docs %}{{ d }}{% endfor %}{{ $review.notes }}", &env).unwrap();
+    assert_eq!(c.expr_roots(e).into_iter().collect::<Vec<_>>(), ["gaps", "tags", "context"]);
+    assert_eq!(c.template_roots(t), ["docs".to_string(), "review".to_string()]);
+    let compiled = c.finish();
+    assert_eq!(compiled.template_roots(t), ["docs".to_string(), "review".to_string()]);
+}
+
+#[test]
 fn locals_shadow_state() {
     let f = fixture();
-    let mut env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
-    env.locals.insert("doc".into(), Ty::Named("Doc".into()));
+    let mut env = TypeEnv::new(&f.types, &f.state, &f.steps);
+    env.locals.insert("_".into(), Ty::Named("Doc".into()));
     let mut c = Compiler::new();
-    let (id, t) = c.expr("$doc.title", &env).unwrap();
+    let (id, t) = c.expr("$_.title", &env).unwrap();
     assert_eq!(t, Ty::String);
     let mut s = scope();
-    s.locals.insert("doc".into(), json!({"title": "z", "score": 1}));
+    s.locals.insert("_".into(), json!({"title": "z", "score": 1}));
     assert_eq!(c.finish().eval(id, &s).unwrap(), json!("z"));
 }
 
@@ -303,28 +455,9 @@ fn locals_shadow_state() {
 #[case::ref_in_text("hello $name", true)]
 #[case::dollar_amount("costs $5", false)]
 #[case::escaped_dollar("costs $$x", false)]
-#[case::ask_call("ask(\"q\", X)", true)]
+#[case::inline_ask("ask.admin(\"q\", X)", true)]
+#[case::ref_in_template_only("hi {{ $name }}", false)]
 #[case::plain_text("plain", false)]
 fn expression_text_rule(#[case] src: &str, #[case] expected: bool) {
     assert_eq!(is_expression_text(src), expected);
-}
-
-#[test]
-fn unset_fields_are_undefined_in_templates() {
-    let f = fixture();
-    let env = TypeEnv::new(&f.types, &f.state, &f.inputs, &f.steps);
-    let mut c = Compiler::new();
-    let guarded = c.template("draft{% if $critique %}: fix {{ $critique.notes }}{% endif %}", &env).unwrap();
-    let defined = c.template("{{ 'yes' if $critique is defined else 'no' }}", &env).unwrap();
-    let printed = c.template("{{ $critique.notes }}", &env).unwrap();
-    let compiled = c.finish();
-    let mut s = scope();
-    assert_eq!(compiled.render(guarded, &s).unwrap(), "draft: fix no source");
-    s.state.remove("critique");
-    assert_eq!(compiled.render(guarded, &s).unwrap(), "draft");
-    assert_eq!(compiled.render(defined, &s).unwrap(), "no");
-    match compiled.render(printed, &s) {
-        Err(EvalError::Missing(m)) => assert!(m.contains("$critique"), "{m}"),
-        other => panic!("{other:?}"),
-    }
 }

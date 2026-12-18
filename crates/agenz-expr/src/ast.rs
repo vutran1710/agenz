@@ -48,8 +48,14 @@ pub enum Kind {
     /// A bare identifier: a macro-bound variable.
     Ident(String),
     Select(Box<Expr>, String),
-    /// Access to a payload field of a sum value narrowed to one variant (set by the checker).
-    PayloadSelect(Box<Expr>, String),
+    /// `$refund.partial` on a choice value (set by the checker): the choice's fields when
+    /// that choice was picked (`true` for a choice without fields, `unit`), null (or
+    /// `false`) otherwise.
+    Variant {
+        of: Box<Expr>,
+        name: String,
+        unit: bool,
+    },
     Index(Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
     Method(Box<Expr>, String, Vec<Expr>),
@@ -69,8 +75,6 @@ pub enum Kind {
         a: Box<Expr>,
         b: Option<Box<Expr>>,
     },
-    /// `has(e.f)`
-    Has(Box<Expr>, String),
 }
 
 impl Expr {
@@ -83,6 +87,7 @@ impl Expr {
         match &self.kind {
             Kind::Ref(n) => Some(n.clone()),
             Kind::Select(e, f) => e.ref_path().map(|p| format!("{p}.{f}")),
+            Kind::Variant { of, name, .. } => of.ref_path().map(|p| format!("{p}.{name}")),
             _ => None,
         }
     }
@@ -91,7 +96,7 @@ impl Expr {
     pub fn walk(&self, f: &mut dyn FnMut(&Expr)) {
         match &self.kind {
             Kind::Lit(_) | Kind::Ref(_) | Kind::Ident(_) => {}
-            Kind::Select(e, _) | Kind::PayloadSelect(e, _) | Kind::Unary(_, e) | Kind::Has(e, _) => e.walk(f),
+            Kind::Select(e, _) | Kind::Variant { of: e, .. } | Kind::Unary(_, e) => e.walk(f),
             Kind::Index(a, b) | Kind::Binary(_, a, b) | Kind::And(a, b) | Kind::Or(a, b) | Kind::Coalesce(a, b) => {
                 a.walk(f);
                 b.walk(f);

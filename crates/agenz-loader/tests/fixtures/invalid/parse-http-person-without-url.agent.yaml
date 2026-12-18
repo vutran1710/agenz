@@ -1,0 +1,9 @@
+# expect: Parse @ ask.admin.http
+name: t
+model: anthropic/claude-haiku-5-5
+ask:
+  admin:
+    http: { method: POST }
+steps:
+  a:
+    prompt: hi

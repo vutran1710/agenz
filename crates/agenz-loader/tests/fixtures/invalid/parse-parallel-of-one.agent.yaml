@@ -1,0 +1,9 @@
+# expect: Parse @ steps.a.next
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    next: [b]
+  b:
+    prompt: bye

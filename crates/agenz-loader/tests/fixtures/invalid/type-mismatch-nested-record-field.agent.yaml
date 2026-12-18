@@ -1,0 +1,9 @@
+# expect: TypeMismatch @ types.A.b
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  A:
+    b: { c: text }
+steps:
+  a:
+    prompt: hi

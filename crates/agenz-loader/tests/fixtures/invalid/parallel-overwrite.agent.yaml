@@ -1,0 +1,17 @@
+# expect: ParallelOverwrite @ steps.s.next
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    prompt: go
+    next: [a, b]
+  a:
+    prompt: one
+    save: answer
+    next: j
+  b:
+    prompt: two
+    save: answer
+    next: j
+  j:
+    prompt: "{{ $answer }}"

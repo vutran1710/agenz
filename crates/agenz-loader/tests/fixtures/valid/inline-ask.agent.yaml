@@ -1,0 +1,18 @@
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Draft: { title: text, body: text }
+ask:
+  customer: {}
+  admin: cli
+tools:
+  send: {}
+steps:
+  drafts:
+    prompt: "Write three drafts for {{ $input }}"
+    returns: list of Draft
+  send:
+    tool: send
+    with:
+      body: ask.customer("Which draft?", $drafts)
+      cc: 'ask.admin("Copy the team?", yes/no, timeout: 1h, default: no)'

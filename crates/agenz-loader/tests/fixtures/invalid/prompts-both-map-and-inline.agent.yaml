@@ -1,0 +1,8 @@
+# expect: PromptsBoth @ steps.a.prompt
+name: t
+model: anthropic/claude-haiku-5-5
+prompts:
+  a: "From the map: {{ $input }}"
+steps:
+  a:
+    prompt: "Inline: {{ $input }}"

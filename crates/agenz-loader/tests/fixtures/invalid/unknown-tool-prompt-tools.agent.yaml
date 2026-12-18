@@ -1,0 +1,7 @@
+# expect: UnknownTool @ steps.a.tools
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    tools: [search]

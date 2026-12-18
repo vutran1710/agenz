@@ -1,0 +1,34 @@
+name: t
+model: anthropic/claude-haiku-5-5
+state:
+  notes: list of text
+  score: highest
+  low: lowest
+  seen: unique list of text
+  spent: total
+steps:
+  s:
+    prompt: go
+    next: [a, x]
+  a:
+    prompt: a
+    save: notes
+    next: [b, c]
+  b:
+    prompt: b
+    save: notes
+    next: ja
+  c:
+    prompt: c
+    save: seen
+    next: ja
+  ja:
+    prompt: "{{ $notes }} {{ $seen }}"
+    wait: [b, c]
+    next: j
+  x:
+    prompt: x
+    save: notes
+    next: j
+  j:
+    prompt: "{{ $notes }} {{ $ja }}"

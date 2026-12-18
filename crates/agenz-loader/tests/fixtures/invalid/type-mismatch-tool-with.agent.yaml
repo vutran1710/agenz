@@ -1,0 +1,12 @@
+# expect: TypeMismatch @ steps.a.with
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Lookup: { customer_id: text }
+tools:
+  lookup:
+    input: Lookup
+steps:
+  a:
+    tool: lookup
+    with: { customer: $input }

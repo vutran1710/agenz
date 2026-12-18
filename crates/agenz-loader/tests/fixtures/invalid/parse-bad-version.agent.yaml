@@ -1,0 +1,7 @@
+# expect: Parse @ version
+name: t
+model: anthropic/claude-haiku-5-5
+version: 1.0
+steps:
+  a:
+    prompt: hi

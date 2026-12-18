@@ -1,0 +1,9 @@
+# expect: StepKind @ steps.a
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  t: {}
+steps:
+  a:
+    prompt: hi
+    tool: t

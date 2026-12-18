@@ -1,0 +1,17 @@
+# expect: UnresolvableRead @ steps.b2
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  start:
+    prompt: go
+    next: [a, b]
+  a:
+    prompt: one
+    next: join
+  b:
+    prompt: two
+  b2:
+    prompt: "Use {{ $a }}"
+    next: join
+  join:
+    prompt: "{{ $a }} {{ $b2 }}"

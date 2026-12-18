@@ -25,9 +25,12 @@ pub enum Tok {
     Colon,
     Question,
     Coalesce,
-    /// A single `=` (only meaningful in `ask(...)` named arguments).
+    /// A single `=` (only meaningful in `ask.<person>(...)` named arguments).
     Assign,
+    /// `!`
     Not,
+    /// The plain word `not`: lower precedence than `!` (it negates a whole comparison).
+    NotWord,
     Minus,
     Plus,
     Star,
@@ -128,6 +131,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, ExprDiag> {
                     "false" => Tok::False,
                     "null" => Tok::Null,
                     "in" => Tok::In,
+                    // Plain-word operators (spec "Conditions").
+                    "not" => Tok::NotWord,
+                    "and" => Tok::And,
+                    "or" => Tok::Or,
                     w => Tok::Ident(w.to_string()),
                 };
                 (t, j - i)
@@ -295,6 +302,14 @@ mod tests {
             toks("1.5e2 0x10 \"a\\n\" r'\\d'"),
             vec![Tok::Float(150.0), Tok::Int(16), Tok::Str("a\n".into()), Tok::Str("\\d".into()), Tok::Eof]
         );
+    }
+
+    #[rstest]
+    #[case::symbols("!$a && $b || $c", vec![Tok::Not, Tok::Ref("a".into()), Tok::And, Tok::Ref("b".into()), Tok::Or, Tok::Ref("c".into()), Tok::Eof])]
+    #[case::words("not $a and $b or $c", vec![Tok::NotWord, Tok::Ref("a".into()), Tok::And, Tok::Ref("b".into()), Tok::Or, Tok::Ref("c".into()), Tok::Eof])]
+    #[case::word_prefix_is_ident("notes", vec![Tok::Ident("notes".into()), Tok::Eof])]
+    fn plain_word_operators(#[case] src: &str, #[case] expected: Vec<Tok>) {
+        assert_eq!(toks(src), expected);
     }
 
     #[rstest]

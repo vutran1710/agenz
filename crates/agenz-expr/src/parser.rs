@@ -1,7 +1,9 @@
 //! Pratt parser for the CEL subset.
 //!
-//! Precedence, lowest first: `?:`, `??`, `||`, `&&`, relations (`== != < <= > >= in`),
-//! `+ -`, `* / %`, unary `! -`, member access / index / call.
+//! Precedence, lowest first: `?:`, `??`, `||` / `or`, `&&` / `and`, the word `not`,
+//! relations (`== != < <= > >= in`), `+ -`, `* / %`, unary `! -`, member access / index /
+//! call. The word `not` binds looser than comparisons, as in Python: `not $a == 1` is
+//! `not ($a == 1)`; `!` binds tightly, as in CEL.
 
 use serde_json::{Number, Value};
 
@@ -54,6 +56,7 @@ fn tok_text(t: &Tok) -> &'static str {
         Tok::Coalesce => "??",
         Tok::Assign => "=",
         Tok::Not => "!",
+        Tok::NotWord => "not",
         Tok::Minus => "-",
         Tok::Plus => "+",
         Tok::Star => "*",
@@ -148,13 +151,26 @@ impl Parser {
     }
 
     fn and(&mut self) -> Result<Expr, ExprDiag> {
-        let mut l = self.relation()?;
+        let mut l = self.not_word()?;
         while self.eat(&Tok::And) {
-            let r = self.relation()?;
+            let r = self.not_word()?;
             let (s, e) = (l.start, r.end);
             l = Expr::new(Kind::And(Box::new(l), Box::new(r)), s, e);
         }
         Ok(l)
+    }
+
+    fn not_word(&mut self) -> Result<Expr, ExprDiag> {
+        let t = self.peek().clone();
+        if t.tok != Tok::NotWord {
+            return self.relation();
+        }
+        self.next();
+        self.enter()?;
+        let e = self.not_word()?;
+        self.depth -= 1;
+        let end = e.end;
+        Ok(Expr::new(Kind::Unary(UnOp::Not, Box::new(e)), t.start, end))
     }
 
     fn relation(&mut self) -> Result<Expr, ExprDiag> {
@@ -254,6 +270,9 @@ impl Parser {
                         Tok::True => "true".into(),
                         Tok::False => "false".into(),
                         Tok::Null => "null".into(),
+                        Tok::NotWord => "not".into(),
+                        Tok::And => "and".into(),
+                        Tok::Or => "or".into(),
                         other => {
                             return Err(ExprDiag::new(
                                 format!("expected a field name after `.`, found {}", describe(&other)),
@@ -357,18 +376,8 @@ impl Parser {
             Tok::Ident(n) => {
                 if self.peek().tok == Tok::LParen {
                     self.next();
-                    let mut args = self.args(Tok::RParen)?;
+                    let args = self.args(Tok::RParen)?;
                     let end = self.toks[self.pos - 1].end;
-                    if n == "has" {
-                        if args.len() != 1 {
-                            return Err(ExprDiag::new("`has` takes one argument", t.start, end));
-                        }
-                        let a = args.remove(0);
-                        return match a.kind {
-                            Kind::Select(inner, f) => Ok(Expr::new(Kind::Has(inner, f), t.start, end)),
-                            _ => Err(ExprDiag::new("`has` needs a field selection like `has($a.b)`", a.start, a.end)),
-                        };
-                    }
                     Ok(Expr::new(Kind::Call(n, args), t.start, end))
                 } else {
                     Ok(Expr::new(Kind::Ident(n), t.start, t.end))
@@ -420,7 +429,7 @@ mod tests {
             Kind::Lit(v) => v.to_string(),
             Kind::Ref(n) => format!("${n}"),
             Kind::Ident(n) => n.clone(),
-            Kind::Select(a, f) | Kind::PayloadSelect(a, f) => format!("{}.{f}", show(a)),
+            Kind::Select(a, f) | Kind::Variant { of: a, name: f, .. } => format!("{}.{f}", show(a)),
             Kind::Index(a, b) => format!("{}[{}]", show(a), show(b)),
             Kind::Call(n, args) => format!("{n}({})", args.iter().map(show).collect::<Vec<_>>().join(", ")),
             Kind::Method(t, n, args) => {
@@ -443,7 +452,6 @@ mod tests {
                 show(a),
                 b.as_ref().map(|b| format!(", {}", show(b))).unwrap_or_default()
             ),
-            Kind::Has(a, f) => format!("has({}.{f})", show(a)),
         }
     }
 
@@ -455,7 +463,10 @@ mod tests {
     #[case::mul_over_add("1 + 2 * 3", "(1 Add (2 Mul 3))")]
     #[case::and_over_or("$a || $b && $c", "($a || ($b && $c))")]
     #[case::coalesce_over_conditional("$a ?? 1 ? 2 : 3", "(($a ?? 1) ? 2 : 3)")]
-    #[case::not_over_eq("!$x == false", "((Not $x) Eq false)")]
+    #[case::bang_over_eq("!$x == false", "((Not $x) Eq false)")]
+    #[case::word_not_under_eq("not $x == false", "(Not ($x Eq false))")]
+    #[case::word_and_or("$a or $b and not $c", "($a || ($b && (Not $c)))")]
+    #[case::word_not_over_and("not $a and $b", "((Not $a) && $b)")]
     #[case::negative_literal("-1", "-1")]
     #[case::in_with_trailing_comma("$x in [1, 2,]", "($x In [1, 2])")]
     fn precedence(#[case] src: &str, #[case] expected: &str) {
@@ -470,7 +481,10 @@ mod tests {
     #[case::all_macro("$docs.all(d, size(d.text) > 0)", "$docs.All(d, (size(d.text) Gt 0))")]
     #[case::index_then_select("$m['k'].f", "$m[\"k\"].f")]
     #[case::method_call("$s.startsWith('a')", "$s.startsWith(\"a\")")]
-    #[case::has_macro("has($a.b)", "has($a.b)")]
+    #[case::has_field("has($a.b)", "has($a.b)")]
+    #[case::has_root("has($a)", "has($a)")]
+    #[case::first_of("first_of($a, $b)", "first_of($a, $b)")]
+    #[case::keyword_field("$a.not.and", "$a.not.and")]
     #[case::map_literal("{'a': 1}", "{\"a\": 1}")]
     fn members_and_macros(#[case] src: &str, #[case] expected: &str) {
         assert_eq!(p(src), expected);
@@ -479,7 +493,7 @@ mod tests {
     #[rstest]
     #[case::dangling_operator("1 +")]
     #[case::macro_var_not_ident("$a.all(1, true)")]
-    #[case::has_without_select("has($a)")]
+    #[case::dangling_not("$a and not")]
     #[case::unclosed_paren("(1")]
     #[case::juxtaposed_literals("1 2")]
     fn errors(#[case] src: &str) {

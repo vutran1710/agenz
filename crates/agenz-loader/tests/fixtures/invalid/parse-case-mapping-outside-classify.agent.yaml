@@ -1,0 +1,12 @@
+# expect: Parse @ steps.a.next.yes
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    match: has($context.x)
+    next:
+      yes: { to: b, description: present }
+      no: b
+  b:
+    prompt: bye

@@ -1,0 +1,14 @@
+# expect: TypeMismatch @ steps.r.next.other
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Refund: one of [approve, reject]
+steps:
+  r:
+    ask: user
+    question: Refund?
+    choices: Refund
+    next:
+      approve: end
+      reject: end
+      other: end

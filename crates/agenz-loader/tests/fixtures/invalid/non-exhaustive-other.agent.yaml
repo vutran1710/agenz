@@ -1,0 +1,14 @@
+# expect: NonExhaustiveMatch @ steps.a.next
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  D: one of [go, stop]
+steps:
+  a:
+    ask: user
+    question: Go?
+    choices: D
+    allow_other: true
+    next:
+      go: end
+      stop: end

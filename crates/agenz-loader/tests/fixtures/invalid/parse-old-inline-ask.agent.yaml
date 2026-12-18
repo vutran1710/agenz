@@ -1,0 +1,9 @@
+# expect: Parse @ steps.a.with.body
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  send: {}
+steps:
+  a:
+    tool: send
+    with: { body: 'ask:admin("Ok?", yes/no)' }

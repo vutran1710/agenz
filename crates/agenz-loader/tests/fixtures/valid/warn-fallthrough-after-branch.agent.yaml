@@ -1,0 +1,14 @@
+# warn: FallthroughAfterBranch @ steps.b
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    match: has($context.x)
+    next:
+      yes: b
+      no: c
+  b:
+    prompt: one
+  c:
+    prompt: two

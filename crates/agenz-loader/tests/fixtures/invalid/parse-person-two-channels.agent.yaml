@@ -1,0 +1,10 @@
+# expect: Parse @ ask.admin.email
+name: t
+model: anthropic/claude-haiku-5-5
+ask:
+  admin:
+    slack: { channel: "#a" }
+    email: a@b.c
+steps:
+  a:
+    prompt: hi

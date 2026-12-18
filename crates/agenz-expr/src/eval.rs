@@ -28,8 +28,8 @@ pub trait Scope {
     fn runs(&self, step: &str) -> u32;
     fn all_runs(&self) -> Map<String, Value>;
     fn env(&self, name: &str) -> Option<String>;
-    /// Local bindings, by name without `$`: `result`, a `for_each` item (`as:`), `_`
-    /// in checks, inline-ask placeholders, a confirmation's tool input fields.
+    /// Local bindings, by name without `$`: `_` in checks, inline-ask placeholders
+    /// (`__ask0`), a confirmation's tool input fields.
     fn local(&self, name: &str) -> Option<Cow<'_, Value>>;
 }
 
@@ -116,14 +116,12 @@ impl<'s> Evaluator<'s> {
                 .ok_or_else(|| EvalError::Missing(format!("variable `{name}`"))),
             Kind::Select(inner, field) => {
                 // `$env.X` and `$run.runs.X` without materializing the whole object.
-                if let Kind::Ref(r) = &inner.kind {
-                    if r == "env" && self.scope.local("env").is_none() {
-                        return self
-                            .scope
-                            .env(field)
-                            .map(|s| V::owned(Value::String(s)))
-                            .ok_or_else(|| EvalError::Missing(format!("environment variable `{field}`")));
-                    }
+                if let Kind::Ref(r) = &inner.kind
+                    && r == "env"
+                    && self.scope.local("env").is_none()
+                {
+                    // A missing variable reads as null, like a missing field.
+                    return Ok(V::owned(self.scope.env(field).map(Value::String).unwrap_or(Value::Null)));
                 }
                 if let Kind::Select(i2, f2) = &inner.kind
                     && f2 == "runs"
@@ -132,32 +130,25 @@ impl<'s> Evaluator<'s> {
                 {
                     return Ok(V::owned(Value::from(self.scope.runs(field))));
                 }
+                // A key the app did not pass reads as null: `$context.email`.
+                if let Kind::Ref(r) = &inner.kind
+                    && r == "context"
+                    && self.scope.local("context").is_none()
+                    && let Value::Object(o) = self.scope.context()
+                {
+                    return Ok(o.get(field).map(|x| V::J(Cow::Borrowed(x))).unwrap_or_else(|| V::owned(Value::Null)));
+                }
                 let v = self.eval(inner)?;
-                select(v, field, e)
+                select(v, field, inner)
             }
-            Kind::PayloadSelect(inner, field) => {
-                let v = self.eval(inner)?;
-                let payload = match v {
-                    V::J(Cow::Borrowed(Value::Object(o))) if o.len() == 1 => {
-                        V::J(Cow::Borrowed(o.values().next().expect("one")))
-                    }
-                    V::J(Cow::Owned(Value::Object(mut o))) if o.len() == 1 => {
-                        let k = o.keys().next().cloned().expect("one");
-                        V::owned(o.remove(&k).expect("one"))
-                    }
-                    other => {
-                        return Err(EvalError::Missing(format!(
-                            "payload field `{field}` (value is {})",
-                            other.into_value()
-                        )));
-                    }
-                };
-                select(payload, field, e)
+            Kind::Variant { of, name, unit } => {
+                let v = self.eval(of)?;
+                Ok(variant(v, name, *unit))
             }
             Kind::Index(a, i) => {
                 let av = self.eval(a)?;
                 let iv = self.eval(i)?;
-                index(av, iv)
+                index(av, iv, a)
             }
             Kind::Call(name, args) => self.call(name, args),
             Kind::Method(t, name, args) => {
@@ -242,19 +233,6 @@ impl<'s> Evaluator<'s> {
                 Ok(V::owned(Value::Object(out)))
             }
             Kind::Macro { kind, target, var, a, b } => self.macro_(*kind, target, var, a, b.as_deref()),
-            Kind::Has(inner, field) => {
-                let v = match self.eval(inner) {
-                    Ok(v) => v,
-                    Err(EvalError::Missing(_)) => return Ok(V::owned(Value::Bool(false))),
-                    Err(e) => return Err(e),
-                };
-                let present = match v.json() {
-                    Some(Value::Object(o)) => o.get(field).is_some_and(|x| !x.is_null()),
-                    Some(Value::Null) => false,
-                    _ => return type_err(format!("`has` needs a record or map, found {}", v.kind())),
-                };
-                Ok(V::owned(Value::Bool(present)))
-            }
         }
     }
 
@@ -273,7 +251,8 @@ impl<'s> Evaluator<'s> {
                 Ok(V::owned(Value::Object(m)))
             }
             "env" => Err(EvalError::Missing("`$env` can only be read one variable at a time: `$env.NAME`".into())),
-            n => self.scope.field(n).map(V::J).ok_or_else(|| EvalError::Missing(format!("`${n}` is not set"))),
+            // A field nothing has written yet reads as null.
+            n => Ok(self.scope.field(n).map(V::J).unwrap_or_else(|| V::owned(Value::Null))),
         }
     }
 
@@ -366,6 +345,27 @@ impl<'s> Evaluator<'s> {
     }
 
     fn call(&mut self, name: &str, args: &'s [Expr]) -> Result<V<'s>, EvalError> {
+        match name {
+            "has" => {
+                let present = match args.first().map(|a| self.eval(a)) {
+                    Some(Ok(v)) => !matches!(v.json(), Some(Value::Null)),
+                    Some(Err(EvalError::Missing(_))) | None => false,
+                    Some(Err(e)) => return Err(e),
+                };
+                return Ok(V::owned(Value::Bool(present)));
+            }
+            "first_of" => {
+                for a in args {
+                    match self.eval(a) {
+                        Ok(v) if !matches!(v.json(), Some(Value::Null)) => return Ok(v),
+                        Ok(_) | Err(EvalError::Missing(_)) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                return Ok(V::owned(Value::Null));
+            }
+            _ => {}
+        }
         let mut vals = Vec::with_capacity(args.len());
         for a in args {
             vals.push(self.eval(a)?);
@@ -398,6 +398,33 @@ impl<'s> Evaluator<'s> {
                 Some(Value::String(s)) => parse_rfc3339(s).map(V::Ts).ok_or_else(|| f("invalid RFC 3339 timestamp")),
                 _ => type_err("`timestamp` needs a string"),
             },
+            ("contains", [hay, needle]) => match hay.json() {
+                Some(Value::Array(items)) => {
+                    let n = needle.clone().into_value();
+                    Ok(V::owned(Value::Bool(items.iter().any(|x| json_eq(x, &n)))))
+                }
+                Some(Value::Object(o)) => match needle.json() {
+                    Some(Value::String(k)) => Ok(V::owned(Value::Bool(o.contains_key(k)))),
+                    _ => type_err("`contains` on a map needs a text key"),
+                },
+                Some(Value::String(s)) => match needle.json() {
+                    Some(Value::String(n)) => Ok(V::owned(Value::Bool(s.contains(n.as_str())))),
+                    _ => type_err("`contains` on text needs text"),
+                },
+                Some(Value::Null) => Ok(V::owned(Value::Bool(false))),
+                _ => type_err(format!("`contains` needs text or a list, found {}", hay.kind())),
+            },
+            ("startsWith" | "endsWith", [s, p]) => match (s.json(), p.json()) {
+                (Some(Value::String(s)), Some(Value::String(p))) => {
+                    Ok(V::owned(Value::Bool(if name == "startsWith" {
+                        s.starts_with(p.as_str())
+                    } else {
+                        s.ends_with(p.as_str())
+                    })))
+                }
+                (Some(Value::Null), _) => Ok(V::owned(Value::Bool(false))),
+                _ => type_err(format!("`{name}` needs text")),
+            },
             ("matches", [s, re]) => {
                 let (Some(Value::String(s)), Some(Value::String(re))) = (s.json(), re.json()) else {
                     return type_err("`matches` needs strings");
@@ -425,6 +452,22 @@ impl<'s> Evaluator<'s> {
         };
         if name == "size" {
             return size(&t).map(|n| V::owned(Value::from(n)));
+        }
+        if name == "contains" {
+            match t.json() {
+                Some(Value::Array(items)) => {
+                    let n = args.first().map(|a| a.clone().into_value()).unwrap_or(Value::Null);
+                    return Ok(V::owned(Value::Bool(items.iter().any(|x| json_eq(x, &n)))));
+                }
+                Some(Value::Object(o)) => {
+                    let k = string_arg(0)?;
+                    return Ok(V::owned(Value::Bool(o.contains_key(&k))));
+                }
+                _ => {}
+            }
+        }
+        if matches!(t.json(), Some(Value::Null)) && matches!(name, "contains" | "startsWith" | "endsWith" | "matches") {
+            return Ok(V::owned(Value::Bool(false)));
         }
         if name == "join" {
             let Some(Value::Array(items)) = t.json() else {
@@ -472,15 +515,50 @@ fn num_value<'s>(f: f64) -> Result<V<'s>, EvalError> {
         .ok_or_else(|| EvalError::Type("result is not a finite number".into()))
 }
 
+/// A condition's value: yes/no as written; a missing value (null) is false and any
+/// other present value true (the checker only lets optional and untyped values
+/// through).
 fn truthy(v: &V<'_>) -> Result<bool, EvalError> {
     match v.json() {
         Some(Value::Bool(b)) => Ok(*b),
-        _ => type_err(format!("expected bool, found {}", v.kind())),
+        Some(Value::Null) => Ok(false),
+        Some(_) => Ok(true),
+        None => type_err(format!("expected yes/no, found {}", v.kind())),
+    }
+}
+
+/// `$refund.partial`: the payload when that choice was picked (`true` for a choice
+/// without fields); null (`false` for a choice without fields) otherwise.
+fn variant<'s>(v: V<'s>, name: &str, unit: bool) -> V<'s> {
+    let missing = || V::owned(if unit { Value::Bool(false) } else { Value::Null });
+    match v {
+        V::J(Cow::Borrowed(Value::String(s))) if s == name => {
+            V::owned(if unit { Value::Bool(true) } else { Value::Object(Map::new()) })
+        }
+        V::J(Cow::Owned(Value::String(s))) if s == name => {
+            V::owned(if unit { Value::Bool(true) } else { Value::Object(Map::new()) })
+        }
+        V::J(Cow::Borrowed(Value::Object(o))) if o.len() == 1 && o.contains_key(name) => {
+            if unit {
+                V::owned(Value::Bool(true))
+            } else {
+                V::J(Cow::Borrowed(o.values().next().expect("one entry")))
+            }
+        }
+        V::J(Cow::Owned(Value::Object(mut o))) if o.len() == 1 && o.contains_key(name) => {
+            if unit {
+                V::owned(Value::Bool(true))
+            } else {
+                V::owned(o.remove(name).expect("one entry"))
+            }
+        }
+        _ => missing(),
     }
 }
 
 fn size(v: &V<'_>) -> Result<i64, EvalError> {
     match v.json() {
+        Some(Value::Null) => Ok(0),
         Some(Value::String(s)) => Ok(s.chars().count() as i64),
         Some(Value::Array(a)) => Ok(a.len() as i64),
         Some(Value::Object(o)) => Ok(o.len() as i64),
@@ -527,20 +605,53 @@ pub(crate) fn to_string(v: &V<'_>) -> String {
     }
 }
 
-fn select<'s>(v: V<'s>, field: &str, _e: &Expr) -> Result<V<'s>, EvalError> {
-    match v {
-        V::J(Cow::Borrowed(Value::Object(o))) => {
-            o.get(field).map(|x| V::J(Cow::Borrowed(x))).ok_or_else(|| EvalError::Missing(format!("field `{field}`")))
-        }
-        V::J(Cow::Owned(Value::Object(mut o))) => {
-            o.remove(field).map(V::owned).ok_or_else(|| EvalError::Missing(format!("field `{field}`")))
-        }
-        V::J(c) if c.is_null() => Err(EvalError::Missing(format!("field `{field}` of null"))),
-        other => type_err(format!("cannot select `{field}` from {}", other.kind())),
+/// The reference path an expression reads, as written: `$invoice.lines[0].amount`.
+pub(crate) fn path_text(e: &Expr) -> String {
+    match &e.kind {
+        Kind::Ref(r) => format!("${r}"),
+        Kind::Ident(n) => n.clone(),
+        Kind::Select(i, f) => format!("{}.{f}", path_text(i)),
+        Kind::Variant { of, name, .. } => format!("{}.{name}", path_text(of)),
+        Kind::Index(a, i) => match &i.kind {
+            Kind::Lit(Value::String(k)) => format!("{}[{k:?}]", path_text(a)),
+            Kind::Lit(v) => format!("{}[{v}]", path_text(a)),
+            _ => format!("{}[…]", path_text(a)),
+        },
+        _ => "the value".into(),
     }
 }
 
-fn index<'s>(a: V<'s>, i: V<'s>) -> Result<V<'s>, EvalError> {
+/// The error for reading `key` from `parent` (D-68): a missing path is a step error
+/// naming it, e.g. "`$invoice.amount`: `invoice` has no `amount`".
+pub(crate) fn missing_key(parent_path: &str, key: &str, parent: Option<&Value>) -> EvalError {
+    let name = parent_path.strip_prefix('$').unwrap_or(parent_path);
+    let full = if key.starts_with('[') { format!("{parent_path}{key}") } else { format!("{parent_path}.{key}") };
+    let why = match parent {
+        Some(Value::Object(_)) => format!("`{name}` has no `{}`", key.trim_start_matches('[').trim_end_matches(']')),
+        Some(Value::Null) | None => format!("`{name}` is not set"),
+        Some(other) => format!("`{name}` is {}, which has no fields", agenz_model::json::kind_name(other)),
+    };
+    EvalError::Missing(format!("`{full}`: {why}"))
+}
+
+/// `.field` of a record or map; reading a key the value does not have, or any key of
+/// null or of a non-object, is an error naming the path.
+fn select<'s>(v: V<'s>, field: &str, parent: &Expr) -> Result<V<'s>, EvalError> {
+    match v {
+        V::J(Cow::Borrowed(Value::Object(o))) => match o.get(field) {
+            Some(x) => Ok(V::J(Cow::Borrowed(x))),
+            None => Err(missing_key(&path_text(parent), field, Some(&Value::Object(Map::new())))),
+        },
+        V::J(Cow::Owned(Value::Object(mut o))) => match o.remove(field) {
+            Some(x) => Ok(V::owned(x)),
+            None => Err(missing_key(&path_text(parent), field, Some(&Value::Object(Map::new())))),
+        },
+        V::J(c) => Err(missing_key(&path_text(parent), field, Some(c.as_ref()))),
+        other => type_err(format!("cannot read `{field}` from {}", other.kind())),
+    }
+}
+
+fn index<'s>(a: V<'s>, i: V<'s>, parent: &Expr) -> Result<V<'s>, EvalError> {
     match (a, i.json()) {
         (V::J(Cow::Borrowed(Value::Array(arr))), Some(Value::Number(n))) => {
             let idx = n.as_i64().ok_or_else(|| EvalError::Type("list index must be an int".into()))?;
@@ -556,7 +667,11 @@ fn index<'s>(a: V<'s>, i: V<'s>) -> Result<V<'s>, EvalError> {
             }
             Ok(V::owned(arr.swap_remove(idx as usize)))
         }
-        (obj @ V::J(_), Some(Value::String(k))) => select(obj, &k.clone(), &Expr::new(Kind::Lit(Value::Null), 0, 0)),
+        (obj @ V::J(_), Some(Value::String(k))) => {
+            let k = k.clone();
+            select(obj, &k, parent)
+        }
+        (V::J(c), Some(i)) if c.is_null() => Err(missing_key(&path_text(parent), &format!("[{i}]"), None)),
         (a, _) => type_err(format!("cannot index {}", a.kind())),
     }
 }

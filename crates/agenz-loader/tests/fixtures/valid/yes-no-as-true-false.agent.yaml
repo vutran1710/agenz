@@ -1,0 +1,15 @@
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  R: { ok: yes/no }
+steps:
+  check:
+    prompt: "Is {{ $input }} fine?"
+    returns: R
+    match: $check.ok
+    next:
+      true: end
+      false: fix
+  fix:
+    prompt: Fix it.
+    returns: R

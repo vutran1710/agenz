@@ -1,0 +1,33 @@
+# expect: NestingTooDeep @ steps.b.next
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    prompt: go
+    next: [a, x]
+  a:
+    prompt: a
+    next: [b, y]
+  b:
+    prompt: b
+    next: [c, z]
+  c:
+    prompt: c
+    next: j3
+  z:
+    prompt: z
+    next: j3
+  j3:
+    prompt: j3
+    next: j2
+  y:
+    prompt: y
+    next: j2
+  j2:
+    prompt: j2
+    next: j1
+  x:
+    prompt: x
+    next: j1
+  j1:
+    prompt: j1

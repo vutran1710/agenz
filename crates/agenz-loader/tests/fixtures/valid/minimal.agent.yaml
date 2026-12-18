@@ -1,0 +1,5 @@
+name: hello
+model: anthropic/claude-haiku-5-5
+steps:
+  greet:
+    prompt: "Say hi to {{ $input }}"

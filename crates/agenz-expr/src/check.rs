@@ -30,18 +30,17 @@ pub struct TypeEnv<'a> {
     pub state: &'a IndexMap<String, Ty>,
     /// Step ids, for `$run.runs.<step>`.
     pub steps: &'a IndexSet<String>,
-    /// Branch-local bindings (`map` `as`) and ask placeholders, by name without `$`.
+    /// Local bindings by name without `$`: `_` in a `check:` rule, inline-ask
+    /// placeholders, a confirmation's tool input fields.
     pub locals: IndexMap<String, Ty>,
-    /// Field path -> variant, where a `match` case proves the variant.
+    /// Field path -> choice known to be picked. Unused: a choice's fields type-check
+    /// everywhere (`$refund.partial.amount` is a step error at run time when another
+    /// choice was picked), so this does not change types.
     pub narrowed: IndexMap<String, String>,
 }
 
 impl<'a> TypeEnv<'a> {
-    pub fn new(
-        types: &'a TypeTable,
-        state: &'a IndexMap<String, Ty>,
-        steps: &'a IndexSet<String>,
-    ) -> Self {
+    pub fn new(types: &'a TypeTable, state: &'a IndexMap<String, Ty>, steps: &'a IndexSet<String>) -> Self {
         TypeEnv { types, state, steps, locals: IndexMap::new(), narrowed: IndexMap::new() }
     }
 
@@ -142,16 +141,25 @@ impl<'e, 'a> Checker<'e, 'a> {
                 let it = self.check(inner)?;
                 match self.select_ty(&it, &field, path.as_deref(), start, end)? {
                     SelectResult::Plain(t) => t,
-                    SelectResult::Payload(t) => {
+                    SelectResult::Variant { ty, unit } => {
                         let inner_owned = std::mem::replace(&mut **inner, Expr::new(Kind::Lit(Value::Null), 0, 0));
-                        e.kind = Kind::PayloadSelect(Box::new(inner_owned), field);
-                        t
+                        e.kind = Kind::Variant { of: Box::new(inner_owned), name: field, unit };
+                        ty
                     }
                 }
             }
-            Kind::PayloadSelect(inner, _) => {
-                self.check(inner)?;
-                Ty::Json
+            Kind::Variant { of, unit, name } => {
+                let unit = *unit;
+                let name = name.clone();
+                let it = self.check(of)?;
+                if unit {
+                    Ty::Bool
+                } else {
+                    match self.types().sum_of(&it).and_then(|(_, s)| s.variants.get(&name).cloned().flatten()) {
+                        Some(r) => Ty::optional(Ty::Record(Arc::new(r))),
+                        None => Ty::Json,
+                    }
+                }
             }
             Kind::Index(a, i) => {
                 let at = self.check(a)?;
@@ -327,28 +335,17 @@ impl<'e, 'a> Checker<'e, 'a> {
                 self.vars.pop();
                 res?
             }
-            Kind::Has(inner, field) => {
-                let field = field.clone();
-                let it = self.check(inner)?;
-                match it.strip_optional() {
-                    Ty::Json | Ty::Map(..) => {}
-                    t => match self.types().record_of(t) {
-                        Some(r) if r.fields.contains_key(&field) => {}
-                        Some(_) => return err(inner, format!("{} has no field `{field}`", ty_name(t))),
-                        None => return err(inner, format!("`has` needs a record or map, found {}", ty_name(t))),
-                    },
-                }
-                Ty::Bool
-            }
         };
         Ok(t)
     }
 
+    /// A condition: a yes/no value, or a value that may be missing (true when present,
+    /// as with `$refund.partial`), or an untyped value checked when the step runs.
     fn want_bool(&self, e: &Expr, t: &Ty) -> Result<(), ExprDiag> {
-        if matches!(t.strip_optional(), Ty::Bool | Ty::Json) {
+        if matches!(t, Ty::Bool | Ty::Json | Ty::Null | Ty::Optional(_)) {
             Ok(())
         } else {
-            Err(ExprDiag::new(format!("expected bool, found {}", ty_name(t)), e.start, e.end)
+            Err(ExprDiag::new(format!("expected yes/no, found {}", ty_name(t)), e.start, e.end)
                 .with_code(DiagKind::TypeMismatch))
         }
     }
@@ -362,6 +359,7 @@ impl<'e, 'a> Checker<'e, 'a> {
         end: usize,
     ) -> Result<SelectResult, ExprDiag> {
         let mismatch = |msg: String| Err(ExprDiag::new(msg, start, end).with_code(DiagKind::TypeMismatch));
+        let shown = || path.map(|p| format!("`${p}`")).unwrap_or_else(|| "the value".into());
         let base = t.strip_optional();
         if is_named(base, RUNS) {
             if !self.env.steps.contains(field) {
@@ -386,46 +384,41 @@ impl<'e, 'a> Checker<'e, 'a> {
             }
             Ty::Record(r) => match r.fields.get(field) {
                 Some(ft) => Ok(SelectResult::Plain(ft.clone())),
-                None => Err(ExprDiag::new(
-                    format!(
-                        "no field `{field}` in {}",
-                        path.map(|p| format!("`${p}`")).unwrap_or_else(|| ty_name(base))
-                    ),
-                    start,
-                    end,
-                )
-                .with_code(DiagKind::UnknownField)),
+                None => mismatch(format!(
+                    "{} has no field `{field}` (fields: {})",
+                    shown(),
+                    r.fields.keys().cloned().collect::<Vec<_>>().join(", ")
+                )),
             },
+            Ty::OrCustom(inner) => {
+                if field == agenz_model::ask::OTHER {
+                    return Ok(SelectResult::Plain(Ty::optional(Ty::String)));
+                }
+                self.select_ty(inner, field, path, start, end)
+            }
             Ty::Named(n) => match self.types().get(n) {
                 Some(TypeDef::Record(r)) => match r.fields.get(field) {
                     Some(ft) => Ok(SelectResult::Plain(ft.clone())),
-                    None => Err(ExprDiag::new(format!("no field `{field}` in {n}"), start, end)
-                        .with_code(DiagKind::UnknownField)),
+                    None => mismatch(format!(
+                        "{} ({n}) has no field `{field}` (fields: {})",
+                        shown(),
+                        r.fields.keys().cloned().collect::<Vec<_>>().join(", ")
+                    )),
                 },
-                Some(TypeDef::Sum(s)) => {
-                    let narrowed = path.and_then(|p| self.env.narrowed.get(p));
-                    match narrowed {
-                        Some(variant) => match s.variants.get(variant) {
-                            Some(Some(rec)) => match rec.fields.get(field) {
-                                Some(ft) => Ok(SelectResult::Payload(ft.clone())),
-                                None => Err(ExprDiag::new(
-                                    format!("variant `{variant}` of {n} has no field `{field}`"),
-                                    start,
-                                    end,
-                                )
-                                .with_code(DiagKind::UnknownField)),
-                            },
-                            _ => mismatch(format!("variant `{variant}` of {n} has no payload")),
-                        },
-                        None => mismatch(format!(
-                            "`{}.{field}`: payload fields of {n} are only available inside a `match` case for one variant",
-                            path.map(|p| format!("${p}")).unwrap_or_else(|| "value".into())
-                        )),
+                Some(TypeDef::Sum(s)) => match s.variants.get(field) {
+                    Some(None) => Ok(SelectResult::Variant { ty: Ty::Bool, unit: true }),
+                    Some(Some(rec)) => {
+                        Ok(SelectResult::Variant { ty: Ty::optional(Ty::Record(Arc::new(rec.clone()))), unit: false })
                     }
-                }
+                    None => mismatch(format!(
+                        "{} ({n}) has no choice `{field}` (choices: {})",
+                        shown(),
+                        s.variants.keys().cloned().collect::<Vec<_>>().join(", ")
+                    )),
+                },
                 None => mismatch(format!("unknown type {n}")),
             },
-            other => mismatch(format!("cannot select `{field}` from {}", ty_name(other))),
+            other => mismatch(format!("cannot read `{field}` from {} ({})", shown(), ty_name(other))),
         }
     }
 
@@ -443,6 +436,49 @@ impl<'e, 'a> Checker<'e, 'a> {
                 let t = self.check(&mut args[0])?;
                 self.sized(&args[0], &t)?;
                 Ok(Ty::Int)
+            }
+            "has" => {
+                arity(1)?;
+                self.check(&mut args[0])?;
+                Ok(Ty::Bool)
+            }
+            "first_of" => {
+                if args.is_empty() {
+                    return Err(ExprDiag::new("`first_of` needs at least one value", start, end));
+                }
+                let mut t: Option<Ty> = None;
+                for a in args.iter_mut() {
+                    let at = self.check(a)?.strip_optional().clone();
+                    if matches!(at, Ty::Null) {
+                        continue;
+                    }
+                    t = Some(match t {
+                        None => at,
+                        Some(p) => self.types().unify(&p, &at),
+                    });
+                }
+                Ok(Ty::optional(t.unwrap_or(Ty::Null)))
+            }
+            "contains" => {
+                arity(2)?;
+                let a = self.check(&mut args[0])?;
+                let b = self.check(&mut args[1])?;
+                match a.strip_optional() {
+                    Ty::List(_) | Ty::Json | Ty::Map(..) => {}
+                    _ => {
+                        self.want_string(&args[0], &a)?;
+                        self.want_string(&args[1], &b)?;
+                    }
+                }
+                Ok(Ty::Bool)
+            }
+            "startsWith" | "endsWith" => {
+                arity(2)?;
+                let a = self.check(&mut args[0])?;
+                let b = self.check(&mut args[1])?;
+                self.want_string(&args[0], &a)?;
+                self.want_string(&args[1], &b)?;
+                Ok(Ty::Bool)
             }
             "int" | "double" | "string" | "bool" | "dyn" => {
                 arity(1)?;
@@ -505,7 +541,7 @@ impl<'e, 'a> Checker<'e, 'a> {
                 match vt.strip_optional() {
                     Ty::Json => {}
                     Ty::OrCustom(inner) => {
-                        if variant != "custom" {
+                        if variant != agenz_model::ask::OTHER {
                             self.check_variant(inner, &variant, &args[1])?;
                         }
                     }
@@ -580,6 +616,12 @@ impl<'e, 'a> Checker<'e, 'a> {
                 }
                 self.sized(&Expr::new(Kind::Lit(Value::Null), start, end), tt)?;
                 Ok(Ty::Int)
+            }
+            "contains" if matches!(base, Ty::List(_) | Ty::Map(..)) => {
+                if n != 1 {
+                    return bad_arity();
+                }
+                Ok(Ty::Bool)
             }
             "contains" | "startsWith" | "endsWith" | "matches" if is_str => {
                 if n != 1 {
@@ -678,9 +720,12 @@ impl<'e, 'a> Checker<'e, 'a> {
                 _ => fail(),
             },
             BinOp::Eq | BinOp::Ne => {
+                let is_sum = |t: &Ty| self.types().sum_of(t).is_some() || matches!(t, Ty::OrCustom(_));
                 let ok = json
                     || matches!(ta, Ty::Null)
                     || matches!(tb, Ty::Null)
+                    || (is_sum(ta) && matches!(tb, Ty::String))
+                    || (matches!(ta, Ty::String) && is_sum(tb))
                     || (ta.is_numeric() && tb.is_numeric())
                     || self.types().assignable(ta, tb)
                     || self.types().assignable(tb, ta)
@@ -724,7 +769,11 @@ impl<'e, 'a> Checker<'e, 'a> {
 
 enum SelectResult {
     Plain(Ty),
-    Payload(Ty),
+    /// `$refund.partial`: a choice of a choice value.
+    Variant {
+        ty: Ty,
+        unit: bool,
+    },
 }
 
 pub(crate) fn op_text(op: BinOp) -> &'static str {
@@ -747,10 +796,10 @@ pub(crate) fn op_text(op: BinOp) -> &'static str {
 /// Which validation code a diagnostic maps to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum DiagKind {
-    /// Syntax or other problems (loader reports them as `TypeMismatch` in expression
-    /// positions unless it knows better).
+    /// Syntax or other problems (the loader reports them as `Parse`).
     #[default]
     Syntax,
+    /// A `$` reference to a name that is not known.
     UnknownField,
     UnknownStep,
     TypeMismatch,

@@ -1,0 +1,8 @@
+# warn: UnusedPromptFile @ prompts.greeet
+name: t
+model: anthropic/claude-haiku-5-5
+prompts:
+  greet: Say hi.
+  greeet: typo
+steps:
+  greet:
