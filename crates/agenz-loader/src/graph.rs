@@ -4,12 +4,13 @@
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
-use agenz_model::{Action, DiagCode, FieldType, Next, OnMax, Span, Step, StepId, Target, ToolDecl, TypeTable};
+use agenz_model::{Action, DiagCode, FieldType, Next, OnMax, Span, Step, StepId, Target, ToolDecl, TypeTable, Wait};
 use indexmap::IndexMap;
 
 use crate::diags::{Diags, join};
 use crate::steps::Reads;
 use crate::util::{shape, word};
+use crate::yaml::Node;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Edge {
@@ -23,10 +24,12 @@ enum Edge {
     OnMax,
 }
 
-/// A `next: [a, b]` site: the step, which case (if any), and the branch heads.
+/// A `next: [a, b]` site: the step, which case (if any, with its key), and the branch
+/// heads.
 struct Fork {
     step: usize,
     case: Option<usize>,
+    label: Option<String>,
     heads: Vec<usize>,
     join: Option<usize>,
     /// Per branch: the steps it runs before the join.
@@ -123,7 +126,7 @@ fn build(steps: &IndexMap<StepId, Step>) -> (Graph, Vec<Fork>) {
                     for (k, c) in cases.iter().enumerate() {
                         targets(&c.target, &index, n, Edge::Case, out);
                         if let Target::Parallel { branches, .. } = &c.target {
-                            forks.push(fork(i, Some(k), branches, &index));
+                            forks.push(fork(i, Some((k, c.label.as_str())), branches, &index));
                         }
                     }
                 }
@@ -145,10 +148,11 @@ fn build(steps: &IndexMap<StepId, Step>) -> (Graph, Vec<Fork>) {
     (Graph { n, succ }, forks)
 }
 
-fn fork(step: usize, case: Option<usize>, branches: &[StepId], index: &IndexMap<StepId, usize>) -> Fork {
+fn fork(step: usize, case: Option<(usize, &str)>, branches: &[StepId], index: &IndexMap<StepId, usize>) -> Fork {
     Fork {
         step,
-        case,
+        case: case.map(|(k, _)| k),
+        label: case.map(|(_, l)| l.to_string()),
         heads: branches.iter().filter_map(|b| index.get(b).copied()).collect(),
         join: None,
         regions: vec![],
@@ -160,13 +164,14 @@ fn names(ids: &[&StepId], set: impl IntoIterator<Item = usize>) -> Vec<String> {
 }
 
 /// Run every graph check, and fill in each parallel target's join and `may_write`.
+/// `nodes` are the steps as written, in the same order as `steps`.
 pub(crate) fn analyze(
     steps: &mut IndexMap<StepId, Step>,
     reads: &[Reads],
     state: &IndexMap<String, FieldType>,
     tools: &IndexMap<String, ToolDecl>,
     types: &TypeTable,
-    next_spans: &[Option<Span>],
+    nodes: &[&Node],
     d: &mut Diags,
 ) {
     if steps.is_empty() {
@@ -177,8 +182,23 @@ pub(crate) fn analyze(
     let id_refs: Vec<&StepId> = ids.iter().collect();
     let path = |i: usize| join("steps", ids[i].as_str());
     let span = |i: usize| Some(steps[i].span);
-    // Diagnostics about a parallel group point at the step's `next:`.
-    let next_span = |i: usize| next_spans.get(i).copied().flatten().or(Some(steps[i].span));
+    // The key `key` of step `i`, as written: its path and span (the step's when absent).
+    let key_at = |i: usize, key: &str| -> (String, Option<Span>) {
+        let at = nodes.get(i).and_then(|n| n.get(key)).map(|n| n.span);
+        (join(&path(i), key), at.or(span(i)))
+    };
+    // Diagnostics about a parallel group point at the fork: the step's `next:`, or the
+    // case whose target it is.
+    let fork_at = |f: &Fork| -> (String, Option<Span>) {
+        let (next_path, next_span) = key_at(f.step, "next");
+        match &f.label {
+            Some(label) => {
+                let at = nodes.get(f.step).and_then(|n| n.get("next")).and_then(|n| n.get(label)).map(|n| n.span);
+                (join(&next_path, label), at.or(next_span))
+            }
+            None => (next_path, next_span),
+        }
+    };
     let exit = g.exit();
 
     // Reachability.
@@ -223,19 +243,20 @@ pub(crate) fn analyze(
             None => format!("the parallel steps of `{}`", ids[f.step]),
         };
         let heads_shown = names(&id_refs, f.heads.iter().copied()).join(", ");
+        let (at_path, at_span) = fork_at(f);
         match nearest {
             None => d.push(
                 DiagCode::UnjoinedBranches,
-                &join(&path(f.step), "next"),
-                next_span(f.step),
+                &at_path,
+                at_span,
                 format!(
                     "{where_} ({heads_shown}) never meet at one step before the run can end: give them a common `next:` step"
                 ),
             ),
             Some(j) if f.heads.contains(&j) => d.push(
                 DiagCode::UnjoinedBranches,
-                &join(&path(f.step), "next"),
-                next_span(f.step),
+                &at_path,
+                at_span,
                 format!(
                     "{where_}: `{}` is one of the parallel steps and also comes after the others; run it after them instead (`next:` it from each)",
                     ids[j]
@@ -260,11 +281,12 @@ pub(crate) fn analyze(
             .filter(|(b, _)| *b != a)
             .filter_map(|(b, o)| o.regions.iter().position(|r| r.contains(&inner.step)).map(|k| (b, k)))
             .collect();
+        let (at_path, at_span) = fork_at(inner);
         if outers.len() >= 2 {
             d.push(
                 DiagCode::NestingTooDeep,
-                &join(&path(inner.step), "next"),
-                next_span(inner.step),
+                &at_path,
+                at_span,
                 format!(
                     "`{}` starts parallel steps inside parallel steps inside parallel steps; parallel steps nest one level at most",
                     ids[inner.step]
@@ -278,8 +300,8 @@ pub(crate) fn analyze(
                 let oj = outer.join.map(|j| ids[j].to_string()).unwrap_or_default();
                 d.push(
                     DiagCode::UnjoinedBranches,
-                    &join(&path(inner.step), "next"),
-                    next_span(inner.step),
+                    &at_path,
+                    at_span,
                     format!(
                         "the parallel steps of `{}` meet at `{}`, but they must meet before `{oj}`, where the parallel steps of `{}` meet",
                         ids[inner.step], ids[ij], ids[outer.step]
@@ -309,6 +331,7 @@ pub(crate) fn analyze(
             })
             .collect();
         let mut reported = HashSet::new();
+        let (at_path, at_span) = fork_at(f);
         for x in 0..mw.len() {
             for y in x + 1..mw.len() {
                 for field in mw[x].iter().filter(|f| mw[y].contains(f)) {
@@ -317,8 +340,8 @@ pub(crate) fn analyze(
                     {
                         d.push(
                             DiagCode::ParallelOverwrite,
-                            &join(&path(f.step), "next"),
-                            next_span(f.step),
+                            &at_path,
+                            at_span,
                             format!(
                                 "`{field}` is written by two parallel steps and would keep only one. Use `list of {}` to keep both (under `state:`)",
                                 word(of)
@@ -359,6 +382,34 @@ pub(crate) fn analyze(
         }
     }
 
+    // `wait: [a, b]` names steps that can run before the waiting step: each is reached
+    // from the first step by some path that does not pass through it.
+    for (w, s) in steps.values().enumerate() {
+        let Wait::Steps(waited) = &s.wait else { continue };
+        if !reachable.contains(&w) {
+            continue;
+        }
+        let before = g.reach_without(0, Some(w));
+        let late: Vec<usize> =
+            waited.iter().filter_map(|t| ids.iter().position(|x| x == t)).filter(|t| !before.contains(t)).collect();
+        if late.is_empty() {
+            continue;
+        }
+        let (at_path, at_span) = key_at(w, "wait");
+        let shown = names(&id_refs, late);
+        let them = if shown.len() == 1 { "it" } else { "them" };
+        d.push(
+            DiagCode::UnresolvableRead,
+            &at_path,
+            at_span,
+            format!(
+                "step `{w}` waits for {}, which cannot run before it: no path from the first step reaches {them} without passing through `{w}`; remove {them} from `wait:`",
+                shown.join(", "),
+                w = ids[w],
+            ),
+        );
+    }
+
     // How runs end.
     let mut ends: Vec<(usize, &'static str)> = vec![];
     for (i, s) in steps.values().enumerate() {
@@ -386,14 +437,13 @@ pub(crate) fn analyze(
             ends.push((i, k));
         }
     }
-    let kinds: BTreeSet<&str> = ends.iter().map(|(_, k)| *k).collect();
-    if kinds.len() > 1 {
+    // Reported at the first end, in file order, whose shape differs from an earlier one.
+    if let Some(&(other, _)) = ends.iter().find(|(_, k)| *k != ends[0].1) {
         let shown: Vec<String> = ends.iter().map(|(i, k)| format!("`{}` gives {k}", ids[*i])).collect();
-        let first = ends[0].0;
         d.push(
             DiagCode::MixedOutput,
-            &path(first),
-            span(first),
+            &path(other),
+            span(other),
             format!(
                 "runs can end with different kinds of results ({}); end every path with a `return:` of one shape",
                 shown.join(", ")

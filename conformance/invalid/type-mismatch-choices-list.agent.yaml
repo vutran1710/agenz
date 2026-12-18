@@ -1,4 +1,4 @@
-# expect: Parse @ steps.decide.choices
+# expect: TypeMismatch @ steps.decide.choices
 # `choices:` is a type name or yes/no, not a literal list.
 name: choices-list
 model: anthropic/claude-haiku-5-5

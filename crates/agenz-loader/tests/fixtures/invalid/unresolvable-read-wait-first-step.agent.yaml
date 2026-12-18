@@ -1,0 +1,9 @@
+# expect: UnresolvableRead @ steps.a.wait
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    wait: [b]
+  b:
+    prompt: bye

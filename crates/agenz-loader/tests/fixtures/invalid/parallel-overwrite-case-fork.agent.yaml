@@ -1,0 +1,19 @@
+# expect: ParallelOverwrite @ steps.s.next.billing
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    classify: $input
+    next:
+      billing: { to: [a, b], description: Charges and refunds }
+      other: j
+  a:
+    prompt: one
+    save: answer
+    next: j
+  b:
+    prompt: two
+    save: answer
+    next: j
+  j:
+    prompt: "{{ $answer }}"

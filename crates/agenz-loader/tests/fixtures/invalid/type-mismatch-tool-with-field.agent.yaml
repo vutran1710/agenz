@@ -1,0 +1,12 @@
+# expect: TypeMismatch @ steps.a.with.amount
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Refund: { customer: text, amount: number }
+tools:
+  refund:
+    input: Refund
+steps:
+  a:
+    tool: refund
+    with: { customer: $input, amount: $input }

@@ -25,6 +25,8 @@ const OPENAI: &[&str] = &["gpt-5", "gpt-4.1", "gpt-4o"];
 /// Variants of those families that are not general chat models (or lack tools / JSON schema).
 const OPENAI_EXCLUDED: &[&str] =
     &["audio", "realtime", "search", "transcribe", "tts", "image", "codex", "-pro", "chat-latest", "gpt-4o-2024-05-13"];
+/// OpenAI models known to lack tools and structured output (completion-only).
+const OPENAI_TEXT_ONLY: &[&str] = &["gpt-3.5-turbo-instruct"];
 
 /// Gemini families (through OpenRouter or Cloudflare).
 const GEMINI: &[&str] = &["gemini-3", "gemini-2.5", "gemini-2.0"];
@@ -61,6 +63,9 @@ fn claude(model: &str) -> Option<Caps> {
 
 fn openai(model: &str) -> Option<Caps> {
     let m = model.trim().to_ascii_lowercase();
+    if OPENAI_TEXT_ONLY.iter().any(|p| m.starts_with(p)) {
+        return Some(Caps::TEXT_ONLY);
+    }
     let known = OPENAI.iter().any(|p| m.starts_with(p)) && !OPENAI_EXCLUDED.iter().any(|x| m.contains(x));
     known.then_some(Caps::ALL)
 }
@@ -114,6 +119,15 @@ mod tests {
     #[case::cloudflare_unified_gemini(Cloudflare, "google-ai-studio/gemini-2.5-flash")]
     fn known_models_have_all_caps(#[case] kind: GatewayKind, #[case] model: &str) {
         assert_eq!(known_caps(kind, model), Some(Caps::ALL), "{model}");
+    }
+
+    #[rstest]
+    #[case::openai_gpt_3_5_instruct(Openai, "gpt-3.5-turbo-instruct")]
+    #[case::openai_gpt_3_5_instruct_snapshot(Openai, "gpt-3.5-turbo-instruct-0914")]
+    #[case::openrouter_gpt_3_5_instruct(Openrouter, "openai/gpt-3.5-turbo-instruct")]
+    #[case::cloudflare_bare_gpt_3_5_instruct(Cloudflare, "gpt-3.5-turbo-instruct")]
+    fn completion_only_models_have_text_only_caps(#[case] kind: GatewayKind, #[case] model: &str) {
+        assert_eq!(known_caps(kind, model), Some(Caps::TEXT_ONLY), "{model}");
     }
 
     #[rstest]

@@ -1,0 +1,15 @@
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    prompt: go
+    next: [a, b]
+  a:
+    prompt: one
+    next: j
+  b:
+    prompt: two
+    next: j
+  j:
+    prompt: "{{ $a }}"
+    wait: [a]

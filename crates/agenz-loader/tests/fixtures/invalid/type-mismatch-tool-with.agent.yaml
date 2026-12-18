@@ -1,4 +1,5 @@
 # expect: TypeMismatch @ steps.a.with
+# expect: TypeMismatch @ steps.a.with.customer
 name: t
 model: anthropic/claude-haiku-5-5
 types:

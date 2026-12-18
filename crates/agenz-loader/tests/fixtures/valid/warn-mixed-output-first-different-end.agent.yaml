@@ -1,0 +1,18 @@
+# warn: MixedOutput @ steps.c
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    classify: $input
+    next:
+      question: a
+      chat: b
+      complaint: c
+  a:
+    prompt: one
+    next: end
+  b:
+    prompt: two
+    next: end
+  c:
+    return: { ticket: true, text: $input }

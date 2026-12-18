@@ -22,7 +22,9 @@ invalid/<code>-<case>/agent.yaml  the same, when the case needs prompt files
 `<code>` is the diagnostic code in kebab case (`UnknownStep` → `unknown-step`).
 Agents 47 and 48 are appendices A and B of the spec, copied verbatim. Every test sets
 `env: { OPENROUTER_API_KEY: test }` (plus `ANTHROPIC_API_KEY` and `SLACK_BOT_TOKEN` for
-48), because default gateway keys and `$env.X` config values are resolved at load.
+48), because default gateway keys are resolved at load. A runner runs tests lenient on
+other config values: a `$env.X` the test does not set (the appendices' tool tokens) loads
+as empty instead of failing, since mocks replace every call that would use it.
 
 ## Invalid fixtures
 
@@ -35,17 +37,19 @@ Where the diagnostic points:
 | Diagnostic | Path |
 |---|---|
 | Unknown or removed key (`Parse`) | the key itself: `descripton`, `steps.review.retuns` |
-| Value of the wrong form (`Parse`) | its key: `steps.review.returns`, `limits.on_limit` |
+| Value of the wrong form (`Parse`) | its key: `steps.sections.pick`, `limits.on_limit` |
+| An inline type, or a type name that is not known (`TypeMismatch`) | the key that holds it: `steps.review.returns`, `steps.a.choices`, `tools.t.input` |
 | A name that is not known | the key that holds it: `steps.a.next`, `steps.a.on_max`, `steps.a.wait`, `steps.a.tool`, `steps.a.ask`, `tools.t.confirm`, `models.m.via` |
+| An item of a list | the list's key and the item's index from 0: `steps.a.next[1]` for `next: [b, typo]` |
 | A case | `steps.a.next.<case>` |
-| A `$` reference | the deepest key holding it: `steps.a.prompt`, `steps.a.with.amount` |
-| `DuplicateStep`, `StepKind`, `ReservedName` on a step, `UnreachableStep`, `FallthroughAfterBranch`, `EndsOnConfirmedTool`, `MixedOutput` | `steps.<name>` (`MixedOutput`: the second end, in file order) |
+| A `$` reference, a value of the wrong type | the deepest key holding it: `steps.a.prompt`, `steps.a.with.amount`, `steps.a.save` (`steps.a` when the step saves under its own name) |
+| `DuplicateStep`, `StepKind`, `ReservedName` on a step, `UnreachableStep`, `FallthroughAfterBranch`, `EndsOnConfirmedTool`, `MixedOutput` | `steps.<name>` (`MixedOutput`: the first end, in file order, whose shape differs from an earlier end's) |
 | `UnboundedCycle` | the cycle's first step, in file order |
 | `NonExhaustiveMatch` | `steps.<name>.next` |
 | `NestingTooDeep`, `ParallelOverwrite`, `UnjoinedBranches` | the fork: `steps.<name>.next`, or `steps.<name>.next.<case>` for a case fork |
 | `UnresolvableRead` | `steps.<name>.wait` |
 | `AskOptions` | `steps.<name>.min`, `.max` or `.default` |
-| `MissingCapability` | `steps.<name>.returns` |
+| `MissingCapability` | the key that needs it: `steps.<name>.returns`, `.tools` or `.classify` |
 | `PausableWithMemoryStore` | `checkpoints` |
 | `UnknownModelCaps` | `models.<name>` |
 | `UnusedPromptFile` | `prompts` |

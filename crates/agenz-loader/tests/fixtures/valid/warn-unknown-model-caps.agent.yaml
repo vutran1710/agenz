@@ -1,4 +1,4 @@
-# warn: UnknownModelCaps @ steps.a
+# warn: UnknownModelCaps @ model
 name: t
 model: mystery-model
 types:

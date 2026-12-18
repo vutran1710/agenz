@@ -1,0 +1,12 @@
+# expect: MissingCapability @ steps.a.returns
+name: t
+models:
+  main: { use: anthropic/claude-haiku-5-5, fallback: [weak] }
+  weak: text-only-1
+types:
+  R: { ok: yes/no }
+steps:
+  a:
+    prompt: hi
+    model: main
+    returns: R

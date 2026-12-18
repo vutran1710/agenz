@@ -1,4 +1,4 @@
-# expect: MissingCapability @ steps.a
+# expect: MissingCapability @ steps.a.returns
 name: t
 model: text-only-1
 types:

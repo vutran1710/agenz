@@ -1,4 +1,4 @@
-# expect: Parse @ steps.review.returns
+# expect: TypeMismatch @ steps.review.returns
 # No inline types: a record shape is defined under `types:` and named.
 name: inline-returns
 model: anthropic/claude-haiku-5-5

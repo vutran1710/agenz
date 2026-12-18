@@ -1,4 +1,4 @@
-# expect: UnknownStep @ steps.query.next
+# expect: UnknownStep @ steps.query.next[1]
 name: bad-parallel-target
 model: anthropic/claude-haiku-5-5
 steps:

@@ -421,7 +421,7 @@ fn finish_ask(
         None | Some(("one", _)) => Pick::One,
         Some(("many", _)) => Pick::Many,
         Some((other, n)) => {
-            d.at(DiagCode::AskOptions, &join(path, "pick"), n, format!("`pick` is `one` or `many`, not `{other}`"));
+            d.at(DiagCode::Parse, &join(path, "pick"), n, format!("`pick` is `one` or `many`, not `{other}`"));
             Pick::One
         }
     };
@@ -1179,13 +1179,20 @@ impl<'a, 's> Pass2<'a, 's> {
                             Some((_, ty, w)) => (ty.clone(), *w),
                             None => (Ty::record(Vec::<(String, Ty)>::new()), n),
                         };
-                        if let Some(m) = fits(self.types, &ty, &input) {
-                            self.d.at(
-                                DiagCode::TypeMismatch,
-                                &join(path, "with"),
-                                at,
-                                format!("`with` does not fit the input of `{name}` ({}): {m}", word(&input)),
-                            );
+                        let wpath = join(path, "with");
+                        let why =
+                            |m: &str| format!("`with` does not fit the input of `{name}` ({}): {m}", word(&input));
+                        // A field's problem points at the field's key; the rest at `with`.
+                        let mut whole = vec![];
+                        for (field, m) in misfits(self.types, &ty, &input) {
+                            let field_node = field.as_deref().and_then(|f| with.as_ref()?.2.get(f).map(|v| (f, v)));
+                            match field_node {
+                                Some((f, v)) => self.d.at(DiagCode::TypeMismatch, &join(&wpath, f), v, why(&m)),
+                                None => whole.push(m),
+                            }
+                        }
+                        if !whole.is_empty() {
+                            self.d.at(DiagCode::TypeMismatch, &wpath, at, why(&whole.join("; ")));
                         }
                     }
                     let extra = self.confirm_reads(&name);
@@ -1726,28 +1733,34 @@ fn split_rule(rule: &str) -> (&str, Option<&str>) {
     (&s[..i], (!rest.is_empty()).then_some(rest))
 }
 
-/// Why `from` does not fit a tool's input type `to`, if it does not.
-fn fits(types: &TypeTable, from: &Ty, to: &Ty) -> Option<String> {
+/// Why `from` does not fit a tool's input type `to`, if it does not: each problem with
+/// the field it is about (`None` for the whole value and for a missing field).
+fn misfits(types: &TypeTable, from: &Ty, to: &Ty) -> Vec<(Option<String>, String)> {
     if types.assignable(from, to) {
-        return None;
+        return vec![];
     }
     let (Some(want), Ty::Record(have)) = (types.record_of(to), from) else {
-        return Some(format!("{} is not {}", word(from), word(to)));
+        return vec![(None, format!("{} is not {}", word(from), word(to)))];
     };
     let mut problems = vec![];
     for (f, t) in &want.fields {
         match have.fields.get(f) {
-            None if !matches!(t, Ty::Optional(_)) => problems.push(format!("`{f}` is missing")),
-            Some(h) if !types.assignable(h, t) => problems.push(format!("`{f}` is {}, not {}", word(h), word(t))),
+            None if !matches!(t, Ty::Optional(_)) => problems.push((None, format!("`{f}` is missing"))),
+            Some(h) if !types.assignable(h, t) => {
+                problems.push((Some(f.clone()), format!("`{f}` is {}, not {}", word(h), word(t))))
+            }
             _ => {}
         }
     }
     for f in have.fields.keys() {
         if !want.fields.contains_key(f) {
-            problems.push(format!("`{f}` is not one of its fields"));
+            problems.push((Some(f.clone()), format!("`{f}` is not one of its fields")));
         }
     }
-    Some(if problems.is_empty() { format!("{} is not {}", word(from), word(to)) } else { problems.join("; ") })
+    if problems.is_empty() {
+        problems.push((None, format!("{} is not {}", word(from), word(to))));
+    }
+    problems
 }
 
 // ---------------------------------------------------------------------------------
