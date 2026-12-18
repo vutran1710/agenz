@@ -71,12 +71,12 @@ impl Cluster {
         let (s, v) = self.post(node, "/runs", json!({ "order_id": order, "message": "I was charged twice" })).await;
         assert_eq!(s, StatusCode::OK, "{v}");
         assert_eq!(v["result"]["status"], "paused", "{v}");
-        assert_eq!(v["result"]["pending"][0]["key"], "decide.on.ask", "{v}");
+        assert_eq!(v["result"]["pending"][0]["key"], "decide", "{v}");
         assert_eq!(v["pid"], self.pid(node));
         v["result"]["run_id"].as_str().unwrap().to_string()
     }
     async fn resume(&self, node: usize, run: &str, answer: Value) -> (StatusCode, Value) {
-        self.post(node, &format!("/runs/{run}/resume"), json!({ "answers": { "decide.on.ask": answer } })).await
+        self.post(node, &format!("/runs/{run}/resume"), json!({ "answers": { "decide": answer } })).await
     }
     /// `run_id order pid` lines appended by `issue_refund`.
     fn refunds(&self) -> Vec<Vec<String>> {
@@ -97,7 +97,7 @@ async fn a_pause_is_resumed_by_any_instance(#[case] resume_on: usize) {
     assert_ne!(c.pid(0), c.pid(1));
     let run = c.start(0, "A-1").await;
 
-    let (s, v) = c.resume(resume_on, &run, json!("Approve")).await;
+    let (s, v) = c.resume(resume_on, &run, json!("approve")).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["pid"], c.pid(resume_on));
     assert_eq!(v["result"]["status"], "completed");
@@ -118,7 +118,7 @@ async fn a_pause_is_resumed_by_any_instance(#[case] resume_on: usize) {
 async fn a_rejected_refund_ends_without_the_side_effect() {
     let c = cluster().await;
     let run = c.start(1, "B-7").await;
-    let (s, v) = c.resume(0, &run, json!({ "Reject": { "reason": "already shipped" } })).await;
+    let (s, v) = c.resume(0, &run, json!({ "reject": { "reason": "already shipped" } })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["result"]["output"], json!({ "reply": "Sorry, no refund: already shipped", "refunded": false }));
     assert!(c.refunds().is_empty());
@@ -131,7 +131,7 @@ async fn a_rejected_refund_ends_without_the_side_effect() {
 async fn one_pause_is_resumed_once(#[values(2, 8)] resumers: usize) {
     let c = cluster().await;
     let run = c.start(0, "A-2").await;
-    let attempts = (0..resumers).map(|i| c.resume(i, &run, json!("Approve")));
+    let attempts = (0..resumers).map(|i| c.resume(i, &run, json!("approve")));
     let results = futures::future::join_all(attempts).await;
 
     let ok: Vec<_> = results.iter().filter(|(s, _)| *s == StatusCode::OK).collect();
@@ -168,7 +168,7 @@ async fn a_background_run_is_collected_by_another_instance() {
     let waiting = c.get(0, &path);
     let resuming = async {
         tokio::time::sleep(Duration::from_millis(300)).await;
-        c.resume(1, &run, json!("Approve")).await
+        c.resume(1, &run, json!("approve")).await
     };
     let ((ws, wv), (rs, rv)) = tokio::join!(waiting, resuming);
     assert_eq!(rs, StatusCode::OK, "{rv}");
@@ -185,7 +185,7 @@ async fn many_concurrent_runs_across_instances() {
     let c = cluster().await;
     let c = &c;
     let runs = futures::future::join_all((0..N).map(|i| async move { (i, c.start(i, &format!("A-{i}")).await) })).await;
-    let done = futures::future::join_all(runs.iter().map(|(i, run)| c.resume(i + 1, run, json!("Approve")))).await;
+    let done = futures::future::join_all(runs.iter().map(|(i, run)| c.resume(i + 1, run, json!("approve")))).await;
     for (s, v) in &done {
         assert_eq!(*s, StatusCode::OK, "{v}");
         assert_eq!(v["result"]["status"], "completed");
@@ -224,14 +224,14 @@ async fn events_stream_as_server_sent_events() {
     assert!(kinds.contains(&"ask_pending"), "{kinds:?}");
     let started: Vec<&str> =
         events.iter().filter(|e| e.0 == "step_started").map(|e| e.2["step"].as_str().unwrap()).collect();
-    assert_eq!(started, ["lookup", "draft", "decide"]);
+    assert_eq!(started, ["order", "draft", "decide"]);
     assert!(events.windows(2).all(|w| w[0].1 < w[1].1), "ids increase");
     assert_eq!(events.last().unwrap().2["result"]["status"], "paused");
 }
 
 #[rstest]
-#[case::not_a_choice(json!("Maybe"))]
-#[case::missing_field(json!({ "Reject": {} }))]
+#[case::not_a_choice(json!("maybe"))]
+#[case::missing_field(json!({ "reject": {} }))]
 #[case::wrong_type(json!(42))]
 #[tokio::test]
 async fn an_invalid_answer_is_rejected_and_the_run_stays_paused(#[case] answer: Value) {
@@ -267,7 +267,7 @@ async fn starting_with_bad_input(#[case] body: Value, #[case] expect: &str) {
             assert_eq!(r.status(), StatusCode::OK);
             let v: Value = r.json().await.unwrap();
             assert_eq!(v["result"]["status"], "failed", "{v}");
-            assert_eq!(v["result"]["error"]["step"], "lookup", "{v}");
+            assert_eq!(v["result"]["error"]["step"], "order", "{v}");
         }
         // The request body does not deserialize: axum rejects it before Agenz.
         _ => assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY),
@@ -285,5 +285,5 @@ async fn sigterm_shuts_down_cleanly() {
     assert!(exit.success(), "{exit:?}");
     // The other process keeps serving the shared runs.
     let run = c.start(1, "A-6").await;
-    assert_eq!(c.resume(1, &run, json!("Approve")).await.0, StatusCode::OK);
+    assert_eq!(c.resume(1, &run, json!("approve")).await.0, StatusCode::OK);
 }

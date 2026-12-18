@@ -14,7 +14,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agenz::model::{ChatRequest, ChatResponse, Finish, HostError, Message};
+use agenz::model::{ChatRequest, ChatResponse, Finish, HostError, Message, RunInput};
 use agenz::{Agent, AgentError, Checkpoints, EngineError, RunId};
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
@@ -38,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = std::env::var("ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let db = PathBuf::from(std::env::var("RUNS_DB").unwrap_or_else(|_| "runs.db".into()));
     let agent_file = std::env::var("AGENT_FILE")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../agents/refund-desk.agenz.yaml").into());
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../agents/refund-desk.agent.yaml").into());
 
     let app = App { agent: build_agent(Path::new(&agent_file), &db)?, pid: std::process::id() };
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -58,7 +58,7 @@ fn router(app: App) -> Router {
         .with_state(app)
 }
 
-/// The agent and its host callbacks. Deterministic: no network, no API key.
+/// The agent and the app's callbacks. Deterministic: no network, no API key.
 fn build_agent(agent_file: &Path, db: &Path) -> Result<Agent, AgentError> {
     let refunds = db.with_file_name("refunds.log");
     let pid = std::process::id();
@@ -116,8 +116,10 @@ struct Start {
 }
 
 impl Start {
-    fn input(self) -> Value {
-        json!({ "order_id": self.order_id, "message": self.message })
+    /// The customer's message is the run's text; the order id is a fact the app knows.
+    fn input(self) -> RunInput {
+        let context = Map::from_iter([("order_id".to_string(), Value::String(self.order_id))]);
+        RunInput::new(self.message).with_context(context)
     }
 }
 
@@ -132,7 +134,7 @@ async fn start_streaming(
     State(app): State<App>,
     Json(body): Json<Start>,
 ) -> Result<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
-    let run = app.agent.stream(body.input())?;
+    let run = app.agent.stream(body.input());
     let events = run.map(|e| {
         let data = serde_json::to_string(&e).unwrap_or_default();
         Ok(SseEvent::default().event(e.event.type_name()).id(e.seq.to_string()).data(data))
@@ -146,7 +148,7 @@ async fn start_in_background(
     State(app): State<App>,
     Json(body): Json<Start>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let run = app.agent.stream(body.input())?;
+    let run = app.agent.stream(body.input());
     let run_id = run.run_id();
     tokio::spawn(run.result());
     Ok((StatusCode::ACCEPTED, Json(json!({ "pid": app.pid, "run_id": run_id }))))
@@ -195,9 +197,7 @@ struct ApiError(StatusCode, String);
 impl From<AgentError> for ApiError {
     fn from(e: AgentError) -> Self {
         let status = match &e {
-            AgentError::Engine(EngineError::InvalidInput(_) | EngineError::InvalidAnswer { .. }) => {
-                StatusCode::BAD_REQUEST
-            }
+            AgentError::Engine(EngineError::InvalidAnswer { .. }) => StatusCode::BAD_REQUEST,
             AgentError::Engine(EngineError::UnknownRun(_)) => StatusCode::NOT_FOUND,
             // Not paused any more, or another process resumed it first.
             AgentError::Engine(
