@@ -1,4 +1,4 @@
-# Shared by the FastAPI, Next.js and axum examples. Looks up an order, drafts a reply
+# Shared by the FastAPI and axum examples and the site's demo. Looks up an order, drafts a reply
 # with a model, then asks a person whether to refund. The model is a `custom` gateway
 # the app implements (deterministic, no API key). The reviewer is `pause`: the run
 # pauses, and the app answers later through `resume`, from any process that shares
