@@ -1,9 +1,15 @@
 "use client";
 
+import { yaml as yamlLanguage } from "@codemirror/lang-yaml";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
+import CodeMirror, { Decoration, EditorView, StateEffect, StateField, type Range, type ReactCodeMirrorRef } from "@uiw/react-codemirror";
+import { Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import "@xyflow/react/dist/base.css";
 import type { RunEvent } from "agenz";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { DOT, type Graph } from "./graph";
+import type { Graph } from "./graph";
 
 const short = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
@@ -35,46 +41,66 @@ function progress(events: RunEvent[]) {
   return { state, taken, flowing };
 }
 
-/** The agent's graph, with the step the run is on lit up. */
-function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }) {
+// A step's box is as wide as its label; its dot sits at the top, centred, and edges meet the dot.
+const [W, H, DOT] = [84, 44, 7];
+const EDGE = { idle: "#333", taken: "#fff", flowing: "#4d8dff" };
+
+type Dot = Node<{ kind: string; state: string }, "dot">;
+
+/** A step: a solid dot (edges meet it), its name and kind under it. */
+function DotNode({ id, data }: NodeProps<Dot>) {
   return (
-    <div className="rounded-box bg-neutral px-2 py-3">
-    <svg viewBox={`0 0 ${graph.width} ${graph.height}`} className="flow mx-auto max-h-[48vh] w-full" role="img" aria-label="The agent's steps">
-      <defs>
-        {["idle", "taken", "flowing"].map((m) => (
-          <marker key={m} id={`arrow-${m}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" className={`arrow ${m}`} />
-          </marker>
-        ))}
-      </defs>
-      {graph.edges.map((e) => {
-        const id = `${e.from}>${e.to}`;
-        const cls = id === run.flowing ? "flowing" : run.taken.has(id) ? "taken" : "idle";
-        return (
-          <g key={id + e.label} className={`edge ${cls} ${e.dashed ? "dashed" : ""}`}>
-            <path d={e.d} markerEnd={`url(#arrow-${cls})`} />
-            {e.label && (
-              <text x={e.lx} y={e.ly} textAnchor="middle" dominantBaseline="middle">
-                {e.label.split("\n").map((line, i, all) => (
-                  <tspan key={line} x={e.lx} dy={i === 0 ? `${-(all.length - 1) * 0.6}em` : "1.2em"}>{line}</tspan>
-                ))}
-              </text>
-            )}
-          </g>
-        );
-      })}
-      {graph.nodes.map((n) => {
-        const state = run.state[n.id] ?? "";
-        return (
-          <g key={n.id} className={`node ${state} ${n.id === "end" ? "end" : ""}`} transform={`translate(${n.x},${n.y})`}>
-            {(state === "active" || state === "waiting") && <circle r={DOT} className="pulse" />}
-            <circle r={DOT} className="dot" />
-            <text y={DOT + 12} textAnchor="middle" dominantBaseline="middle" className="name">{n.id}</text>
-            {n.kind && <text y={DOT + 25} textAnchor="middle" dominantBaseline="middle" className="kind">{n.kind}</text>}
-          </g>
-        );
-      })}
-    </svg>
+    <div className={`step ${data.state}`} style={{ width: W, height: H }}>
+      <Handle type="target" position={Position.Left} isConnectable={false} style={{ left: W / 2 - DOT, top: DOT }} />
+      <Handle type="source" position={Position.Right} isConnectable={false} style={{ left: W / 2 + DOT, right: "auto", top: DOT }} />
+      <span className="dot" />
+      <span className="name">{id}</span>
+      {data.kind && <span className="kind">{data.kind}</span>}
+    </div>
+  );
+}
+const nodeTypes = { dot: DotNode };
+
+/** The agent's graph, drawn by React Flow, with the step the run is on lit up. */
+function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }) {
+  const nodes: Dot[] = graph.nodes.map((n) => ({
+    id: n.id,
+    type: "dot",
+    position: { x: n.x - W / 2, y: n.y - H / 2 },
+    data: { kind: n.kind, state: run.state[n.id] ?? "" },
+  }));
+  const edges: Edge[] = graph.edges.map((e) => {
+    const key = `${e.from}>${e.to}`;
+    const cls = key === run.flowing ? "flowing" : run.taken.has(key) ? "taken" : "idle";
+    return {
+      id: key + (e.dashed ? " max" : ""),
+      source: e.from,
+      target: e.to,
+      className: `${cls} ${e.dashed ? "dashed" : ""}`,
+      label: cls === "idle" ? undefined : e.label, // an edge's cases show once the run takes it
+      animated: cls === "flowing",
+      markerEnd: { type: MarkerType.ArrowClosed, color: EDGE[cls], width: 14, height: 14 },
+    };
+  });
+  return (
+    <div className="flow h-52 rounded-box bg-neutral">
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        fitView
+        fitViewOptions={{ padding: 0.06 }}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        elementsSelectable={false}
+        panOnDrag={false}
+        zoomOnScroll={false}
+        zoomOnPinch={false}
+        zoomOnDoubleClick={false}
+        preventScrolling={false}
+        proOptions={{ hideAttribution: true }}
+        aria-label="The agent's steps"
+      />
     </div>
   );
 }
@@ -88,6 +114,62 @@ function stepOfLine(lines: string[]) {
     else if (inSteps && /^ {2}\w/.test(line)) step = line.trim().split(":")[0];
     return inSteps && line.trim() ? step : undefined;
   });
+}
+
+// The agent file's colours: keys black, text dark red, comments grey.
+const colours = HighlightStyle.define([
+  { tag: [tags.propertyName, tags.definition(tags.propertyName)], color: "#000", fontWeight: "600" },
+  { tag: [tags.string, tags.special(tags.string), tags.content], color: "#861316" },
+  { tag: [tags.number, tags.bool, tags.null, tags.keyword], color: "#5c0b0f" },
+  { tag: tags.comment, color: "#8a8a8a" },
+  { tag: [tags.punctuation, tags.separator, tags.squareBracket, tags.brace], color: "#6b6b6b" },
+]);
+const look = EditorView.theme({
+  "&": { fontSize: "0.78rem", backgroundColor: "transparent", height: "100%" },
+  ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.6" },
+  ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "#9a9a9a" },
+  "&.cm-focused": { outline: "none" },
+});
+
+// Each step's lines in the step's state (.line.active, .waiting, .done, .failed).
+const setStates = StateEffect.define<Range<Decoration>[]>();
+const stepStates = StateField.define({
+  create: () => Decoration.none,
+  update: (lines, tr) => tr.effects.reduce((d, e) => (e.is(setStates) ? Decoration.set(e.value, true) : d), lines.map(tr.changes)),
+  provide: (f) => EditorView.decorations.from(f),
+});
+const extensions = [yamlLanguage(), syntaxHighlighting(colours), stepStates, look, EditorView.lineWrapping];
+
+/** The agent file, read-only: YAML colours, folding, each step's lines in its state. */
+function AgentFile({ yaml, owners, state, current }: { yaml: string; owners: (string | undefined)[]; state: Record<string, string>; current?: string }) {
+  const editor = useRef<ReactCodeMirrorRef>(null);
+  const states = JSON.stringify(state);
+  useEffect(() => {
+    const view = editor.current?.view;
+    if (!view) return;
+    const line = (i: number) => view.state.doc.line(i + 1).from;
+    const marks = owners.flatMap((o, i) => (o && state[o] ? [Decoration.line({ class: `line ${state[o]}` }).range(line(i))] : []));
+    view.dispatch({ effects: setStates.of(marks) });
+  }, [states]); // eslint-disable-line react-hooks/exhaustive-deps
+  // On every step change, scroll the file to that step.
+  useEffect(() => {
+    const view = editor.current?.view;
+    const first = current ? owners.indexOf(current) : -1;
+    if (view && first >= 0) view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(first + 1).from, { y: "center" }) });
+  }, [current, owners]);
+  return (
+    <CodeMirror
+      ref={editor}
+      value={yaml}
+      editable={false}
+      readOnly
+      theme="light"
+      height="100%"
+      className="h-full"
+      extensions={extensions}
+      basicSetup={{ lineNumbers: false, foldGutter: true, highlightActiveLine: false, highlightActiveLineGutter: false, highlightSelectionMatches: false }}
+    />
+  );
 }
 
 /** One row per event; a model's tokens join into one row. */
@@ -119,16 +201,11 @@ export type Inbox = { name: string; waiting?: string; body: ReactNode };
 export function Trace({ yaml, graph, events, inbox }: { yaml: string; graph: Graph; events: RunEvent[]; inbox: Inbox }) {
   const [view, setView] = useState<"yaml" | "events" | "inbox">("yaml");
   const run = progress(events);
-  const lines = yaml.split("\n");
-  const owners = stepOfLine(lines);
+  const owners = useMemo(() => stepOfLine(yaml.split("\n")), [yaml]);
   const current = Object.keys(run.state).findLast((s) => run.state[s] === "active" || run.state[s] === "waiting");
 
-  // On every step change, scroll the agent file to that step; keep the newest event in view.
-  const currentLine = useRef<HTMLSpanElement>(null);
+  // Keep the newest event in view.
   const lastEvent = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    currentLine.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [current, view]);
   useEffect(() => {
     lastEvent.current?.scrollIntoView({ block: "nearest" });
   }, [events.length, view]);
@@ -149,22 +226,11 @@ export function Trace({ yaml, graph, events, inbox }: { yaml: string; graph: Gra
           </button>
         ))}
       </div>
-      <div className={`min-h-0 flex-1 overflow-y-auto rounded-box bg-base-100 p-3 ${view === "inbox" ? "" : "font-mono text-[0.78rem] leading-relaxed"}`}>
+      <div className={`min-h-0 flex-1 rounded-box bg-base-100 ${view === "yaml" ? "overflow-hidden py-2" : "overflow-y-auto p-3"} ${view === "events" ? "font-mono text-[0.78rem] leading-relaxed" : ""}`}>
         {view === "inbox" ? (
           inbox.body
         ) : view === "yaml" ? (
-          <pre className="whitespace-pre-wrap">
-            {lines.map((line, i) => (
-              <span
-                key={i}
-                ref={owners[i] && owners[i] === current && owners[i - 1] !== current ? currentLine : undefined}
-                className={`line ${owners[i] ? (run.state[owners[i]] ?? "") : ""}`}
-              >
-                {line || " "}
-                {"\n"}
-              </span>
-            ))}
-          </pre>
+          <AgentFile yaml={yaml} owners={owners} state={run.state} current={current} />
         ) : (
           <ol>
             {eventRows(events).map((row, i) => (

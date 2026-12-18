@@ -44,34 +44,33 @@
 }
 
 /* The graph, on black: a solid dot per step. Not reached: grey; done: white; running:
-   blue, pulsing; waiting for a person: blue, pulsing slower. Edges taken turn
-   white and show their cases; the one being taken runs blue. */
+   blue, pulsing; waiting for a person: blue, pulsing slower. Edges taken turn white and
+   show their cases; the one being taken runs blue. React Flow draws it; these are its
+   classes. */
 .flow { --blue: #4d8dff; }
-.flow .dot { fill: #4a4a4a; transition: fill 0.35s; }
-.flow .node .name { font: 600 12px var(--font-mono); fill: #9a9a9a; transition: fill 0.35s; }
-.flow .node .kind { font: 9.5px var(--font-mono); fill: #6b6b6b; }
-.flow .node.done .dot { fill: #fff; }
-.flow .node.done .name { fill: #fff; }
-.flow .node.active .dot { fill: var(--blue); }
-.flow .node.active .name { fill: var(--blue); }
-.flow .node.waiting .dot { fill: var(--blue); }
-.flow .node.waiting .name { fill: var(--blue); }
-.flow .node.failed .dot { fill: var(--color-primary); }
-.flow .node.failed .name { fill: #fff; }
-.flow .pulse { fill: none; stroke: var(--blue); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: ping 1.2s ease-out infinite; }
-.flow .node.waiting .pulse { animation-duration: 2.2s; }
-.flow .edge path { fill: none; stroke: #333; stroke-width: 1.5; transition: stroke 0.35s; }
-.flow .edge.dashed path { stroke-dasharray: 4 4; }
-.flow .edge.taken path { stroke: #fff; stroke-width: 1.75; }
-.flow .edge.flowing path { stroke: var(--blue); stroke-width: 2.5; stroke-dasharray: 7 5; animation: flow 0.6s linear infinite; }
-.flow .edge text { font: 10px var(--font-mono); fill: #fff; paint-order: stroke; stroke: var(--color-neutral); stroke-width: 5px; opacity: 0; transition: opacity 0.35s; }
-.flow .edge.taken text, .flow .edge.flowing text { opacity: 1; } /* an edge's cases show once the run takes it */
-.flow .arrow.idle { fill: #333; }
-.flow .arrow.taken { fill: #fff; }
-.flow .arrow.flowing { fill: var(--blue); }
+.flow .step { display: flex; flex-direction: column; align-items: center; font-family: var(--font-mono); line-height: 1.25; white-space: nowrap; }
+.flow .step .react-flow__handle { opacity: 0; min-width: 0; min-height: 0; width: 1px; height: 1px; border: 0; }
+.flow .dot { position: relative; width: 14px; height: 14px; margin-bottom: 4px; border-radius: 50%; background: #4a4a4a; transition: background 0.35s; }
+.flow .step .name { font-size: 12px; font-weight: 600; color: #9a9a9a; transition: color 0.35s; }
+.flow .step .kind { font-size: 9.5px; color: #6b6b6b; }
+.flow .step.done .dot { background: #fff; }
+.flow .step.done .name { color: #fff; }
+.flow .step.active .dot, .flow .step.waiting .dot { background: var(--blue); }
+.flow .step.active .name, .flow .step.waiting .name { color: var(--blue); }
+.flow .step.failed .dot { background: var(--color-primary); }
+.flow .step.failed .name { color: #fff; }
+.flow .step.active .dot::after, .flow .step.waiting .dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--blue); animation: ping 1.2s ease-out infinite; }
+.flow .step.waiting .dot::after { animation-duration: 2.2s; }
+.flow .react-flow__edge-path { stroke: #333; stroke-width: 1.5; transition: stroke 0.35s; }
+.flow .react-flow__edge.dashed .react-flow__edge-path { stroke-dasharray: 4 4; }
+.flow .react-flow__edge.taken .react-flow__edge-path { stroke: #fff; stroke-width: 1.75; }
+.flow .react-flow__edge.flowing .react-flow__edge-path { stroke: var(--blue); stroke-width: 2.5; }
+.flow .react-flow__edge-textbg { fill: var(--color-neutral); }
+.flow .react-flow__edge-text { font: 10px var(--font-mono); fill: #fff; }
 
 /* The agent file: the lines of each step, in the step's state. */
-.line { display: block; padding: 0 0.5rem; border-radius: 3px; transition: background 0.35s, color 0.35s; }
+.line { border-radius: 3px; transition: background 0.35s, color 0.35s; }
+.line.active *, .line.failed * { color: inherit !important; }
 .line.active { background: var(--color-primary); color: var(--color-primary-content); animation: beat 1s infinite; }
 .line.waiting { background: var(--color-accent); color: var(--color-primary); animation: beat 1.6s infinite; }
 .line.done { background: var(--color-base-200); }
@@ -81,6 +80,6 @@
 .event.run_ended { font-weight: 600; }
 
 @keyframes beat { 50% { opacity: 0.6; } }
-@keyframes ping { from { transform: scale(1); opacity: 0.9; } to { transform: scale(3.2); opacity: 0; } }
+@keyframes ping { from { scale: 1; opacity: 0.9; } to { scale: 3.2; opacity: 0; } }
 @keyframes flow { to { stroke-dashoffset: -12; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -23,10 +23,11 @@ refund the bill leader approves, and an unclear message clarified by a tap, by t
 customer's own words, or not at all.
 
 Each question pauses the run: the customer answers in the chat, the bill leader in
-their own tab. The right column draws
-the agent's graph from the file: the step running is red, a step waiting for a person
-is pale red, and the edges the run took turn black. Below it are the file itself, with
-the same step lit, and the run's raw events.
+their own tab. The right column draws the agent's graph from the file, left to right
+([React Flow](https://reactflow.dev), laid out by [dagre](https://github.com/dagrejs/dagre)):
+a step done is white, the step running is blue and pulses, and the edges the run took
+turn white with their cases. Below it are the file itself (folding, with the same step
+lit) and the run's raw events.
 
 ```sh
 npm install
@@ -43,4 +44,5 @@ request.
 | `refund-desk.agent.yaml` | The agent: steps, tools, people, model |
 | `app/api/chat/route.ts` | Loads the agent, provides `lookup_order`, streams each run's events to the chat |
 | `app/demo.tsx` | The chat: messages, questions and their answers |
-| `app/trace.tsx`, `app/graph.ts` | The graph drawn from the agent file, lit from the run's events |
+| `app/graph.ts` | The agent file read as steps and edges, placed by dagre |
+| `app/trace.tsx` | The graph (React Flow) and the file (CodeMirror), lit from the run's events |
