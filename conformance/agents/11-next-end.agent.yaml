@@ -4,7 +4,7 @@ model: anthropic/claude-haiku-5-5
 
 steps:
   size:
-    classify: $input
+    type: classify
     next:
       simple: answer
       complex: research

@@ -70,15 +70,12 @@ checkpoints: sqlite                # optional — memory (default) | sqlite
 
 steps:
   topic:                           # first step = entry point
-    classify: $input
-    min_confidence: 0.7            # optional
-    unsure: other                  # optional — default: the last case
+    type: classify                 # a ready-made step: sorts $input
+    min_confidence: 0.7            # optional — below it, the last case
     next:                          # the cases are the categories
-      billing:                     # two lookups in parallel
-        to: [invoice, history]
-        description: Charges, refunds, invoices   # optional — shown to the model
-      tech: { to: tags, description: "Bugs, errors, how-to" }
-      other: reply                 # a category can be just its name
+      billing: [invoice, history]  # two lookups in parallel
+      tech: tags
+      other: reply
 
   invoice:
     tool: lookup_invoice

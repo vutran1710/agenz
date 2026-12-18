@@ -282,10 +282,8 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
     if models.is_empty()
         && root.get("model").is_none()
         && root.get("models").is_none()
-        && let Some((s, _)) = srcs
-            .iter()
-            .zip(&shapes)
-            .find(|(_, sh)| matches!(sh.act, Act::Prompt | Act::PromptFromFile | Act::Classify | Act::Ready(_)))
+        && let Some((s, _)) =
+            srcs.iter().zip(&shapes).find(|(_, sh)| matches!(sh.act, Act::Prompt | Act::PromptFromFile | Act::Ready(_)))
     {
         d.at(
             DiagCode::Parse,
@@ -358,7 +356,6 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
                     }
                     (&p.model, needs)
                 }
-                Action::Classify(c) => (&c.model, vec![("classify", CapNeed::Json)]),
                 Action::Ready(r) => match r.kind.kind() {
                     ReadyKind::Classify | ReadyKind::Guard | ReadyKind::Extract => {
                         (&r.model, vec![("type", CapNeed::Json)])
@@ -499,7 +496,7 @@ fn field_word(ft: &FieldType) -> String {
 /// A capability a step needs of its model.
 #[derive(Clone, Copy)]
 enum CapNeed {
-    /// Structured output: `returns:`, `classify:`.
+    /// Structured output: `returns:`, and the ready-made steps that need it.
     Json,
     /// Tool calls: `tools:`.
     Tools,

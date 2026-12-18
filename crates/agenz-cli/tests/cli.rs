@@ -155,7 +155,7 @@ fn codegen_writes_python_and_typescript(#[case] lang: &str, #[case] needles: &[&
 #[test]
 fn codegen_names_categories_and_unions_final_results() {
     let dir = tempfile::tempdir().unwrap();
-    let src = "name: router\nmodel: anthropic/claude-haiku-5-5\ntypes:\n  Reply: { text: text }\nsteps:\n  topic:\n    classify: $input\n    next:\n      billing: answer\n      other: end\n  answer:\n    prompt: hi\n    returns: Reply\n";
+    let src = "name: router\nmodel: anthropic/claude-haiku-5-5\ntypes:\n  Reply: { text: text }\nsteps:\n  topic:\n    type: classify\n    next:\n      billing: answer\n      other: end\n  answer:\n    prompt: hi\n    returns: Reply\n";
     let file = write(dir.path(), "router.agent.yaml", src);
     let o = bin().args(["codegen", "--lang", "py"]).arg(&file).output().unwrap();
     let (code, err) = text(&o);

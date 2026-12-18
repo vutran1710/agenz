@@ -22,7 +22,7 @@ fn node(id: &str, step: &Step) -> String {
     }
     let l = esc(&label);
     match &step.action {
-        Action::Classify(_) | Action::Route => format!("{{\"{l}\"}}"),
+        Action::Route => format!("{{\"{l}\"}}"),
         Action::Ready(r) => match r.kind.kind() {
             ReadyKind::Classify | ReadyKind::Guard => format!("{{\"{l}\"}}"),
             ReadyKind::Extract | ReadyKind::Reply | ReadyKind::Summarize => format!("[\"{l}\"]"),

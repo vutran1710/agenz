@@ -9,9 +9,9 @@ use std::time::Duration;
 use agenz_engine::{Engine, EngineOptions, MockReply, RunOptions, StepMocks};
 use agenz_expr::{Compiled, Compiler, TypeEnv};
 use agenz_model::{
-    Action, AskAction, AskDecl, AskId, AskSite, Case, Channel, Check, ChoiceSource, ClassifyAction, Digest, Dur,
-    EventEnvelope, ExprRef, FieldType, GatewayDecl, GatewayKind, Limits, MatchOn, MaxRuns, ModelDecl, Need, Next,
-    OnError, OnMax, Pattern, PersonDecl, Pick, Program, PromptAction, RecordTy, Requirements, RunAction, RunInput,
+    Action, AskAction, AskDecl, AskId, AskSite, Case, Channel, Check, ChoiceSource, Digest, Dur, EventEnvelope,
+    ExprRef, FieldType, GatewayDecl, GatewayKind, Limits, MatchOn, MaxRuns, ModelDecl, Need, Next, OnError, OnMax,
+    Pattern, PersonDecl, Pick, Program, PromptAction, Ready, ReadyAction, RecordTy, Requirements, RunAction, RunInput,
     RunResult, Step, StepId, SumTy, TemplateRef, ToolAction, ToolDecl, ToolRunner, Ty, TypeDef, TypeTable, ValueExpr,
     Wait,
 };
@@ -678,11 +678,14 @@ impl Agent {
                     tool: tool.clone(),
                     with: with.as_ref().map(|v| value(&mut c, &env, v, &expr, &template)),
                 }),
-                A::Classify { value: v, categories, min_confidence } => Action::Classify(ClassifyAction {
-                    value: value(&mut c, &env, v, &expr, &template),
-                    categories: categories.iter().map(|c| (c.clone(), None)).collect(),
-                    min_confidence: *min_confidence,
-                    unsure: "unsure".into(),
+                A::Classify { value: v, categories, min_confidence } => Action::Ready(ReadyAction {
+                    kind: Ready::Classify {
+                        categories: categories.clone(),
+                        min_confidence: min_confidence.unwrap_or(0.0),
+                        ask: None,
+                        language: None,
+                    },
+                    from: value(&mut c, &env, v, &expr, &template),
                     model: "default".into(),
                 }),
                 A::Ask(a) => {

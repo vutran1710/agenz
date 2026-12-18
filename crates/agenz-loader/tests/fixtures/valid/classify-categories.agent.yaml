@@ -2,10 +2,10 @@ name: t
 model: anthropic/claude-haiku-5-5
 steps:
   topic:
-    classify: $input
+    type: classify
     min_confidence: 0.6
     next:
-      billing: { to: bill, description: Charges and refunds }
+      billing: bill
       tech: { to: help }
       other: help
   bill:

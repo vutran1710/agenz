@@ -1,10 +1,10 @@
 # expect: Parse @ steps.topic.next.billing.set
-# A case is a target, or on a classify step { to, description }; `set` is not a case key.
+# A case is a target, or on a classify step { to }; `set` is not a case key.
 name: case-set
 model: anthropic/claude-haiku-5-5
 steps:
   topic:
-    classify: $input
+    type: classify
     next:
       billing: { to: billing_reply, set: { queue: billing } }
       other: reply

@@ -7,7 +7,6 @@ use agenz_model::{
     ChatRequest, ChatResponse, ErrorKind, GatewayError, GatewayKind, Program, ResponseFormat, RunError, ToolSpec, Ty,
 };
 use agenz_ports::{Cx, Registry, TokenSink};
-use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use crate::shared::Shared;
@@ -158,37 +157,6 @@ pub(crate) fn parse_json(text: &str) -> Result<Value, String> {
             _ => Err(e.to_string()),
         }
     })
-}
-
-/// System prompt for `classify`.
-pub(crate) fn classify_system(categories: &IndexMap<String, Option<String>>) -> String {
-    let mut s = String::from(
-        "Classify the user's input into exactly one category. Reply with JSON {\"class\": <category>, \"confidence\": <0..1>}.\nCategories:\n",
-    );
-    for (k, d) in categories {
-        match d {
-            Some(d) => s.push_str(&format!("- {k}: {d}\n")),
-            None => s.push_str(&format!("- {k}\n")),
-        }
-    }
-    s
-}
-
-/// Response format for `classify`.
-pub(crate) fn classify_format(categories: &IndexMap<String, Option<String>>) -> ResponseFormat {
-    let names: Vec<&String> = categories.keys().collect();
-    ResponseFormat {
-        name: "classification".into(),
-        schema: json!({
-            "type": "object",
-            "properties": {
-                "class": { "type": "string", "enum": names },
-                "confidence": { "type": "number" }
-            },
-            "required": ["class", "confidence"],
-            "additionalProperties": false
-        }),
-    }
 }
 
 #[cfg(test)]

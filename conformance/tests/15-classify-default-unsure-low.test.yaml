@@ -1,4 +1,4 @@
-# Without `unsure:`, a low-confidence result becomes the last case, `other`.
+# Without `ask:`, a low-confidence result becomes the last case, `other`.
 agent: ../agents/15-classify-default-unsure.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: Ola, preciso de ajuda.

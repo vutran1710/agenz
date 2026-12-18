@@ -7,9 +7,9 @@ tools:
   search_docs: {}
 steps:
   topic:
-    classify: $input
+    type: classify
     next:
-      billing: { to: [invoice, history], description: Charges and refunds }
+      billing: [invoice, history]
       other: reply
   invoice:
     tool: lookup_invoice

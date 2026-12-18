@@ -174,7 +174,6 @@ pub enum Action {
     /// `prompt:`, or no action with the text found in `prompts:` by the step name.
     Prompt(PromptAction),
     Tool(ToolAction),
-    Classify(ClassifyAction),
     /// `type: <kind>`: a ready-made step whose prompt is fixed inside Agenz.
     Ready(ReadyAction),
     Ask(AskAction),
@@ -192,7 +191,6 @@ impl Action {
         match self {
             Action::Prompt(_) => "prompt",
             Action::Tool(_) => "tool",
-            Action::Classify(_) => "classify",
             Action::Ready(r) => r.kind.kind().as_str(),
             Action::Ask(_) => "ask",
             Action::Run(_) => "run",
@@ -323,19 +321,6 @@ pub enum Length {
     Short,
     Medium,
     Long,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ClassifyAction {
-    /// What to classify (`classify: $input`).
-    pub value: ValueExpr,
-    /// The categories (the `next:` case names, `_` excluded) with their descriptions.
-    pub categories: IndexMap<String, Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_confidence: Option<f64>,
-    /// The category picked below `min_confidence`: `unsure:`, default the last case.
-    pub unsure: String,
-    pub model: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

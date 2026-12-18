@@ -3,7 +3,7 @@ name: bad-case-target
 model: anthropic/claude-haiku-5-5
 steps:
   topic:
-    classify: $input
+    type: classify
     next:
       billing: billing_reply
       other: reply

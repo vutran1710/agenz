@@ -69,12 +69,12 @@ fn failed(agent: Agent, mocks: Mocks, steps: &'static [&'static str], kind: Erro
         S::ret("o", lit(json!("O"))),
     ]),
     Mocks::new().value("kind", json!("refund")), &["kind", "r"], json!("R")))]
-#[case::classify_below_min_confidence_is_unsure(ok(
+#[case::classify_below_min_confidence_takes_the_last_case(ok(
     Agent::new(vec![
         S::classify("kind", ex("$input"), &["refund", "other"]).min_confidence(0.8)
-            .cases(vec![(P::Choice("unsure".into()), to("u")), (P::Any, to("o"))]),
+            .cases(vec![(P::Choice("refund".into()), to("r")), (P::Any, to("u"))]),
+        S::ret("r", lit(json!("R"))),
         S::ret("u", lit(json!("U"))),
-        S::ret("o", lit(json!("O"))),
     ]),
     Mocks::new().on("kind", MockReply { confidence: vec![0.5], ..MockReply::value(json!("refund")) }),
     &["kind", "u"], json!("U")))]

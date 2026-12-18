@@ -5,8 +5,8 @@ mod common;
 
 use agenz_loader::Loaded;
 use agenz_model::{
-    Action, AskSite, ChoiceSource, DiagCode, FieldType, Need, Next, OnMax, Pick, StepId, StoreKind, Target, ToolRunner,
-    Ty, Wait,
+    Action, AskSite, ChoiceSource, DiagCode, FieldType, Need, Next, OnMax, Pick, Ready, StepId, StoreKind, Target,
+    ToolRunner, Ty, ValueExpr, Wait,
 };
 use rstest::{fixture, rstest};
 use serde_json::json;
@@ -170,12 +170,14 @@ fn support_declarations(support: Loaded) {
 
 #[rstest]
 fn support_steps(support: Loaded) {
-    // Classify: categories are the case names, with descriptions; unsure is the last.
-    let Action::Classify(c) = &step(&support, "topic").action else { panic!("topic is a classify step") };
-    assert_eq!(c.categories.keys().collect::<Vec<_>>(), ["billing", "tech", "other"]);
-    assert_eq!(c.categories["billing"].as_deref(), Some("Charges, refunds, invoices"));
-    assert_eq!(c.unsure, "other");
-    assert_eq!(c.model, "default");
+    // Classify: a ready-made step; the categories are the case names, in order.
+    let Action::Ready(r) = &step(&support, "topic").action else { panic!("topic is a ready-made step") };
+    let Ready::Classify { categories, min_confidence, ask, .. } = &r.kind else { panic!("topic is classify") };
+    assert_eq!(categories, &["billing", "tech", "other"]);
+    assert_eq!((*min_confidence, ask), (0.7, &None));
+    let ValueExpr::Expr(from) = &r.from else { panic!("from is an expression") };
+    assert_eq!(from.src, "$input");
+    assert_eq!(r.model, "default");
 
     // Check rules: a type, then a condition on `$_`.
     let checks = &step(&support, "full_refund").checks;

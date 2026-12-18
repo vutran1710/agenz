@@ -63,7 +63,7 @@ pub(crate) fn check_names(root: &Node, types: &TypeTable, d: &mut Diags) {
 
 /// A step whose `next:` keys are declared category names, not literal values.
 fn is_classifier(step: &Node) -> bool {
-    step.get("classify").is_some() || step.get("type").and_then(Node::as_str) == Some("classify")
+    step.get("type").and_then(Node::as_str) == Some("classify")
 }
 
 fn name_at(d: &mut Diags, what: &str, name: &str, path: &str, span: Option<agenz_model::Span>) {

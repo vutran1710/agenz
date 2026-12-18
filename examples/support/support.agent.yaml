@@ -40,14 +40,13 @@ checkpoints: sqlite                    # ./agenz.db
 
 steps:
   topic:
-    classify: $input
+    type: classify                 # unsure: the last case, other
     model: fast
     min_confidence: 0.6
-    unsure: other
     next:
-      billing: { to: answer, description: "Charges, refunds, invoices" }
-      tech: { to: answer, description: "Bugs, errors, how-to questions" }
-      other: { to: unsure, description: Anything else }
+      billing: answer
+      tech: answer
+      other: unsure
 
   answer:
     model: smart

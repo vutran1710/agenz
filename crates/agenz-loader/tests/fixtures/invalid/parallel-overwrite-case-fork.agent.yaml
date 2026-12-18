@@ -3,9 +3,9 @@ name: t
 model: anthropic/claude-haiku-5-5
 steps:
   s:
-    classify: $input
+    type: classify
     next:
-      billing: { to: [a, b], description: Charges and refunds }
+      billing: [a, b]
       other: j
   a:
     prompt: one

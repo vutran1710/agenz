@@ -3,7 +3,7 @@ name: t
 model: anthropic/claude-haiku-5-5
 steps:
   topic:
-    classify: $input
+    type: classify
     next:
       refund_unless_more_please: a
       other: a

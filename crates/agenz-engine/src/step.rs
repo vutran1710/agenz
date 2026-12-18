@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agenz_model::{
-    AskDecl, AskKind, AskRequest, ChatRequest, ClassifyAction, ErrorKind, EvalError, Event, ExprRef, HostError,
-    Message, Need, Part, PromptAction, RunAction, RunError, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty,
-    ValueExpr,
+    AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, HostError, Message, Need, Part,
+    PromptAction, RunAction, RunError, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty, ValueExpr,
 };
 use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
 use indexmap::IndexMap;
@@ -196,7 +195,6 @@ fn value_exprs(step: &Step) -> Vec<&ExprRef> {
     match &step.action {
         Action::Tool(t) => vals.extend(t.with.iter()),
         Action::Run(r) => vals.extend(r.with.iter()),
-        Action::Classify(c) => vals.push(&c.value),
         Action::Ready(r) => {
             vals.push(&r.from);
             if let agenz_model::Ready::Reply { using } = &r.kind {
@@ -231,13 +229,6 @@ fn input_locals(input: &Value) -> IndexMap<String, Value> {
     match input {
         Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         _ => IndexMap::new(),
-    }
-}
-
-fn text_of(v: Value) -> String {
-    match v {
-        Value::String(s) => s,
-        other => agenz_model::json::compact(&other),
     }
 }
 
@@ -320,7 +311,6 @@ impl StepRun {
                 Some(v) => (Some(v), false),
                 None => return Ok(Body::Paused),
             },
-            Action::Classify(ca) => (Some(self.classify(ca, &locals).await?), false),
             Action::Ready(ra) => match self.ready(ra, &locals).await? {
                 Some(v) => (Some(v), false),
                 None => return Ok(Body::Paused),
@@ -892,65 +882,6 @@ impl StepRun {
             Err(e) => set(pp, json!({"error": e.message}), true),
         }
         Ok(true)
-    }
-
-    /// `classify`: one model call that picks a category; below `min_confidence` the
-    /// result is `unsure`.
-    async fn classify(&self, ca: &ClassifyAction, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
-        let (class, confidence) = match self.mock()? {
-            Some(m) => {
-                if let Some(d) = m.delay {
-                    tokio::time::sleep(d).await;
-                }
-                match m.value.clone().map_err(|e| RunError::new(ErrorKind::Gateway, e))? {
-                    Value::String(s) => (s, m.confidence_at(0)),
-                    Value::Object(o) => (
-                        o.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
-                        o.get("confidence").and_then(Value::as_f64).unwrap_or(m.confidence_at(0)),
-                    ),
-                    other => {
-                        return Err(RunError::new(
-                            ErrorKind::InvalidOutput,
-                            format!("a mocked category must be text, found {}", agenz_model::json::compact(&other)),
-                        ));
-                    }
-                }
-            }
-            None => {
-                let text = text_of(self.eval(&ca.value, locals)?);
-                let req = ChatRequest {
-                    model: String::new(),
-                    messages: vec![Message::system(llm::classify_system(&ca.categories)), Message::user(text)],
-                    tools: vec![],
-                    response_format: Some(llm::classify_format(&ca.categories)),
-                    params: Default::default(),
-                    stream: false,
-                };
-                let cx = self.cx();
-                let left = || self.left();
-                let resp = llm::call_model(&self.sh, &ca.model, req, &cx, None, &left).await?;
-                let v = llm::parse_json(&resp.message.joined_text()).map_err(|e| {
-                    RunError::new(ErrorKind::InvalidOutput, format!("the classification is not JSON: {e}"))
-                })?;
-                (
-                    v.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
-                    v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0),
-                )
-            }
-        };
-        if !ca.categories.contains_key(&class) {
-            let names: Vec<&str> = ca.categories.keys().map(String::as_str).collect();
-            return Err(RunError::new(
-                ErrorKind::InvalidOutput,
-                format!("`{class}` is not a category ({})", names.join(", ")),
-            ));
-        }
-        if let Some(min) = ca.min_confidence
-            && confidence < min
-        {
-            return Ok(Value::String(ca.unsure.clone()));
-        }
-        Ok(Value::String(class))
     }
 }
 

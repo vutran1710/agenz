@@ -1,0 +1,12 @@
+# expect: Parse @ steps.topic.classify
+# The classify: action was replaced by type: classify in 0.2.0.
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    classify: $input
+    next:
+      billing: a
+      other: a
+  a:
+    return: $topic

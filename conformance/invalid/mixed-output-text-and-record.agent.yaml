@@ -4,7 +4,7 @@ name: mixed-output
 model: anthropic/claude-haiku-5-5
 steps:
   topic:
-    classify: $input
+    type: classify
     next:
       question: answer
       complaint: complaint

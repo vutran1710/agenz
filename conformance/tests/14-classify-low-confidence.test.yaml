@@ -1,4 +1,4 @@
-# Confidence 0.4 is below min_confidence 0.7, so the result is the `unsure:` category.
+# Confidence 0.4 is below min_confidence 0.7, and nobody is asked: the result is the last case.
 agent: ../agents/14-classify.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: hmm

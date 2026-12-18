@@ -3,7 +3,7 @@ name: t
 model: anthropic/claude-haiku-5-5
 steps:
   s:
-    classify: $input
+    type: classify
     next:
       question: a
       chat: b

@@ -189,7 +189,7 @@ impl Run {
     }
 }
 
-/// classify: confident results go straight on; unsure ones ask `ask:` (or, without
+/// type: classify — confident results go straight on; unsure ones ask `ask:` (or, without
 /// it, take the last case); a pick is the result; own words are sorted again; after
 /// two asks the last case wins. Each resume answers the question then pending.
 #[rstest]
