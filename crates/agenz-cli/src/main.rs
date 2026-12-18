@@ -66,6 +66,14 @@ enum Command {
     },
     /// Print a Mermaid flowchart of the agent's steps.
     Graph { file: PathBuf },
+    /// Show what one step does: for a ready-made step (`type:`), its settings, its
+    /// fixed prompt and the questions it may ask.
+    Explain {
+        /// The agent file, or a folder with an `agent.yaml`.
+        file: PathBuf,
+        /// The step's name.
+        step: String,
+    },
     /// Run test files (*.test.yaml) and invalid fixtures; exit 1 on any failure.
     Test {
         #[arg(required = true)]
@@ -137,6 +145,7 @@ fn main() {
                 cmd::run(cmd::RunArgs { file, text, context, context_json, mocks, checkpoints, json, quiet }).await
             }
             Command::Graph { file } => cmd::graph(&file),
+            Command::Explain { file, step } => cmd::explain(&file, &step),
             Command::Test { paths, jobs, filter, json } => cmd::test(&paths, jobs, json, filter.as_deref()).await,
             Command::Resume { run_id, agent, answers, mocks, checkpoints, json } => {
                 cmd::resume(&run_id, &agent, &answers, mocks.as_deref(), checkpoints.as_deref(), json).await

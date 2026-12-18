@@ -5,6 +5,7 @@
 
 pub mod cmd;
 pub mod codegen;
+pub mod explain;
 pub mod output;
 pub mod telemetry;
 pub mod terminal;

@@ -93,12 +93,23 @@ pub fn validate(files: &[PathBuf], json_out: bool, lenient_env: bool) -> i32 {
 
 /// `agenz graph <file>`
 pub fn graph(file: &Path) -> i32 {
+    match load_file(file) {
+        Some(l) => {
+            println!("{}", agenz::mermaid::graph(&l.program));
+            OK
+        }
+        None => FAILED,
+    }
+}
+
+/// Load an agent file for a read-only command, printing its errors.
+fn load_file(file: &Path) -> Option<agenz::Loaded> {
     let file = &agent_file(file);
     let src = match read(file) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{}: {e}", red("error"));
-            return FAILED;
+            return None;
         }
     };
     let prompts = prompt_reader(agent_dir(file));
@@ -110,17 +121,27 @@ pub fn graph(file: &Path) -> i32 {
         prompts: Some(&prompts),
     };
     match agenz::load(&src, &opts) {
-        Ok(l) => {
-            println!("{}", agenz::mermaid::graph(&l.program));
-            OK
-        }
+        Ok(l) => Some(l),
         Err(e) => {
             for d in &e.diagnostics {
                 eprint!("{}", render_diagnostic(&file.display().to_string(), &src, d));
             }
-            FAILED
+            None
         }
     }
+}
+
+/// `agenz explain <file> <step>`
+pub fn explain(file: &Path, step: &str) -> i32 {
+    let Some(l) = load_file(file) else { return FAILED };
+    let p = &l.program;
+    let Some(s) = p.steps.get(&agenz::model::StepId::new(step)) else {
+        let names: Vec<&str> = p.steps.keys().map(|k| k.as_str()).collect();
+        eprintln!("{}: no step named `{step}`{}", red("error"), agenz::loader::did_you_mean(step, &names));
+        return FAILED;
+    };
+    print!("{}", crate::explain::step(p, s));
+    OK
 }
 
 /// `agenz schema`

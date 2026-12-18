@@ -42,3 +42,7 @@ model: anthropic/claude-haiku-5-5  # every step's model; uses OPENROUTER_API_KEY
 steps:                             # named steps, run in the order written
   greet:
     prompt: "Say hi to {{ $input }} in one short sentence."
+  # summary:                       # a ready-made step: Agenz writes its prompt (agenz explain <file> summary)
+  #   type: summarize              # also classify, extract, guard, reply
+  #   from: $greet                 # what it reads; default $input
+  #   length: short                # short (default), medium or long

@@ -78,7 +78,7 @@
     "types": {
       "type": "object",
       "propertyNames": {
-        "$ref": "#/$defs/identifier"
+        "$ref": "#/$defs/typeName"
       },
       "additionalProperties": {
         "$ref": "#/$defs/typeDecl"
@@ -88,6 +88,9 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/tool"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/shortName"
       }
     },
     "ask": {
@@ -129,11 +132,23 @@
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
     },
+    "shortName": {
+      "type": "string",
+      "description": "A declared name: snake_case, at most 3 words and 24 characters.",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+){0,2}$",
+      "maxLength": 24
+    },
+    "typeName": {
+      "type": "string",
+      "description": "A type name: PascalCase, at most 3 words and 24 characters.",
+      "pattern": "^[A-Z][a-z0-9]*([A-Z][a-z0-9]*){0,2}$",
+      "maxLength": 24
+    },
     "name": {
-      "description": "A step, field or person name: letters, digits and `_`, not a reserved name (input, context, run, env, result, end).",
+      "description": "A step, field or person name: snake_case, at most 3 words and 24 characters, not a reserved name (input, context, run, env, result, end).",
       "allOf": [
         {
-          "$ref": "#/$defs/identifier"
+          "$ref": "#/$defs/shortName"
         },
         {
           "not": {
@@ -172,7 +187,7 @@
       "description": "A record: field name -> type.",
       "minProperties": 1,
       "propertyNames": {
-        "$ref": "#/$defs/identifier"
+        "$ref": "#/$defs/shortName"
       },
       "additionalProperties": {
         "$ref": "#/$defs/typeRef"
@@ -199,14 +214,14 @@
               "items": {
                 "oneOf": [
                   {
-                    "$ref": "#/$defs/identifier"
+                    "$ref": "#/$defs/shortName"
                   },
                   {
                     "type": "object",
                     "minProperties": 1,
                     "maxProperties": 1,
                     "propertyNames": {
-                      "$ref": "#/$defs/identifier"
+                      "$ref": "#/$defs/shortName"
                     },
                     "additionalProperties": {
                       "$ref": "#/$defs/record"
@@ -264,7 +279,7 @@
         },
         {
           "type": "object",
-          "description": "A classify category with a description for the model.",
+          "description": "A `type: classify` category's target, written `{ to: ... }`.",
           "required": [
             "to"
           ],
@@ -272,9 +287,6 @@
           "properties": {
             "to": {
               "$ref": "#/$defs/target"
-            },
-            "description": {
-              "type": "string"
             }
           }
         }
@@ -297,7 +309,7 @@
       ]
     },
     "step": {
-      "description": "A step: one action (`prompt`, `tool`, `classify`, `ask`, `run`, `return`). A step with no action is a prompt step whose text is in the prompts folder or map under its name, or, with `match:`, a routing step.",
+      "description": "A step: one action (`prompt`, `tool`, `ask`, `run`, `return`), or a ready-made step (`type:`). A step with no action is a prompt step whose text is in the prompts folder or map under its name, or, with `match:`, a routing step.",
       "anyOf": [
         {
           "type": "null"
@@ -305,6 +317,16 @@
         {
           "type": "object",
           "properties": {
+            "type": {
+              "enum": [
+                "classify",
+                "extract",
+                "guard",
+                "reply",
+                "summarize"
+              ],
+              "description": "A ready-made step: its prompt is fixed inside Agenz. `agenz explain <file> <step>` prints it."
+            },
             "prompt": {
               "type": "string",
               "description": "The instruction text sent to the model (a template)."
@@ -313,13 +335,9 @@
               "type": "string",
               "description": "A tool from `tools:`."
             },
-            "classify": {
-              "$ref": "#/$defs/value",
-              "description": "The value to classify; the categories are the `next:` cases."
-            },
             "ask": {
               "$ref": "#/$defs/names",
-              "description": "Who to ask: a person from `ask:` (or `user`), or a list with `need:`."
+              "description": "Who to ask: a person from `ask:` (or `user`), or a list with `need:`. On `type: classify` and `extract`, who is asked when unsure or a field is missing; without it nobody is."
             },
             "run": {
               "type": "string",
@@ -352,14 +370,43 @@
             "returns": {
               "$ref": "#/$defs/typeRef"
             },
+            "from": {
+              "type": "string",
+              "pattern": "^\\$",
+              "description": "A ready-made step's value to read: one `$` reference; default `$input`."
+            },
+            "using": {
+              "description": "`type: reply`: the facts the answer may use, `$` references.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\$"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^\\$"
+                  }
+                }
+              ]
+            },
+            "length": {
+              "enum": [
+                "short",
+                "medium",
+                "long"
+              ],
+              "description": "`type: summarize`: how long; default `short`."
+            },
+            "language": {
+              "type": "string",
+              "description": "`type: classify` and `extract`: the language people are asked in, a code such as `vi`, `fr` or `pt-BR`; default English."
+            },
             "min_confidence": {
               "type": "number",
               "minimum": 0,
               "maximum": 1
-            },
-            "unsure": {
-              "type": "string",
-              "description": "The category used below `min_confidence`; default the last case."
             },
             "question": {
               "type": "string"
@@ -539,34 +586,13 @@
             {
               "if": {
                 "required": [
-                  "classify"
-                ]
-              },
-              "then": {
-                "propertyNames": {
-                  "enum": [
-                    "classify",
-                    "min_confidence",
-                    "unsure",
-                    "model",
-                    "next",
-                    "match",
-                    "save",
-                    "wait",
-                    "max_runs",
-                    "on_max",
-                    "check",
-                    "timeout",
-                    "on_error"
+                  "ask"
+                ],
+                "not": {
+                  "required": [
+                    "type"
                   ]
                 }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "ask"
-                ]
               },
               "then": {
                 "propertyNames": {
@@ -615,6 +641,162 @@
             },
             {
               "if": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "classify"
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "enum": [
+                    "type",
+                    "from",
+                    "ask",
+                    "model",
+                    "min_confidence",
+                    "language",
+                    "next",
+                    "save",
+                    "wait",
+                    "max_runs",
+                    "on_max",
+                    "check",
+                    "timeout",
+                    "on_error"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "extract"
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "enum": [
+                    "type",
+                    "from",
+                    "ask",
+                    "model",
+                    "returns",
+                    "language",
+                    "next",
+                    "match",
+                    "save",
+                    "wait",
+                    "max_runs",
+                    "on_max",
+                    "check",
+                    "timeout",
+                    "on_error"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "guard"
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "enum": [
+                    "type",
+                    "from",
+                    "model",
+                    "next",
+                    "match",
+                    "save",
+                    "wait",
+                    "max_runs",
+                    "on_max",
+                    "check",
+                    "timeout",
+                    "on_error"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "reply"
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "enum": [
+                    "type",
+                    "using",
+                    "model",
+                    "next",
+                    "match",
+                    "save",
+                    "wait",
+                    "max_runs",
+                    "on_max",
+                    "check",
+                    "timeout",
+                    "on_error"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "summarize"
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "enum": [
+                    "type",
+                    "from",
+                    "model",
+                    "length",
+                    "next",
+                    "match",
+                    "save",
+                    "wait",
+                    "max_runs",
+                    "on_max",
+                    "check",
+                    "timeout",
+                    "on_error"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
                 "not": {
                   "anyOf": [
                     {
@@ -625,11 +807,6 @@
                     {
                       "required": [
                         "tool"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "classify"
                       ]
                     },
                     {
@@ -645,6 +822,11 @@
                     {
                       "required": [
                         "return"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "type"
                       ]
                     }
                   ]
@@ -683,12 +865,6 @@
                   {
                     "required": [
                       "prompt",
-                      "classify"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "prompt",
                       "ask"
                     ]
                   },
@@ -707,12 +883,6 @@
                   {
                     "required": [
                       "tool",
-                      "classify"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "tool",
                       "ask"
                     ]
                   },
@@ -725,24 +895,6 @@
                   {
                     "required": [
                       "tool",
-                      "return"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "classify",
-                      "ask"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "classify",
-                      "run"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "classify",
                       "return"
                     ]
                   },
@@ -762,6 +914,30 @@
                     "required": [
                       "run",
                       "return"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "prompt",
+                      "type"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "tool",
+                      "type"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "run",
+                      "type"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "return",
+                      "type"
                     ]
                   }
                 ]

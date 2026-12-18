@@ -25,10 +25,11 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::diags::{Diags, join};
 use crate::steps::{Act, Decls, Pass2, Reads, Shape, StepSrc};
-use crate::util::{did_you_mean, expect_map, get_str, word};
+use crate::util::{expect_map, get_str, word};
 use crate::yaml::NodeKind;
 
 pub use crate::prompts::DEFAULT_PROMPTS;
+pub use crate::util::did_you_mean;
 
 /// The file name of an agent kept in its own folder (`support/agent.yaml`).
 pub const AGENT_FILE: &str = "agent.yaml";

@@ -23,7 +23,7 @@ pub(crate) fn known_keys(node: &Node, path: &str, keys: &[&str], d: &mut Diags) 
 }
 
 /// ` (did you mean `x`?)` when a candidate is close to `k`, else empty.
-pub(crate) fn did_you_mean<S: AsRef<str>>(k: &str, candidates: &[S]) -> String {
+pub fn did_you_mean<S: AsRef<str>>(k: &str, candidates: &[S]) -> String {
     closest(k, candidates).map(|c| format!(" (did you mean `{c}`?)")).unwrap_or_default()
 }
 

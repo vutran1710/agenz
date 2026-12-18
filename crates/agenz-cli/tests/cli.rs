@@ -284,6 +284,11 @@ fn init_writes_a_level_one_agent_that_runs() {
     }
     let o = bin().arg("validate").arg(&file).output().unwrap();
     assert_eq!(o.status.code(), Some(0), "{:?}", text(&o));
+    // A ready-made step, commented out; uncommented, the file still validates.
+    assert!(src.contains("\n  #   type: summarize"), "no commented ready-made step in\n{src}");
+    let ready = write(dir.path(), "ready.agent.yaml", &src.replace("\n  # ", "\n  "));
+    let o = bin().arg("validate").arg(&ready).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{:?}", text(&o));
     let mocks = write(dir.path(), "mocks.yaml", "steps:\n  greet: Hi Ada!\n");
     let o = bin().args(["run", "-q", "--mocks"]).arg(&mocks).arg(&file).arg("Ada").output().unwrap();
     assert_eq!(text(&o).0, "Hi Ada!\n", "{:?}", text(&o));
@@ -393,4 +398,51 @@ fn terminal_shows_the_question(#[case] to: &str, #[case] kind: AskKind, #[case] 
     prompt(&request, &mut Cursor::new("\n"), &mut sink).unwrap();
     let shown = String::from_utf8(sink).unwrap();
     assert!(shown.starts_with(&format!("\n{first_line}")), "{shown}");
+}
+
+/// A small agent with ready-made and plain steps, for `agenz explain`.
+const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nask:\n  customer: pause\nsteps:\n  topic:\n    type: classify\n    ask: customer\n    next:\n      refund: notes\n      other: notes\n  notes:\n    type: summarize\n    length: medium\n    next: answer\n  answer:\n    prompt: \"Answer: {{ $input }}\"\n";
+
+/// `agenz explain <file> <step>`: a ready-made step shows its settings (defaults
+/// marked), its fixed prompt and each ask's question; a plain step its kind; an
+/// unknown step exits 1 with a suggestion.
+#[rstest]
+#[case::explain_ready_classify("topic", 0, &[
+    "step topic: type classify",
+    "min_confidence: (default) 0.6",
+    "from: (default) $input",
+    "asks customer:",
+    "Which of these fits best?",
+    agenz::model::ready::system_prompt(agenz::model::ReadyKind::Classify),
+])]
+#[case::explain_ready_summarize_fills_length("notes", 0, &["step notes: type summarize", "length: medium", "one paragraph"])]
+#[case::explain_plain_step("answer", 0, &["step answer: prompt", "Answer: {{ $input }}"])]
+#[case::explain_unknown_step_exits_1("topc", 1, &["no step named `topc`", "topic"])]
+fn explain(#[case] step: &str, #[case] code: i32, #[case] has: &[&str]) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "desk.agent.yaml", EXPLAIN_SRC);
+    let o = bin().arg("explain").arg(&file).arg(step).output().unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(code), "{out}{err}");
+    let all = format!("{out}{err}");
+    for h in has {
+        assert!(all.contains(h), "missing `{h}` in:\n{all}");
+    }
+    if step == "notes" {
+        assert!(!all.contains("{length}"), "{all}");
+    }
+}
+
+/// Ready-made results get types in generated code: guard's verdict and kind, and a
+/// classify step's categories.
+#[rstest]
+#[case::guard("agents/50-", &["GuardVerdict", "GuardKind"])]
+#[case::classify("agents/49-", &["TopicCategories"])]
+fn codegen_ts_types_ready_results(#[case] agent: &str, #[case] has: &[&str]) {
+    let o = bin().args(["codegen", "--lang", "ts"]).arg(conf(agent)).output().unwrap();
+    let (code, err) = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    for h in has {
+        assert!(code.contains(h), "missing `{h}` in:\n{code}");
+    }
 }

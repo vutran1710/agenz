@@ -1,0 +1,124 @@
+//! `agenz explain`: what one step does, in text. For a ready-made step: its settings
+//! (a default marked `(default)`), its fixed prompt and the questions it may ask.
+
+use std::fmt::Write as _;
+
+use agenz::model::ready::{DEFAULT_MIN_CONFIDENCE, EXTRACT_FIELD_PROMPT, length_words, system_prompt};
+use agenz::model::{Action, AskId, Length, Program, Ready, ReadyAction, Step, ValueExpr};
+
+/// The explanation of `s`, ending in a newline.
+pub fn step(p: &Program, s: &Step) -> String {
+    let mut out = String::new();
+    match &s.action {
+        Action::Ready(r) => ready(p, s, r, &mut out),
+        a => plain(s, a, &mut out),
+    }
+    out
+}
+
+/// A value as written: an expression's or template's text, a literal as JSON.
+fn src(v: &ValueExpr) -> String {
+    match v {
+        ValueExpr::Literal { value } => value.to_string(),
+        ValueExpr::Expr(e) => e.src.clone(),
+        ValueExpr::Template(t) => t.src.clone(),
+        ValueExpr::Object { fields } => {
+            let f: Vec<String> = fields.iter().map(|(k, v)| format!("{k}: {}", src(v))).collect();
+            format!("{{ {} }}", f.join(", "))
+        }
+        ValueExpr::Array { items } => format!("[{}]", items.iter().map(src).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+fn setting(out: &mut String, key: &str, value: impl std::fmt::Display, default: bool) {
+    let mark = if default { "(default) " } else { "" };
+    let _ = writeln!(out, "  {key}: {mark}{value}");
+}
+
+/// `text` under its heading, exactly as the model or the person gets it.
+fn block(out: &mut String, heading: &str, text: &str) {
+    let _ = writeln!(out, "\n{heading}\n{}", text.trim_end());
+}
+
+fn ready(p: &Program, s: &Step, r: &ReadyAction, out: &mut String) {
+    let kind = r.kind.kind();
+    let _ = writeln!(out, "step {}: type {}", s.id, kind.as_str());
+    if !matches!(r.kind, Ready::Reply { .. }) {
+        let from = src(&r.from);
+        setting(out, "from", &from, from == "$input");
+    }
+    let model_default = p.models.keys().next().is_some_and(|m| *m == r.model);
+    setting(out, "model", &r.model, model_default);
+    let mut asks: Vec<&AskId> = vec![];
+    let mut prompt = system_prompt(kind).to_string();
+    match &r.kind {
+        Ready::Classify { categories, min_confidence, ask, language } => {
+            setting(out, "categories", categories.join(", "), false);
+            setting(out, "min_confidence", min_confidence, *min_confidence == DEFAULT_MIN_CONFIDENCE);
+            if ask.is_none() {
+                setting(out, "ask", "nobody: when unsure, the last case", true);
+            }
+            if let Some(l) = language {
+                setting(out, "language", l, false);
+            }
+            asks.extend(ask);
+        }
+        Ready::Extract { returns, asks: by_field, language } => {
+            setting(out, "returns", returns, false);
+            if by_field.is_empty() {
+                setting(out, "ask", "nobody: a missing required field fails the step", true);
+            }
+            if let Some(l) = language {
+                setting(out, "language", l, false);
+            }
+            asks.extend(by_field.values());
+        }
+        Ready::Guard => {}
+        Ready::Reply { using } => {
+            let u: Vec<String> = using.iter().map(src).collect();
+            setting(out, "using", format!("[{}]", u.join(", ")), u.is_empty());
+        }
+        Ready::Summarize { length } => {
+            let name = match length {
+                Length::Short => "short",
+                Length::Medium => "medium",
+                Length::Long => "long",
+            };
+            setting(out, "length", name, *length == Length::default());
+            prompt = prompt.replace("{length}", length_words(*length));
+        }
+    }
+    block(out, "prompt:", &prompt);
+    if matches!(r.kind, Ready::Extract { .. }) && !asks.is_empty() {
+        block(out, "prompt for an answer:", EXTRACT_FIELD_PROMPT);
+    }
+    for id in asks {
+        let Some(a) = p.asks.get(id) else { continue };
+        block(out, &format!("asks {}: (answer key `{id}`)", a.people.join(", ")), &a.question.src);
+    }
+}
+
+fn plain(s: &Step, a: &Action, out: &mut String) {
+    let _ = writeln!(out, "step {}: {}", s.id, a.kind_name());
+    match a {
+        Action::Prompt(pa) => {
+            setting(out, "model", &pa.model, false);
+            block(out, "prompt:", &pa.prompt.src);
+        }
+        Action::Tool(t) => {
+            setting(out, "tool", &t.tool, false);
+            if let Some(w) = &t.with {
+                setting(out, "with", src(w), false);
+            }
+        }
+        Action::Run(r) => {
+            setting(out, "handler", &r.handler, false);
+            if let Some(w) = &r.with {
+                setting(out, "with", src(w), false);
+            }
+        }
+        Action::Ask(ask) => setting(out, "asks", &ask.ask, false),
+        Action::Return { value } => setting(out, "return", src(value), false),
+        _ => {}
+    }
+}
