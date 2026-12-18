@@ -23,15 +23,37 @@ pub struct Principal {
     pub subject: String,
     /// `None`: every agent.
     pub agents: Option<Arc<Vec<String>>>,
+    /// The verified claims, when the caller presented a JWT.
+    pub claims: Option<Arc<Map<String, Value>>>,
 }
 
 impl Principal {
     pub fn anonymous() -> Self {
-        Principal { subject: "anonymous".into(), agents: None }
+        Principal { subject: "anonymous".into(), agents: None, claims: None }
     }
 
     pub fn allows(&self, agent: &str) -> bool {
         self.agents.as_ref().is_none_or(|a| a.iter().any(|x| x == agent))
+    }
+
+    /// A run's `$context`: the request's `context`, with the keys named in
+    /// `context_from_token` taken from the caller's JWT claims. For a JWT caller those
+    /// keys come only from the token: a claim the token lacks is removed from the
+    /// request's context rather than trusted. Callers without a JWT (API keys, an open
+    /// server) pass their context as sent.
+    pub fn run_context(&self, mut context: Map<String, Value>, from_token: &[String]) -> Map<String, Value> {
+        let Some(claims) = &self.claims else { return context };
+        for key in from_token {
+            match claims.get(key) {
+                Some(v) => {
+                    context.insert(key.clone(), v.clone());
+                }
+                None => {
+                    context.remove(key);
+                }
+            }
+        }
+        context
     }
 }
 
@@ -130,7 +152,7 @@ impl Authenticator {
         for (i, k) in self.keys.iter().enumerate() {
             // Compare against every key so timing does not reveal which one matched.
             if ct_eq(&k.secret, presented.as_bytes()) && found.is_none() {
-                found = Some(Principal { subject: format!("api-key#{i}"), agents: k.agents.clone() });
+                found = Some(Principal { subject: format!("api-key#{i}"), agents: k.agents.clone(), claims: None });
             }
         }
         found
@@ -212,7 +234,7 @@ impl JwtVerifier {
             };
             Arc::new(list)
         });
-        Ok(Principal { subject, agents })
+        Ok(Principal { subject, agents, claims: Some(Arc::new(claims)) })
     }
 
     async fn key_for(&self, kid: Option<&str>, alg: Algorithm) -> Result<DecodingKey, String> {
@@ -293,6 +315,7 @@ mod tests {
     use super::*;
     use crate::config::{ApiKey, ApiKeys};
     use rstest::rstest;
+    use serde_json::json;
 
     fn auth() -> Authenticator {
         let keys = vec![
@@ -339,6 +362,21 @@ mod tests {
         let a = Authenticator::from_config(None).unwrap();
         assert!(a.is_open());
         assert!(a.authenticate(None, None).await.unwrap().allows("anything"));
+    }
+
+    fn ctx(v: serde_json::Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[rstest]
+    #[case::no_jwt_keeps_the_request(None, json!({"sub": "spoof", "a": 1}), json!({"sub": "spoof", "a": 1}))]
+    #[case::claims_win(Some(json!({"sub": "u1", "email": "u@x"})), json!({"sub": "spoof", "a": 1}), json!({"sub": "u1", "email": "u@x", "a": 1}))]
+    #[case::missing_claim_is_not_trusted(Some(json!({"sub": "u1"})), json!({"email": "spoof"}), json!({"sub": "u1"}))]
+    #[case::other_claims_stay_out(Some(json!({"sub": "u1", "role": "admin"})), json!({}), json!({"sub": "u1"}))]
+    fn run_context(#[case] claims: Option<Value>, #[case] request: Value, #[case] want: Value) {
+        let p = Principal { claims: claims.map(|c| Arc::new(ctx(c))), ..Principal::anonymous() };
+        let got = p.run_context(ctx(request), &["sub".to_string(), "email".to_string()]);
+        assert_eq!(Value::Object(got), want);
     }
 
     #[rstest]

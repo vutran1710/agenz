@@ -34,27 +34,35 @@ async fn agent_card() {
     assert_eq!(c["capabilities"]["streaming"], true);
     assert_eq!(c["capabilities"]["pushNotifications"], false);
     assert!(c["skills"][0]["id"].is_string());
-    assert!(c["defaultInputModes"].as_array().unwrap().iter().any(|m| m == "application/json"));
+    assert_eq!(c["defaultInputModes"][0], "text/plain", "text in");
+    assert_eq!(c["defaultOutputModes"], json!(["application/json", "text/plain"]), "JSON or text out");
+    assert!(!c.to_string().contains("inputSchema"), "{c}");
     assert!(c["securitySchemes"]["apiKey"].is_object());
 }
 
 #[tokio::test]
 async fn send_message_completes() {
-    let h = harness(&["greet"], "").await;
-    let v = h.a2a("greet", "SendMessage", message(json!([{"data": {"name": "Lin"}}]))).await;
+    let h = harness(&["greet", "echo"], "").await;
+    let v = h.a2a("greet", "SendMessage", message(json!([{"text": "Lin"}]))).await;
     let t = &v["result"]["task"];
     assert_eq!(t["status"]["state"], "TASK_STATE_COMPLETED", "{v}");
-    assert_eq!(t["artifacts"][0]["parts"][0]["data"]["greeting"], "hello Lin");
+    assert_eq!(t["artifacts"][0]["artifactId"], "output");
+    assert_eq!(t["artifacts"][0]["parts"][0], json!({"text": "hello Lin", "mediaType": "text/plain"}), "text out");
     assert_eq!(t["contextId"], t["id"], "a new task gets its own context");
-    // Text works when the agent has a single string input.
-    let v = h.a2a("greet", "SendMessage", message(json!([{"text": "Kim"}]))).await;
-    assert_eq!(v["result"]["task"]["artifacts"][0]["parts"][0]["data"]["greeting"], "hello Kim");
+
+    // Text parts are the input; a data part is the context; JSON comes back as data.
+    let v = h
+        .a2a("echo", "SendMessage", message(json!([{"text": "a"}, {"data": {"customer_id": "c1"}}, {"text": "b"}])))
+        .await;
+    let part = &v["result"]["task"]["artifacts"][0]["parts"][0];
+    assert_eq!(part["data"], json!({"text": "a\nb", "context": {"customer_id": "c1"}}), "{v}");
+    assert_eq!(part["mediaType"], "application/json");
 }
 
 #[tokio::test]
 async fn input_required_then_answer_then_get() {
     let h = harness(&["approve"], "").await;
-    let mut first = message(json!([{"data": {"item": "chair"}}]));
+    let mut first = message(json!([{"text": "chair"}]));
     first["message"]["contextId"] = json!("ctx-7");
     let v = h.a2a("approve", "SendMessage", first).await;
     let t = &v["result"]["task"];
@@ -62,7 +70,8 @@ async fn input_required_then_answer_then_get() {
     assert_eq!(t["contextId"], "ctx-7");
     let parts = &t["status"]["message"]["parts"];
     assert_eq!(parts[0]["text"], "Approve chair?");
-    assert_eq!(parts[1]["data"]["key"], "review.on.ask");
+    assert_eq!(parts[1]["data"]["key"], "review");
+    assert_eq!(parts[1]["data"]["to"], "lead");
     let task_id = t["id"].as_str().unwrap().to_string();
 
     // GetTask while waiting.
@@ -71,15 +80,11 @@ async fn input_required_then_answer_then_get() {
     assert_eq!(g["result"]["contextId"], "ctx-7");
 
     // A wrong answer is invalid params; the task is still waiting.
-    let bad = h.a2a("approve", "SendMessage", reply(&task_id, json!([{"data": {"review.on.ask": "Maybe"}}]))).await;
+    let bad = h.a2a("approve", "SendMessage", reply(&task_id, json!([{"data": {"review": "maybe"}}]))).await;
     assert_eq!(bad["error"]["code"], -32602, "{bad}");
 
     let done = h
-        .a2a(
-            "approve",
-            "SendMessage",
-            reply(&task_id, json!([{"data": {"review.on.ask": {"Reject": {"reason": "ugly"}}}}])),
-        )
+        .a2a("approve", "SendMessage", reply(&task_id, json!([{"data": {"review": {"reject": {"reason": "ugly"}}}}])))
         .await;
     let t = &done["result"]["task"];
     assert_eq!(t["status"]["state"], "TASK_STATE_COMPLETED", "{done}");
@@ -91,25 +96,32 @@ async fn input_required_then_answer_then_get() {
     assert_eq!(g["result"]["status"]["state"], "TASK_STATE_COMPLETED");
 
     // A completed task takes no more messages and cannot be cancelled.
-    let again = h.a2a("approve", "SendMessage", reply(&task_id, json!([{"text": "Approve"}]))).await;
+    let again = h.a2a("approve", "SendMessage", reply(&task_id, json!([{"text": "approve"}]))).await;
     assert_eq!(again["error"]["code"], -32004, "{again}");
     let c = h.a2a("approve", "CancelTask", json!({"id": task_id})).await;
     assert_eq!(c["error"]["code"], -32002, "{c}");
 }
 
+/// An input-required task is answered by ask key, wrapped in `answers`, or, with one
+/// ask pending, by the bare answer.
+#[rstest]
+#[case::text(json!([{"text": "approve"}]), "approved")]
+#[case::keyed(json!([{"data": {"review": "approve"}}]), "approved")]
+#[case::wrapped(json!([{"data": {"answers": {"review": {"reject": {"reason": "no"}}}}}]), "rejected: no")]
+#[case::bare_value(json!([{"data": {"reject": {"reason": "late"}}}]), "rejected: late")]
 #[tokio::test]
-async fn text_answer_for_a_single_ask() {
+async fn answers_to_an_input_required_task(#[case] parts: Value, #[case] status: &str) {
     let h = harness(&["approve"], "").await;
-    let v = h.a2a("approve", "SendMessage", message(json!([{"data": {"item": "x"}}]))).await;
+    let v = h.a2a("approve", "SendMessage", message(json!([{"text": "x"}]))).await;
     let id = v["result"]["task"]["id"].as_str().unwrap().to_string();
-    let done = h.a2a("approve", "SendMessage", reply(&id, json!([{"text": "Approve"}]))).await;
-    assert_eq!(done["result"]["task"]["artifacts"][0]["parts"][0]["data"]["status"], "approved", "{done}");
+    let done = h.a2a("approve", "SendMessage", reply(&id, parts)).await;
+    assert_eq!(done["result"]["task"]["artifacts"][0]["parts"][0]["data"]["status"], status, "{done}");
 }
 
 #[tokio::test]
 async fn cancel_task() {
     let h = harness(&["approve"], "").await;
-    let v = h.a2a("approve", "SendMessage", message(json!([{"data": {"item": "x"}}]))).await;
+    let v = h.a2a("approve", "SendMessage", message(json!([{"text": "x"}]))).await;
     let id = v["result"]["task"]["id"].as_str().unwrap().to_string();
     let c = h.a2a("approve", "CancelTask", json!({"id": id})).await;
     assert_eq!(c["result"]["status"]["state"], "TASK_STATE_CANCELED", "{c}");
@@ -120,7 +132,7 @@ async fn cancel_task() {
 #[tokio::test]
 async fn return_immediately_then_poll() {
     let h = harness(&["ship"], "").await;
-    let mut p = message(json!([{"data": {"order": "hold-q"}}]));
+    let mut p = message(json!([{"text": "hold-q"}]));
     p["configuration"] = json!({"returnImmediately": true});
     let v = h.a2a("ship", "SendMessage", p).await;
     let t = &v["result"]["task"];
@@ -130,7 +142,7 @@ async fn return_immediately_then_poll() {
     for _ in 0..200 {
         let g = h.a2a("ship", "GetTask", json!({"id": id})).await;
         if g["result"]["status"]["state"] == "TASK_STATE_COMPLETED" {
-            assert_eq!(g["result"]["artifacts"][0]["parts"][0]["data"]["receipt"]["id"], "r-hold-q");
+            assert_eq!(g["result"]["artifacts"][0]["parts"][0]["data"]["id"], "r-hold-q");
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -141,7 +153,7 @@ async fn return_immediately_then_poll() {
 #[tokio::test]
 async fn streaming_message() {
     let h = harness(&["approve"], "").await;
-    let body = json!({"jsonrpc": "2.0", "id": "s1", "method": "SendStreamingMessage", "params": message(json!([{"data": {"item": "x"}}]))});
+    let body = json!({"jsonrpc": "2.0", "id": "s1", "method": "SendStreamingMessage", "params": message(json!([{"text": "x"}]))});
     let r = h.post("/a2a/approve", body).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.header("content-type"), Some("text/event-stream"));
@@ -152,7 +164,7 @@ async fn streaming_message() {
     assert_eq!(last["status"]["state"], "TASK_STATE_INPUT_REQUIRED", "{ev:?}");
     let id = last["taskId"].as_str().unwrap().to_string();
 
-    let body = json!({"jsonrpc": "2.0", "id": "s2", "method": "SendStreamingMessage", "params": reply(&id, json!([{"text": "Approve"}]))});
+    let body = json!({"jsonrpc": "2.0", "id": "s2", "method": "SendStreamingMessage", "params": reply(&id, json!([{"text": "approve"}]))});
     let ev = h.post("/a2a/approve", body).await.sse();
     let kinds: Vec<&str> =
         ev.iter().map(|e| e.data["result"].as_object().unwrap().keys().next().unwrap().as_str()).collect();
@@ -172,7 +184,7 @@ async fn streaming_message() {
 #[case::get_without_id("GetTask", json!({}), -32602)]
 #[case::cancel_unknown_task("CancelTask", json!({"id": "nope"}), -32001)]
 #[case::send_without_message("SendMessage", json!({}), -32602)]
-#[case::send_bad_input("SendMessage", message(json!([{"data": {"name": 5}}])), -32602)]
+#[case::send_without_parts("SendMessage", message(json!([])), -32602)]
 #[case::send_to_unknown_task("SendMessage", reply("0190b4a1-0000-7000-8000-000000000000", json!([{"text": "x"}])), -32001)]
 #[tokio::test]
 async fn rpc_errors(#[case] method: &str, #[case] params: Value, #[case] code: i64) {
@@ -217,9 +229,9 @@ async fn malformed_json_rpc() {
 #[tokio::test]
 async fn overload_is_429_with_rpc_error() {
     let h = harness(&["ship"], "limits: { max_concurrent_runs: 1, max_queued_runs: 0 }\n").await;
-    let id = h.start_async("ship", json!({"order": "hold-1"})).await;
+    let id = h.start_async("ship", "hold-1").await;
     h.wait_status(&id, "running").await;
-    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": message(json!([{"data": {"order": "x"}}]))});
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": message(json!([{"text": "x"}]))});
     let r = h.post("/a2a/ship", body).await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(r.header("retry-after").is_some());

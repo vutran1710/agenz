@@ -10,16 +10,18 @@
 //! Mapping: run = task, run id = task id. Status: running → `TASK_STATE_WORKING`
 //! (`TASK_STATE_SUBMITTED` while queued), paused → `TASK_STATE_INPUT_REQUIRED` with a
 //! status message holding, per pending ask, a text part (the question) and a data part
-//! (the `AskRequest`), completed → `TASK_STATE_COMPLETED` with the outputs as a data
-//! artifact `output`, failed → `TASK_STATE_FAILED` with the error, stopped by a cancel →
+//! (the `AskRequest`), completed → `TASK_STATE_COMPLETED` with the output as artifact
+//! `output`, failed → `TASK_STATE_FAILED` with the error, stopped by a cancel →
 //! `TASK_STATE_CANCELED`, stopped by a limit → `TASK_STATE_COMPLETED` with the partial
-//! outputs as a data artifact `partial`.
+//! result as artifact `partial`. An output that is a string is a text part; any other
+//! JSON is a data part.
 //!
-//! Input: a new task takes the first data part that is an object as the run input, or
-//! else its text parts as the agent's text input. Answers: a message with `taskId`
-//! carries a data part keyed by ask key (optionally wrapped in `{"answers": {...}}`); a
-//! data part that is not keyed by pending asks, or plain text, answers the only pending
-//! ask.
+//! Input: a new task's `$input` is the text of its message's text parts, joined by
+//! newlines (empty when it has none); the message's first data part that is an object
+//! is `$context` (the server then merges in the caller's token claims). Answers: a
+//! message with `taskId` carries a data part keyed by ask key (optionally wrapped in
+//! `{"answers": {...}}`); a data part that is not keyed by pending asks, or plain text,
+//! answers the only pending ask.
 
 use agenz::{AskRequest, EventEnvelope, Program, RunId, RunResult, RunStatus};
 use serde_json::{Map, Value, json};
@@ -202,23 +204,16 @@ pub fn method(name: &str) -> Result<Method, RpcError> {
     })
 }
 
-/// What a message carries.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Content {
-    /// The first data part whose value is an object.
-    Data(Map<String, Value>),
-    /// The text parts, joined by newlines.
-    Text(String),
-    Empty,
-}
-
 /// `SendMessage` / `SendStreamingMessage` params.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Send {
     pub message_id: String,
     pub task_id: Option<String>,
     pub context_id: Option<String>,
-    pub content: Content,
+    /// The text parts, joined by newlines.
+    pub text: Option<String>,
+    /// The first data part whose value is an object.
+    pub data: Option<Map<String, Value>>,
     /// `configuration.returnImmediately` (default false: wait for a terminal or
     /// interrupted state).
     pub return_immediately: bool,
@@ -249,30 +244,19 @@ pub fn parse_send(params: &Value) -> Result<Send, RpcError> {
             texts.push(t.to_string());
         }
     }
-    let content = match (data, texts.is_empty()) {
-        (Some(d), _) => Content::Data(d),
-        (None, false) => Content::Text(texts.join("\n")),
-        (None, true) => Content::Empty,
-    };
+    let text = (!texts.is_empty()).then(|| texts.join("\n"));
     let return_immediately =
         params.pointer("/configuration/returnImmediately").and_then(Value::as_bool).unwrap_or(false);
-    Ok(Send { message_id, task_id: s("taskId"), context_id: s("contextId"), content, return_immediately })
+    Ok(Send { message_id, task_id: s("taskId"), context_id: s("contextId"), text, data, return_immediately })
 }
 
-/// The run input of a new task.
-pub fn start_input(c: &Content, text_input: Option<&str>, agent: &str) -> Result<Value, RpcError> {
-    match (c, text_input) {
-        (Content::Data(d), _) => Ok(Value::Object(d.clone())),
-        (Content::Text(t), Some(field)) => Ok(json!({ field: t })),
-        (Content::Text(_), None) => Err(RpcError::invalid_params(format!(
-            "agent `{agent}` takes structured input: send a data part holding the input object"
-        ))),
-        (Content::Empty, _) => Ok(json!({})),
-    }
+/// A new task's run: `$input` (the text parts) and `$context` (the data part).
+pub fn start_input(m: &Send) -> (String, Map<String, Value>) {
+    (m.text.clone().unwrap_or_default(), m.data.clone().unwrap_or_default())
 }
 
 /// The answers a message to an input-required task carries.
-pub fn answers(c: &Content, pending: &[AskRequest]) -> Result<Map<String, Value>, RpcError> {
+pub fn answers(m: &Send, pending: &[AskRequest]) -> Result<Map<String, Value>, RpcError> {
     let single = |v: Value| -> Result<Map<String, Value>, RpcError> {
         match pending {
             [only] => Ok([(only.key.clone(), v)].into_iter().collect()),
@@ -281,8 +265,8 @@ pub fn answers(c: &Content, pending: &[AskRequest]) -> Result<Map<String, Value>
             )),
         }
     };
-    match c {
-        Content::Data(d) => {
+    match (&m.data, &m.text) {
+        (Some(d), _) => {
             if let (1, Some(Value::Object(a))) = (d.len(), d.get("answers")) {
                 return Ok(a.clone());
             }
@@ -290,8 +274,8 @@ pub fn answers(c: &Content, pending: &[AskRequest]) -> Result<Map<String, Value>
                 !d.is_empty() && d.keys().all(|k| pending.iter().any(|p| &p.key == k || p.ask_id.as_str() == k));
             if keyed { Ok(d.clone()) } else { single(Value::Object(d.clone())) }
         }
-        Content::Text(t) => single(Value::String(t.clone())),
-        Content::Empty => Err(RpcError::invalid_params("the message carries no answer")),
+        (None, Some(t)) => single(Value::String(t.clone())),
+        (None, None) => Err(RpcError::invalid_params("the message carries no answer")),
     }
 }
 
@@ -350,12 +334,20 @@ pub fn status(r: &RunResult, ctx: &str, now_ms: u64) -> Value {
     st
 }
 
-/// Artifacts of a run result: the outputs (`output`) or the partial outputs (`partial`).
+/// The part carrying a result: a text part for a string, a data part for other JSON.
+pub fn value_part(v: &Value) -> Value {
+    match v {
+        Value::String(s) => json!({"text": s, "mediaType": "text/plain"}),
+        other => json!({"data": other, "mediaType": "application/json"}),
+    }
+}
+
+/// Artifacts of a run result: its output (`output`) or the partial result (`partial`).
 pub fn artifacts(r: &RunResult) -> Vec<Value> {
-    let (id, desc, data) = match (r.status, &r.output, &r.partial) {
-        (RunStatus::Completed, Some(o), _) => ("output", "The declared outputs of the run", o),
+    let (id, desc, value) = match (r.status, &r.output, &r.partial) {
+        (RunStatus::Completed, Some(o), _) => ("output", "The result of the run's last step", o),
         (RunStatus::Stopped, _, Some(p)) if task_state(r) == COMPLETED => {
-            ("partial", "The outputs computable when the run stopped", p)
+            ("partial", "The current result when a limit stopped the run", p)
         }
         _ => return vec![],
     };
@@ -363,7 +355,7 @@ pub fn artifacts(r: &RunResult) -> Vec<Value> {
         "artifactId": id,
         "name": id,
         "description": desc,
-        "parts": [{"data": data, "mediaType": "application/json"}],
+        "parts": [value_part(value)],
     })]
 }
 
@@ -411,20 +403,15 @@ pub struct CardSecurity {
     pub jwt_issuer: Option<String>,
 }
 
-/// The Agent Card of an agent served at `url` (the JSON-RPC endpoint).
-pub fn agent_card(
-    p: &Program,
-    url: &str,
-    input_schema: &Value,
-    output_schema: &Value,
-    text_input: bool,
-    sec: &CardSecurity,
-) -> Value {
+/// What the Agent Card says about the `urn:agenz:a2a:v1` extension.
+const EXTENSION: &str = "Text parts of a new task's message are the run's input text; its first object data part is the run's context. The output is the `output` artifact: a text part when the result is a string, else a data part. An input-required task lists each pending ask as a data part (an Agenz AskRequest); answer with a data part keyed by the ask's `key`, or with text when one ask is pending.";
+
+/// The Agent Card of an agent served at `url` (the JSON-RPC endpoint): text in (and an
+/// optional JSON context), JSON or text out.
+pub fn agent_card(p: &Program, url: &str, sec: &CardSecurity) -> Value {
     let description = p.description.clone().unwrap_or_else(|| format!("Agenz agent `{}`", p.name));
-    let mut input_modes = vec!["application/json"];
-    if text_input {
-        input_modes.push("text/plain");
-    }
+    let input_modes = ["text/plain", "application/json"];
+    let output_modes = ["application/json", "text/plain"];
     let mut card = json!({
         "name": p.name,
         "description": description,
@@ -435,21 +422,21 @@ pub fn agent_card(
             "pushNotifications": false,
             "extendedAgentCard": false,
             "extensions": [{
-                "uri": "urn:agenz:a2a:schemas:v1",
-                "description": "JSON Schemas of the run input (a data part of a new task's message) and of the output (the `output` data artifact). Answers to input-required tasks are a data part keyed by ask key.",
+                "uri": "urn:agenz:a2a:v1",
+                "description": EXTENSION,
                 "required": false,
-                "params": {"inputSchema": input_schema, "outputSchema": output_schema, "digest": p.digest},
+                "params": {"digest": p.digest, "canPause": p.can_pause()},
             }],
         },
         "defaultInputModes": input_modes,
-        "defaultOutputModes": ["application/json"],
+        "defaultOutputModes": output_modes,
         "skills": [{
             "id": p.name,
             "name": p.name,
             "description": description,
             "tags": ["agenz"],
             "inputModes": input_modes,
-            "outputModes": ["application/json"],
+            "outputModes": output_modes,
         }],
     });
     let mut schemes = Map::new();
@@ -495,9 +482,9 @@ mod tests {
             run_id,
             agent: "a".into(),
             status,
-            output: (status == RunStatus::Completed).then(|| json!({"x": 1}).as_object().unwrap().clone()),
-            partial: (status == RunStatus::Stopped).then(|| json!({"x": 0}).as_object().unwrap().clone()),
-            pending: if status == RunStatus::Paused { vec![ask(run_id, "s.on.ask")] } else { vec![] },
+            output: (status == RunStatus::Completed).then(|| json!({"x": 1})),
+            partial: (status == RunStatus::Stopped).then(|| json!({"x": 0})),
+            pending: if status == RunStatus::Paused { vec![ask(run_id, "s")] } else { vec![] },
             error: (status == RunStatus::Failed).then(|| RunError::new(ErrorKind::Host, "boom")),
             meta: RunMeta { stopped_by: stopped_by.map(str::to_string), ..Default::default() },
         }
@@ -505,8 +492,9 @@ mod tests {
 
     fn ask(run_id: RunId, key: &str) -> AskRequest {
         serde_json::from_value(json!({
-            "ask_id": key, "key": key, "run_id": run_id, "step": "s", "to": "caller", "question": "ok?",
-            "choices": [], "select": "one", "min": 0, "custom": false, "answer_schema": {"enum": ["yes", "no"]}
+            "ask_id": key, "key": key, "run_id": run_id, "step": "s", "to": "user", "kind": {"type": "ask"},
+            "question": "ok?", "choices": [], "pick": "one", "min": 0, "allow_other": false,
+            "answer_schema": {"enum": ["yes", "no"]}
         }))
         .unwrap()
     }
@@ -536,7 +524,7 @@ mod tests {
         if status == RunStatus::Paused {
             let parts = &t["status"]["message"]["parts"];
             assert_eq!(parts[0]["text"], "ok?");
-            assert_eq!(parts[1]["data"]["key"], "s.on.ask");
+            assert_eq!(parts[1]["data"]["key"], "s");
             assert_eq!(t["status"]["message"]["role"], "ROLE_AGENT");
         }
     }
@@ -584,32 +572,53 @@ mod tests {
         assert_eq!(method(name).map_err(|e| e.code), want);
     }
 
-    fn content(v: Value) -> Content {
-        Content::Data(v.as_object().unwrap().clone())
+    fn msg(text: Option<&str>, data: Option<Value>) -> Send {
+        Send {
+            message_id: "m".into(),
+            task_id: None,
+            context_id: None,
+            text: text.map(str::to_string),
+            data: data.map(|d| d.as_object().unwrap().clone()),
+            return_immediately: false,
+        }
     }
 
     #[rstest]
-    #[case::keyed(content(json!({"a.ask": "yes"})), &["a.ask"], Some(json!({"a.ask": "yes"})))]
-    #[case::wrapped(content(json!({"answers": {"b.ask": 1}})), &["a.ask", "b.ask"], Some(json!({"b.ask": 1})))]
-    #[case::value_for_single_ask(content(json!({"Partial": {"amount": 4}})), &["a.ask"], Some(json!({"a.ask": {"Partial": {"amount": 4}}})))]
-    #[case::text_for_single_ask(Content::Text("yes".into()), &["a.ask"], Some(json!({"a.ask": "yes"})))]
-    #[case::text_with_two_asks(Content::Text("yes".into()), &["a.ask", "b.ask"], None)]
-    #[case::empty(Content::Empty, &["a.ask"], None)]
-    fn answer_parts(#[case] c: Content, #[case] pending: &[&str], #[case] want: Option<Value>) {
+    #[case::keyed(msg(None, Some(json!({"a": "yes"}))), &["a"], Some(json!({"a": "yes"})))]
+    #[case::keyed_by_person(msg(None, Some(json!({"a@x": "yes"}))), &["a@x", "a@y"], Some(json!({"a@x": "yes"})))]
+    #[case::wrapped(msg(None, Some(json!({"answers": {"b": 1}}))), &["a", "b"], Some(json!({"b": 1})))]
+    #[case::value_for_single_ask(msg(None, Some(json!({"partial": {"amount": 4}}))), &["a"], Some(json!({"a": {"partial": {"amount": 4}}})))]
+    #[case::text_for_single_ask(msg(Some("approve"), None), &["a"], Some(json!({"a": "approve"})))]
+    #[case::data_wins_over_text(msg(Some("ignored"), Some(json!({"a": "yes"}))), &["a"], Some(json!({"a": "yes"})))]
+    #[case::text_with_two_asks(msg(Some("yes"), None), &["a", "b"], None)]
+    #[case::empty(msg(None, None), &["a"], None)]
+    fn answer_parts(#[case] m: Send, #[case] pending: &[&str], #[case] want: Option<Value>) {
         let run_id = RunId::new();
         let pending: Vec<AskRequest> = pending.iter().map(|k| ask(run_id, k)).collect();
-        assert_eq!(answers(&c, &pending).ok().map(Value::Object), want);
+        assert_eq!(answers(&m, &pending).ok().map(Value::Object), want);
     }
 
     #[rstest]
-    #[case::data_part(json!([{"text": "hi"}, {"data": {"a": 1}}]), Some("message"), Some(json!({"a": 1})))]
-    #[case::text_to_text_input(json!([{"text": "hi"}, {"text": "there"}]), Some("message"), Some(json!({"message": "hi\nthere"})))]
-    #[case::text_without_text_input(json!([{"text": "hi"}]), None, None)]
-    #[case::non_object_data_ignored(json!([{"data": [1]}, {"text": "t"}]), Some("q"), Some(json!({"q": "t"})))]
-    fn new_task_input(#[case] parts: Value, #[case] text_input: Option<&str>, #[case] want: Option<Value>) {
+    #[case::text_parts(json!([{"text": "hi"}, {"text": "there"}]), "hi\nthere", json!({}))]
+    #[case::text_and_context(json!([{"text": "hi"}, {"data": {"customer_id": "c1"}}]), "hi", json!({"customer_id": "c1"}))]
+    #[case::first_object_data_part(json!([{"data": [1]}, {"data": {"a": 1}}, {"data": {"b": 2}}, {"text": "t"}]), "t", json!({"a": 1}))]
+    #[case::no_text(json!([{"data": {"a": 1}}]), "", json!({"a": 1}))]
+    #[case::other_parts(json!([{"url": "https://x/y.png"}]), "", json!({}))]
+    fn new_task_input(#[case] parts: Value, #[case] input: &str, #[case] context: Value) {
         let p = json!({"message": {"messageId": "m1", "role": "ROLE_USER", "parts": parts}});
         let s = parse_send(&p).unwrap();
-        assert_eq!(start_input(&s.content, text_input, "a").ok(), want);
+        assert_eq!(start_input(&s), (input.to_string(), context.as_object().unwrap().clone()));
+    }
+
+    #[rstest]
+    #[case::text(json!("done"), json!({"text": "done", "mediaType": "text/plain"}))]
+    #[case::object(json!({"a": 1}), json!({"data": {"a": 1}, "mediaType": "application/json"}))]
+    #[case::list(json!([1, 2]), json!({"data": [1, 2], "mediaType": "application/json"}))]
+    #[case::number(json!(3), json!({"data": 3, "mediaType": "application/json"}))]
+    fn output_parts(#[case] output: Value, #[case] part: Value) {
+        let mut r = result(RunStatus::Completed, None);
+        r.output = Some(output);
+        assert_eq!(artifacts(&r)[0]["parts"][0], part);
     }
 
     #[rstest]
@@ -625,12 +634,15 @@ mod tests {
     #[case::api_keys(CardSecurity { api_key: true, jwt_issuer: None }, &["apiKey", "bearer"])]
     #[case::jwt(CardSecurity { api_key: false, jwt_issuer: Some("https://iss".into()) }, &["bearer", "oidc"])]
     fn card_security(#[case] sec: CardSecurity, #[case] schemes: &[&str]) {
-        let src = "agenz: 1\nname: card\nversion: 2.1.0\ninputs: { q: string }\noutputs: { result: string }\nsteps:\n  done:\n    type: end\n    output: { result: $input.q }\n";
+        let src = "name: card\nversion: 2.1.0\nsteps:\n  done:\n    return: { result: $input }\n";
         let agent = agenz::AgentBuilder::from_source(src, None).build().unwrap();
-        let card = agent_card(agent.program(), "http://h/a2a/card", &json!({}), &json!({}), true, &sec);
+        let card = agent_card(agent.program(), "http://h/a2a/card", &sec);
         assert_eq!(card["supportedInterfaces"][0]["protocolVersion"], "1.0");
         assert_eq!(card["supportedInterfaces"][0]["protocolBinding"], "JSONRPC");
         assert_eq!(card["version"], "2.1.0");
+        assert_eq!(card["defaultInputModes"], json!(["text/plain", "application/json"]));
+        assert_eq!(card["defaultOutputModes"], json!(["application/json", "text/plain"]));
+        assert!(card.to_string().find("inputSchema").is_none(), "no input schema any more");
         let mut got: Vec<String> = card
             .get("securitySchemes")
             .and_then(Value::as_object)

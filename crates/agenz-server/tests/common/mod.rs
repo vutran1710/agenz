@@ -21,126 +21,125 @@ pub const KEY: &str = "test-key";
 /// A key limited to the `greet` agent.
 pub const GREET_ONLY: &str = "greet-only";
 
-/// No model, no tools: one `end` step.
+/// No model, no tools: returns text.
 pub const GREET: &str = r#"
-agenz: 1
 name: greet
 version: 1.2.0
 description: Says hello
-inputs: { name: string }
-outputs: { greeting: string }
 steps:
   hello:
-    type: end
-    output:
-      greeting: '"hello " + $input.name'
+    return: "hello {{ $input }}"
 "#;
 
-/// Pauses on an ask with sum-type choices (ask key `review.on.ask`).
+/// Returns its input and context, to check what a protocol passed in.
+pub const ECHO: &str = r#"
+name: echo
+steps:
+  echo:
+    return: { text: $input, context: $context }
+"#;
+
+/// Pauses on an ask to `lead` (`pause`), with choices that carry fields. The ask's key
+/// is `review`.
 pub const APPROVE: &str = r#"
-agenz: 1
 name: approve
 types:
-  Decision: "Approve | Reject { reason: string }"
-inputs: { item: string }
-outputs: { status: string }
-state:
-  decision: Decision
-entry: review
+  Decision:
+    one of:
+      - approve
+      - reject: { reason: text }
+ask:
+  lead: pause
 steps:
   review:
-    type: match
-    on: ask("Approve {{ $input.item }}?", Decision)
-    output: $decision
-    cases:
-      Approve: approved
-      Reject: rejected
+    ask: lead
+    question: "Approve {{ $input }}?"
+    choices: Decision
+    next:
+      approve: approved
+      reject: rejected
   approved:
-    type: end
-    output: { status: approved }
+    return: { status: approved }
   rejected:
-    type: end
-    output:
-      status: '"rejected: " + $decision.reason'
+    return: { status: "rejected: {{ $review.reject.reason }}" }
 "#;
 
 /// Asks `reviewer`, reached over HTTP (served by [`Tools`], which approves), so the run
 /// never pauses. `TOOLS` in the text is replaced by the tool server's address.
 pub const REVIEWED: &str = r#"
-agenz: 1
 name: reviewed
 types:
-  Decision: "Approve | Reject { reason: string }"
-inputs: { item: string }
-outputs: { status: string }
-state:
-  decision: Decision
-humans:
+  Decision:
+    one of:
+      - approve
+      - reject: { reason: text }
+ask:
   reviewer:
     http: { url: "http://TOOLS/review", headers: { X-Token: t } }
-entry: review
 steps:
   review:
-    type: match
-    on: ask:reviewer("Approve {{ $input.item }}?", Decision)
-    output: $decision
-    cases:
-      Approve: approved
-      Reject: approved
+    ask: reviewer
+    question: "Approve {{ $input }}?"
+    choices: Decision
   approved:
-    type: end
-    output: { status: approved }
+    return: { status: approved, decision: $review }
 "#;
 
-/// Calls the HTTP tool `ship_order` (served by [`Tools`]); orders starting with `hold`
-/// block until [`Tools::release`].
-pub const SHIP: &str = r#"
-agenz: 1
-name: ship
-inputs: { order: string }
-outputs: { receipt: { id: string } }
-state:
-  receipt: { id: string }
-requires:
-  tools:
-    ship_order:
-      input: { order: string }
-      output: { id: string }
+/// Asks `customer`, declared `{}`: in server mode questions to them pause the run
+/// unless `provide.people` says otherwise.
+pub const HAND_OFF: &str = r#"
+name: hand-off
+ask:
+  customer: {}
 steps:
-  send:
-    type: tool
+  wrap:
+    ask: customer
+    question: "Gift wrap {{ $input }}?"
+    choices: yes/no
+"#;
+
+/// Calls `ship_order`, declared `{}` and provided by the harness config over HTTP
+/// (served by [`Tools`]); orders starting with `hold` block until [`Tools::release`].
+pub const SHIP: &str = r#"
+name: ship
+tools:
+  ship_order: {}
+steps:
+  receipt:
     tool: ship_order
-    input: { order: $input.order }
-    output: $receipt
+    with: { order: $input }
+"#;
+
+/// Runs the handler `find_order`, which `provide.handlers` maps to [`Tools`]'s
+/// `/handler` (it returns `{got: <what it was sent>}`).
+pub const LOOKUP: &str = r#"
+name: lookup
+steps:
+  find:
+    run: find_order
+    with: { order: $input }
 "#;
 
 /// Needs a tool the server config does not provide.
 pub const NEEDS_TOOL: &str = r#"
-agenz: 1
 name: needs-tool
-inputs: { q: string }
-outputs: { r: { v: string } }
-state:
-  r: { v: string }
-requires:
-  tools:
-    missing_tool:
-      input: { q: string }
-      output: { v: string }
+tools:
+  missing_tool: {}
 steps:
   call:
-    type: tool
     tool: missing_tool
-    input: { q: $input.q }
-    output: $r
+    with: { q: $input }
 "#;
 
 pub fn agent_src(name: &str) -> &'static str {
     match name {
         "greet" => GREET,
+        "echo" => ECHO,
         "approve" => APPROVE,
         "reviewed" => REVIEWED,
+        "hand-off" => HAND_OFF,
         "ship" => SHIP,
+        "lookup" => LOOKUP,
         "needs-tool" => NEEDS_TOOL,
         other => panic!("no test agent `{other}`"),
     }
@@ -175,13 +174,14 @@ impl Tools {
                     }
                 }),
             )
+            .route("/handler", post(|axum::Json(v): axum::Json<Value>| async move { axum::Json(json!({ "got": v })) }))
             .route(
                 "/review",
                 post(move |axum::Json(v): axum::Json<Value>| {
                     let h = h.clone();
                     async move {
                         h.lock().unwrap().push(v);
-                        axum::Json(json!({ "answer": "Approve" }))
+                        axum::Json(json!({ "answer": "approve" }))
                     }
                 }),
             );
@@ -209,30 +209,43 @@ pub struct Harness {
     pub dir: TempDir,
 }
 
-/// Write the agents and a config into a tempdir and return the config file path.
-pub fn write_config(dir: &TempDir, agents: &[&str], tools: &Tools, extra: &str) -> std::path::PathBuf {
+/// Write one agent file, `<dir>/agents/<name>.agent.yaml`.
+pub fn write_agent(dir: &TempDir, name: &str, src: &str, tools: &Tools) {
     let adir = dir.path().join("agents");
     std::fs::create_dir_all(&adir).unwrap();
+    std::fs::write(adir.join(format!("{name}.agent.yaml")), src.replace("TOOLS", &tools.addr.to_string())).unwrap();
+}
+
+/// Write the agents and a config into a tempdir and return the config file path. The
+/// config accepts [`KEY`] and [`GREET_ONLY`] and provides `ship_order`, unless `extra`
+/// has its own `auth:` or `provide:`.
+pub fn write_config(dir: &TempDir, agents: &[&str], tools: &Tools, extra: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir.path().join("agents")).unwrap();
     for a in agents {
-        let src = agent_src(a).replace("TOOLS", &tools.addr.to_string());
-        std::fs::write(adir.join(format!("{a}.agenz.yaml")), src).unwrap();
+        write_agent(dir, a, agent_src(a), tools);
     }
     let auth = if extra.contains("auth:") {
         String::new()
     } else {
         format!("auth:\n  api_keys:\n    - {KEY}\n    - {{ key: {GREET_ONLY}, agents: [greet] }}\n")
     };
-    let cfg = format!(
-        "listen: 127.0.0.1:0\nagents:\n  - path: agents/*.agenz.yaml\n{auth}tools:\n  ship_order:\n    http: {{ url: \"{}\" }}\n{extra}",
-        tools.url("/ship"),
-    );
+    let provide = if extra.contains("provide:") {
+        String::new()
+    } else {
+        format!("provide:\n  tools:\n    ship_order:\n      http: {{ url: \"{}\" }}\n", tools.url("/ship"))
+    };
+    let cfg = format!("listen: 127.0.0.1:0\nagents: [\"agents/*.agent.yaml\"]\n{auth}{provide}{extra}");
     let path = dir.path().join("server.agenz.yaml");
     std::fs::write(&path, cfg).unwrap();
     path
 }
 
 pub async fn try_harness(agents: &[&str], extra: &str) -> Result<Harness, ServerError> {
-    let tools = Tools::start().await;
+    try_harness_with(Tools::start().await, agents, extra).await
+}
+
+/// [`try_harness`] with a tool server already started (for configs that name it).
+pub async fn try_harness_with(tools: Tools, agents: &[&str], extra: &str) -> Result<Harness, ServerError> {
     let dir = tempfile::tempdir().unwrap();
     let path = write_config(&dir, agents, &tools, extra);
     let server = build(ServerConfig::from_file(&path)?).await?;
@@ -242,6 +255,10 @@ pub async fn try_harness(agents: &[&str], extra: &str) -> Result<Harness, Server
 
 pub async fn harness(agents: &[&str], extra: &str) -> Harness {
     try_harness(agents, extra).await.unwrap_or_else(|e| panic!("server did not build: {e}"))
+}
+
+pub async fn harness_with(tools: Tools, agents: &[&str], extra: &str) -> Harness {
+    try_harness_with(tools, agents, extra).await.unwrap_or_else(|e| panic!("server did not build: {e}"))
 }
 
 /// A response with its body read.
@@ -347,15 +364,15 @@ impl Harness {
         self.call("POST", uri, Some(KEY), Some(body)).await
     }
 
-    /// Start a run and return its result (sync mode).
-    pub async fn run(&self, agent: &str, input: Value) -> Value {
+    /// Start a run of `input` text and return its result (sync mode).
+    pub async fn run(&self, agent: &str, input: &str) -> Value {
         let r = self.post(&format!("/v1/agents/{agent}/runs"), json!({ "input": input })).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.text());
         r.json()
     }
 
     /// Start a run with `?async=true` and return its id.
-    pub async fn start_async(&self, agent: &str, input: Value) -> String {
+    pub async fn start_async(&self, agent: &str, input: &str) -> String {
         let r = self.post(&format!("/v1/agents/{agent}/runs?async=true"), json!({ "input": input })).await;
         assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.text());
         r.json()["run_id"].as_str().unwrap().to_string()

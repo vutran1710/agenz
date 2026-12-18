@@ -8,20 +8,22 @@ listen: $env.AGENZ_LISTEN ?? "0.0.0.0:8080"
 # Default: derived from the request's Host / X-Forwarded-* headers.
 public_url: $env.AGENZ_PUBLIC_URL ?? "https://agents.example.com"
 
-# Agent files to serve, relative to this file; globs allowed. Each agent is served
-# under its `name`; two files with the same name are an error.
+# Agent files to serve, relative to this file; globs allowed. A folder serves its
+# `agent.yaml`; a wildcard matches `agent.yaml` and `*.agent.yaml` files (never this
+# file). Each agent is served under its `name`; two files with the same name are an
+# error. Each agent's folder is its own: prompts and relative paths resolve there.
 agents:
-  - path: agents/*.agenz.yaml
-  - path: support/triage.agenz.yaml
+  - ./agents/*              # agents/<name>/agent.yaml
+  - support/triage.agent.yaml
 
-# One checkpoint store shared by every served agent: memory (default) or sqlite.
+# One checkpoint store shared by every served agent: memory (default) or sqlite
+# (`sqlite` alone keeps `agenz.db` next to this file).
 checkpoints:
   store: sqlite
   path: data/runs.db # relative to this file
   # Optional: purge checkpoints of every agent older than this. Without it each
-  # agent's own `checkpoints.retention` applies (the shared store purges with the
-  # shortest one; see the server docs).
-  retention: 7d
+  # agent's own `checkpoints.keep` applies.
+  keep: 7d
 
 auth:
   # API keys: a comma-separated string (typically from the environment) ...
@@ -43,6 +45,11 @@ auth:
   public_agent_cards: false
   # With no `auth` block at all, every route is open (a warning is logged at startup).
 
+# JWT claims copied into each run's `$context`. For a JWT caller they replace what the
+# request sent under those keys (a claim the token lacks removes the key), so a
+# caller cannot claim to be someone else. API-key callers set the context as sent.
+context_from_token: [sub]
+
 limits:
   max_concurrent_runs: 256        # run invocations executing at once, server-wide
   per_agent_concurrent_runs: 64   # ... and per agent
@@ -56,22 +63,30 @@ protocols:
   agui: true    # POST /agui/{agent}
   a2a: true     # POST /a2a/{agent} and its Agent Card
 
-# Implementations of the agents' `requires` (same forms as `agenz run --tools`).
-# A served agent whose tools/handlers are not all provided here refuses to start.
-tools:
-  lookup_order:
-    # Only a whole value is resolved: put the full header value in the variable.
-    http: { url: "https://orders.internal/lookup", headers: { Authorization: $env.ORDERS_AUTH } }
-  search_docs:
-    mcp: { server: "https://mcp.internal/mcp", tool: search }
-handlers:
-  score_lead:
-    http: { url: "https://crm.internal/score" }
+# `command:` tools (and MCP servers started as a command) run local programs; they
+# are refused, and the agent with them, unless this is true.
+allow_commands: false
 
-# People are declared in each agent file, under `humans:`. A person with an `http`
-# channel gets the question POSTed and answers in the response; every other ask (a
-# plain `ask(...)` to the run's caller, or someone without a channel) pauses the run:
-# it shows up on the run's pending list and is answered through resume.
+# What the agents declare as `{}` and no app is here to provide: tools, `run:`
+# handlers and people. A served agent whose `{}` tools or handlers are not all
+# provided here refuses to start; so does one with a person on a channel plugin.
+provide:
+  tools:
+    create_ticket:
+      # Only a whole value is resolved: put the full header value in the variable.
+      http: { url: "https://tickets.internal/create", headers: { Authorization: $env.ORDERS_AUTH } }
+    search_docs:
+      mcp: { server: "https://mcp.internal/mcp", tool: search }
+  handlers:
+    # POSTed {input, state, context, run_id}; the response body is the step's result.
+    log_conversation:
+      http: { url: "https://crm.internal/log" }
+  people:
+    # A person declared `{}` pauses the run by default (answered through resume);
+    # `http` posts the question and takes the answer from the response.
+    customer: pause
+    billing_lead:
+      http: { url: "https://approvals.internal/ask" }
 
 # Wait this long for running runs on SIGTERM / Ctrl-C, then cancel the rest
 # (they checkpoint as stopped).

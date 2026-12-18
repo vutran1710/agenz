@@ -35,12 +35,12 @@ async fn run(
 ) -> HandlerResult {
     let served = st.served(&p, &agent)?;
     let body = read_json(body, st.settings.max_body)?;
-    let input = agui::parse_input(&body, served.text_input.as_deref()).map_err(Problem::bad_request)?;
+    let input = agui::parse_input(&body).map_err(Problem::bad_request)?;
     let mut mapper = Mapper::new(&input.thread_id, &input.run_id);
     let detach = flag(&q, "detach");
     match input.request {
-        Request::Start { input } => {
-            let input = served.agent.engine().validate_input(input).map_err(|e| Problem::from_engine(&e))?;
+        Request::Start { input, context } => {
+            let input = st.run_input(&p, input, context);
             let ticket = st.supervisor.reserve(&served.name).map_err(|r| st.rejected(r))?;
             let inv = st.supervisor.start(served, input, ticket, None);
             Ok(stream(&st, inv, mapper, detach))

@@ -84,12 +84,11 @@ Streamable HTTP.
   - The response body must be JSON matching the tool's output contract; the engine
     conforms it.
   - Non-2xx responses are host errors carrying the status and a body excerpt.
-- **Handlers** (`custom` steps). `POST` with the body
-  `StateView`: `{ "state": {...set fields}, "input": {...}, "run_id": "…" }`. The response
-  is a `StatePatch`: `{ field: value, … }` (each value written through the field's reducer),
-  `{ "writes": [{field, value}] }`, or that list alone. It is applied with type checks
-  (`state` errors, D-40). `null` means no change.
-- **People** (`humans.<name>.http`, in the agent file; embedded and served alike). The
+- **Handlers** (`run:` steps, server mode: `provide.handlers.<name>.http`). `POST` with
+  the body `{ "input": <the step's with:>, "state": {...}, "context": {...}, "run_id": "…" }`.
+  The response body (any JSON) is the step's result.
+- **People** (`ask: { <name>: { http: {...} } }` in the agent file, embedded and served
+  alike; or `provide.people.<name>.http` in the server config). The
   config is `url` plus optional extras named like Python `requests` kwargs (`method`,
   default POST; `params`, `headers`, `cookies`, `auth`, `timeout`, `allow_redirects`,
   `verify`, `cert`, `proxies`; and Agenz's `retry`). The request carries the body
@@ -109,8 +108,25 @@ Streamable HTTP.
 ## 4. Native REST + SSE (server)
 
 Routes as in the spec (Server mode).
-- **Bodies.** Starting a run takes `{"input": {...}}`; resuming takes
+- **Startup.** Each agent file is built with its own folder, the config's `provide:` as
+  a host, and the registration check on. The server refuses to start, naming what is
+  missing, when an agent has a `{}` tool or handler that `provide:` does not supply, a
+  `type: custom` gateway, a person on a channel plugin (any kind but `pause`, `http`,
+  `cli`, `{}`), or a `command:` tool / `mcp: {command}` while `allow_commands` is false.
+  People declared `{}` that `provide.people` does not name pause.
+- **Bodies.** Starting a run takes `{"input": "<text>", "context": {...}}`; both are
+  optional (`""` and `{}`). An `input` that is not a string, or a `context` that is not
+  an object, is `invalid-input` (400); any other field is `bad-request`. Resuming takes
   `{"answers": {<ask key>: <value>}}`.
+- **Context from the token.** For a JWT caller, every claim named in
+  `context_from_token` replaces that key of the run's `$context` (a claim the token
+  lacks removes the key, so a caller cannot set it). API-key callers are trusted
+  backends; their context is used as sent. The same applies to AG-UI and A2A runs.
+- **Agent description.** `GET /v1/agents/{agent}` gives name, version, digest,
+  description, `input_schema` (always `{"type": "string"}`), `can_pause`, `asks` (by ask
+  id: site, people, need, pick, allow_other, timeout, `answer_schema`), `people` (name
+  and channel kind, never the channel config) and `requires` (tools, handlers, people).
+  There is no output schema: the output is the last step's result, any JSON.
 - **Queries.** `?async=true` returns `202` with the `run_id`. `?stream=true` streams SSE.
   `?wait=30s` on `GET /v1/runs/{id}` long-polls, capped by `limits.max_wait`. `?detach=true`
   keeps a synchronous run going after the client disconnects; without it, a disconnect
@@ -150,9 +166,9 @@ and answers with an AG-UI event stream over SSE.
 | `tool_called` | `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END`, `TOOL_CALL_RESULT` |
 | `state_updated` | `STATE_DELTA`: one JSON Patch `add` of the field |
 | `ask_pending` | collected into the `RUN_FINISHED` interrupts |
-| completed | `RUN_FINISHED`, `outcome: success`, `result` = output |
+| completed | `RUN_FINISHED`, `outcome: success`, `result` = the output (any JSON) |
 | paused | `RUN_FINISHED`, `outcome: {type: interrupt, interrupts}` |
-| stopped by cancel / by a limit | `RUN_FINISHED`, `outcome: cancelled` / `success` with the partial output and `metadata.agenz.stopped_by` |
+| stopped by cancel / by a limit | `RUN_FINISHED`, `outcome: cancelled` / `success` with the partial result and `metadata.agenz.stopped_by` |
 | failed | `RUN_ERROR`, `code` = error kind |
 
 **Interrupts.** An interrupt has:
@@ -164,9 +180,11 @@ and answers with an AG-UI event stream over SSE.
 - `resolved` carries `payload` = the answer.
 - `cancelled` cancels the Agenz run.
 
-**Input.** A new run takes `forwardedProps.input`. Otherwise the last user message fills
-the agent's text input: an input named `message`, or the agent's only input when it is a
-string.
+**Input.** A new run's `$input` is the text of the latest `user` message: its `content`
+string, or its text parts joined by newlines; empty when there is none. `$context` is
+`forwardedProps.context` when present (it must be an object), merged with the token
+claims. AG-UI's own `context` entries (descriptions meant for a model), `state` and
+`tools` are not used.
 
 **Errors.** Errors before the stream starts are problem responses with no stream.
 
@@ -188,21 +206,26 @@ PascalCase methods, camelCase fields, and `TASK_STATE_*` / `ROLE_*` enum values.
   |---|---|
   | queued / running | `SUBMITTED` / `WORKING` |
   | paused | `INPUT_REQUIRED`; the status message has, per ask, a text part (the question) and a data part (the `AskRequest`) |
-  | completed | `COMPLETED`, outputs as data artifact `output` |
+  | completed | `COMPLETED`, the output as artifact `output` |
   | failed | `FAILED` |
   | stopped by cancel | `CANCELED` |
-  | stopped by a limit | `COMPLETED`, data artifact `partial` |
+  | stopped by a limit | `COMPLETED`, artifact `partial` |
+
+  An artifact holds one part: a text part when the result is a string, else a data part.
 - **Input and answers.**
-  - A new task's input is its first object data part, or else its text parts as the
-    agent's text input.
+  - A new task's `$input` is its message's text parts joined by newlines (empty when
+    there are none); its first data part that is an object is `$context`, merged with
+    the token claims.
   - A message with `taskId` answers asks: a data part keyed by ask key (optionally
     wrapped in `{"answers": …}`). A non-keyed data part or plain text answers the only
     pending ask.
 - **Detached tasks.** A client that disconnects does not cancel the task; use
   `CancelTask`.
 - **Agent Card.** Served at `/a2a/{agent}/.well-known/agent-card.json`, built from the
-  agent's name, version, description, inputs and outputs. It lists one JSON-RPC interface
-  and the security schemes in use.
+  agent's name, version and description: text in (`text/plain`, plus `application/json`
+  for the context), JSON or text out. It lists one JSON-RPC interface, the security
+  schemes in use, and the `urn:agenz:a2a:v1` extension (how parts map; `digest`,
+  `canPause`). There is no input schema.
 
 ## 7. Implementation notes
 
@@ -213,6 +236,6 @@ PascalCase methods, camelCase fields, and `TASK_STATE_*` / `ROLE_*` enum values.
   semaphore plus a bounded queue (`runs::admission`).
 - Load test (`crates/agenz-server/loadtest/run.sh`), on one machine against a mock
   gateway:
-  - 256 concurrent runs (`llm` + HTTP tool): 0 errors, about 3,500 runs/s with a 50 ms
+  - 256 concurrent runs (`prompt` step + HTTP tool): 0 errors, about 3,500 runs/s with a 50 ms
     gateway, p99 117 ms.
   - 512 concurrent, half of them queued: 0 errors, p99 175 ms.

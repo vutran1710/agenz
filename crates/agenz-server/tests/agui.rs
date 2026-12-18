@@ -14,10 +14,14 @@ fn run_input(run: &str, extra: Value) -> Value {
     v
 }
 
+fn said(text: &str) -> Value {
+    json!({"messages": [{"id": "m1", "role": "user", "content": text}]})
+}
+
 #[tokio::test]
 async fn completed_run_stream() {
     let h = harness(&["ship"], "").await;
-    let r = h.post("/agui/ship", run_input("ui-1", json!({"forwardedProps": {"input": {"order": "o9"}}}))).await;
+    let r = h.post("/agui/ship", run_input("ui-1", said("o9"))).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text());
     assert_eq!(r.header("content-type"), Some("text/event-stream"));
     let ev = r.sse();
@@ -43,14 +47,45 @@ async fn completed_run_stream() {
     assert_eq!(ev[6].data["delta"][0]["path"], "/receipt");
     let fin = &ev[8].data;
     assert_eq!(fin["outcome"]["type"], "success");
-    assert_eq!(fin["result"]["receipt"]["id"], "r-o9");
+    assert_eq!(fin["result"], json!({"id": "r-o9"}));
     assert!(ev.iter().all(|e| e.id.is_none() && e.event.is_none()), "AG-UI events are data-only");
+}
+
+/// `$input` is the latest user message; `$context` is `forwardedProps.context`.
+#[rstest]
+#[case::latest_user_message(
+    json!({"messages": [
+        {"id": "1", "role": "user", "content": "first"},
+        {"id": "2", "role": "assistant", "content": "ok"},
+        {"id": "3", "role": "user", "content": [{"type": "text", "text": "second"}]}
+    ]}),
+    json!({"text": "second", "context": {}})
+)]
+#[case::forwarded_context(
+    json!({"messages": [{"id": "1", "role": "user", "content": "hi"}], "forwardedProps": {"context": {"customer_id": "c1"}}}),
+    json!({"text": "hi", "context": {"customer_id": "c1"}})
+)]
+#[case::no_messages(json!({}), json!({"text": "", "context": {}}))]
+#[tokio::test]
+async fn run_input_mapping(#[case] extra: Value, #[case] output: Value) {
+    let h = harness(&["echo"], "").await;
+    let ev = h.post("/agui/echo", run_input("ui-1", extra)).await.sse();
+    let fin = ev.last().unwrap();
+    assert_eq!(fin.data["type"], "RUN_FINISHED", "{ev:?}");
+    assert_eq!(fin.data["result"], output);
+}
+
+#[tokio::test]
+async fn text_output() {
+    let h = harness(&["greet"], "").await;
+    let ev = h.post("/agui/greet", run_input("ui-1", said("Grace"))).await.sse();
+    assert_eq!(ev.last().unwrap().data["result"], "hello Grace");
 }
 
 #[tokio::test]
 async fn interrupt_then_resume() {
     let h = harness(&["approve"], "").await;
-    let r = h.post("/agui/approve", run_input("ui-1", json!({"forwardedProps": {"input": {"item": "a desk"}}}))).await;
+    let r = h.post("/agui/approve", run_input("ui-1", said("a desk"))).await;
     let ev = r.sse();
     let types = agui_types(&ev);
     assert_eq!(types.first().map(String::as_str), Some("RUN_STARTED"));
@@ -59,17 +94,19 @@ async fn interrupt_then_resume() {
     assert_eq!(outcome["type"], "interrupt", "{outcome}");
     let interrupt = &outcome["interrupts"][0];
     assert_eq!(interrupt["message"], "Approve a desk?");
+    assert_eq!(interrupt["reason"], "agenz.ask");
     assert!(interrupt["responseSchema"].is_object());
+    assert_eq!(interrupt["metadata"]["agenz"]["to"], "lead");
     let id = interrupt["id"].as_str().unwrap().to_string();
     let run_id = id.split('/').next().unwrap().to_string();
-    assert!(id.ends_with("/review.on.ask"));
+    assert!(id.ends_with("/review"), "{id}");
     assert_eq!(h.get(&format!("/v1/runs/{run_id}")).await.json()["status"], "paused");
 
     // A wrong answer is a problem, not a stream.
     let bad = h
         .post(
             "/agui/approve",
-            run_input("ui-2", json!({"resume": [{"interruptId": id, "status": "resolved", "payload": "Maybe"}]})),
+            run_input("ui-2", json!({"resume": [{"interruptId": id, "status": "resolved", "payload": "maybe"}]})),
         )
         .await;
     bad.assert_problem(400, "invalid-answer");
@@ -77,7 +114,7 @@ async fn interrupt_then_resume() {
     let r = h
         .post(
             "/agui/approve",
-            run_input("ui-3", json!({"resume": [{"interruptId": id, "status": "resolved", "payload": "Approve"}]})),
+            run_input("ui-3", json!({"resume": [{"interruptId": id, "status": "resolved", "payload": "approve"}]})),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text());
@@ -92,8 +129,7 @@ async fn interrupt_then_resume() {
 #[tokio::test]
 async fn cancelled_interrupt_cancels_the_run() {
     let h = harness(&["approve"], "").await;
-    let ev =
-        h.post("/agui/approve", run_input("ui-1", json!({"forwardedProps": {"input": {"item": "x"}}}))).await.sse();
+    let ev = h.post("/agui/approve", run_input("ui-1", said("x"))).await.sse();
     let id = ev.last().unwrap().data["outcome"]["interrupts"][0]["id"].as_str().unwrap().to_string();
     let r = h
         .post("/agui/approve", run_input("ui-2", json!({"resume": [{"interruptId": id, "status": "cancelled"}]})))
@@ -105,20 +141,12 @@ async fn cancelled_interrupt_cancels_the_run() {
     assert_eq!(h.get(&format!("/v1/runs/{run_id}")).await.json()["status"], "stopped");
 }
 
-#[tokio::test]
-async fn last_user_message_fills_the_text_input() {
-    // greet has a single string input `name`, so the last user message fills it.
-    let h = harness(&["greet"], "").await;
-    let body = run_input("ui-1", json!({"messages": [{"id": "m1", "role": "user", "content": "Grace"}]}));
-    let ev = h.post("/agui/greet", body).await.sse();
-    assert_eq!(ev.last().unwrap().data["result"]["greeting"], "hello Grace");
-}
-
 #[rstest]
-#[case::not_an_agui_body(json!({"input": {"name": "x"}}), 400, "bad-request")]
-#[case::invalid_input(run_input("r", json!({"forwardedProps": {"input": {"name": 1}}})), 400, "invalid-input")]
+#[case::not_an_agui_body(json!({"input": "x"}), 400, "bad-request")]
+#[case::context_not_an_object(run_input("r", json!({"forwardedProps": {"context": 3}})), 400, "bad-request")]
+#[case::messages_not_a_list(run_input("r", json!({"messages": {"role": "user"}})), 400, "bad-request")]
 #[case::unknown_run(run_input("r", json!({"resume": [{"interruptId": "0190b4a1-0000-7000-8000-000000000000/k", "status": "resolved", "payload": 1}]})), 404, "run-not-found")]
-#[case::major_version(run_input("r", json!({"protocolVersion": "2.0.0", "forwardedProps": {"input": {"name": "x"}}})), 400, "bad-request")]
+#[case::major_version(run_input("r", json!({"protocolVersion": "2.0.0"})), 400, "bad-request")]
 #[tokio::test]
 async fn errors_before_the_stream_are_problems(#[case] body: Value, #[case] status: u16, #[case] slug: &str) {
     let h = harness(&["greet"], "").await;
@@ -128,13 +156,12 @@ async fn errors_before_the_stream_are_problems(#[case] body: Value, #[case] stat
 #[tokio::test]
 async fn interrupt_of_another_agent_is_unknown() {
     let h = harness(&["approve", "greet"], "").await;
-    let ev =
-        h.post("/agui/approve", run_input("ui-1", json!({"forwardedProps": {"input": {"item": "x"}}}))).await.sse();
+    let ev = h.post("/agui/approve", run_input("ui-1", said("x"))).await.sse();
     let id = ev.last().unwrap().data["outcome"]["interrupts"][0]["id"].as_str().unwrap().to_string();
     let r = h
         .post(
             "/agui/greet",
-            run_input("ui-2", json!({"resume": [{"interruptId": id, "status": "resolved", "payload": "Approve"}]})),
+            run_input("ui-2", json!({"resume": [{"interruptId": id, "status": "resolved", "payload": "approve"}]})),
         )
         .await;
     r.assert_problem(404, "run-not-found");
