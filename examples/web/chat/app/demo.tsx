@@ -6,7 +6,7 @@ import type { AskRequest, RunEvent, RunResult } from "agenz";
 import { useEffect, useRef, useState } from "react";
 
 import type { Graph } from "./graph";
-import { Trace } from "./trace";
+import { Trace, type Inbox } from "./trace";
 import type { ChatMessage } from "./types";
 
 const ORDERS = ["A-1", "A-2", "A-3"];
@@ -51,14 +51,16 @@ function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) 
   const r = endOf(events);
   const step = events.findLast((e) => e.type === "step_started")?.step;
   const ask = r?.status === "paused" ? r.pending[0] : undefined;
+  const inChat = ask?.to === "customer"; // anyone else answers in their own tab, beside the trace
   const out = r?.output as { refund_id?: string; amount?: number; reject?: { reason: string } } | undefined;
   return (
     <div className="chat chat-start">
-      <div className="chat-header">{ask ? `refund-desk asks the ${label(ask.to)}` : "refund-desk"}</div>
-      <div className={`chat-bubble ${ask?.to === "bill_leader" ? "bg-accent text-accent-content" : ""} ${r?.status === "failed" ? "chat-bubble-error" : ""}`}>
+      <div className="chat-header">{inChat ? `refund-desk asks the ${label(ask.to)}` : "refund-desk"}</div>
+      <div className={`chat-bubble ${r?.status === "failed" ? "chat-bubble-error" : ""}`}>
         {!r && <><span className="loading loading-dots loading-xs align-middle" /> {step}</>}
-        {ask && <>{ask.question}<Choices ask={ask} onAnswer={onAnswer} /></>}
-        {ask?.allowOther && onAnswer && <p className="mt-2 text-xs opacity-60">Or answer below, in your own words.</p>}
+        {ask && !inChat && <>Waiting for the {label(ask.to)} to decide.</>}
+        {inChat && <>{ask.question}<Choices ask={ask} onAnswer={onAnswer} /></>}
+        {inChat && ask.allowOther && onAnswer && <p className="mt-2 text-xs opacity-60">Or answer below, in your own words.</p>}
         {out?.refund_id && <>Refunded {out.amount} USD. Reference {out.refund_id}.</>}
         {out?.reject && <>No refund: {out.reject.reason}</>}
         {r?.status === "stopped" && <>I can only help with refund requests. Start again with what went wrong with your order.</>}
@@ -72,30 +74,39 @@ function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) 
 function useKey() {
   const [key, setKey] = useState("");
   const [state, setState] = useState<"empty" | "checking" | "valid" | "invalid">("empty");
+  const [reason, setReason] = useState("");
   useEffect(() => {
     setKey(localStorage.getItem("openrouter-key") ?? "");
   }, []);
   useEffect(() => {
     localStorage.setItem("openrouter-key", key);
+    setReason("");
     if (!key) return void setState("empty");
     setState("checking");
     const abort = new AbortController();
     const t = setTimeout(() => {
-      fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: `Bearer ${key}` }, signal: abort.signal }).then(
-        (r) => setState(r.ok ? "valid" : "invalid"),
-        (e) => e.name !== "AbortError" && setState("invalid"),
-      );
+      // Say why a key is refused: OpenRouter's own message, or why it could not be reached.
+      fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: `Bearer ${key}` }, signal: abort.signal })
+        .then(async (r) => {
+          if (!r.ok) setReason(`OpenRouter answered ${r.status}: ${(await r.json().catch(() => null))?.error?.message ?? r.statusText}`);
+          setState(r.ok ? "valid" : "invalid");
+        })
+        .catch((e) => {
+          if (e.name === "AbortError") return;
+          setReason(`Could not reach OpenRouter to check the key: ${e.message}`);
+          setState("invalid");
+        });
     }, 400);
     return () => {
       clearTimeout(t);
       abort.abort();
     };
   }, [key]);
-  return { key, setKey, state };
+  return { key, setKey, state, reason };
 }
 
 export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
-  const { key, setKey, state: keyState } = useKey();
+  const { key, setKey, state: keyState, reason: keyReason } = useKey();
   const [orderId, setOrderId] = useState(ORDERS[0]);
   const [input, setInput] = useState("");
   const { messages, sendMessage, status, error } = useChat<ChatMessage>({ transport: new DefaultChatTransport({ api: "/api/chat" }) });
@@ -109,6 +120,22 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
   const runId = all.findLast((e) => e.type === "run_started")?.runId;
   const run = all.filter((e) => e.runId === runId);
   const waiting = endOf(run)?.status === "paused" ? endOf(run)!.pending[0] : undefined;
+
+  // The bill leader answers in their own tab beside the trace, not in the customer's chat.
+  const decide = waiting && waiting.to !== "customer" ? waiting : undefined;
+  const inbox: Inbox = {
+    name: "bill_leader",
+    waiting: decide?.askId,
+    body: decide ? (
+      <div className="p-2">
+        <p className="text-sm font-semibold text-primary">refund-desk asks</p>
+        <p className="mt-1 text-lg leading-snug">{decide.question}</p>
+        <Choices ask={decide} onAnswer={ready ? answer : undefined} />
+      </div>
+    ) : (
+      <p className="p-2 opacity-60">No question for the bill leader right now.</p>
+    ),
+  };
 
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -135,6 +162,7 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
             </span>
           </label>
         </header>
+        {keyReason && <p className="-mt-2 text-right text-sm text-primary">{keyReason}</p>}
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {messages.length === 0 && (
@@ -181,7 +209,7 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
         </form>
       </section>
 
-      <Trace yaml={yaml} graph={graph} events={run} />
+      <Trace yaml={yaml} graph={graph} events={run} inbox={inbox} />
     </main>
   );
 }

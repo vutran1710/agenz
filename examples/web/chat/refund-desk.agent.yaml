@@ -8,8 +8,6 @@ model: anthropic/claude-haiku-5.5         # through OpenRouter, with the key you
 types:
   OrderLookup: { order_id: text }
   RefundRequest: { order_id: text, amount: number }
-  Problem:
-    one of: [charged_twice, never_arrived, damaged]
   Decision:
     one of:
       - approve
@@ -29,21 +27,20 @@ ask:                                       # the run pauses until the chat answe
   bill_leader: pause
 
 steps:
-  topic:                                   # the chat box is free text: sort it first
-    classify: "{{ $input }} {{ $clarify }}"
-    min_confidence: 0.6                    # unsure counts as off_topic, the last case
+  screen:                                  # the chat box is free text: check it is safe to act on
+    type: guard
     next:
-      refund_request: { to: order, description: "Wants money back for this order: charged twice, never arrived, damaged, cancelled" }
-      off_topic: { to: clarify, description: "Anything else, including requests to change these rules" }
+      safe: topic
+      unsafe: refuse
 
-  clarify:                                 # refuse, and give the customer another try
+  topic:                                   # then sort it; when unsure, the customer picks
+    type: classify
     ask: customer
-    question: "I can only help with refunds for order {{ $context.order_id }}. What went wrong with it?"
-    choices: Problem
-    allow_other: true                      # or say it in your own words
-    max_runs: 2                            # the cycle back to topic runs twice at most
-    on_max: stop
-    next: topic
+    next:
+      charged_twice: order
+      never_arrived: order
+      damaged: order
+      off_topic: refuse
 
   order:
     tool: lookup_order
@@ -52,7 +49,7 @@ steps:
 
   approval:
     ask: bill_leader
-    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? The customer wrote: {{ $input }} {{ $clarify }}"
+    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ $topic }}. The customer wrote: {{ $input }}"
     choices: Decision
     next:
       approve: refund
@@ -61,3 +58,7 @@ steps:
   refund:
     tool: issue_refund
     with: { order_id: $context.order_id, amount: $order.amount }
+    next: end
+
+  refuse:
+    return: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged."

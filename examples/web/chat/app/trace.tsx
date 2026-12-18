@@ -1,7 +1,7 @@
 "use client";
 
 import type { RunEvent } from "agenz";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { NODE_H, NODE_W, type Graph } from "./graph";
 
@@ -22,7 +22,7 @@ function progress(events: RunEvent[]) {
     if (e.type === "ask_pending") state[e.request.step] = "waiting";
     if (e.type === "run_ended") {
       const { status, meta } = e.result;
-      // A cycle's bound (`max_runs:clarify`) ends the run from that step, by its `on_max` edge.
+      // A cycle's bound (`max_runs:<step>`) ends the run from that step, by its `on_max` edge.
       if (status === "stopped" && meta.stoppedBy?.startsWith("max_runs:")) last = meta.stoppedBy.slice(9);
       if (status === "completed" || status === "stopped") {
         state.end = "done";
@@ -100,9 +100,12 @@ function eventRows(events: RunEvent[]) {
   return rows;
 }
 
-/** The right column: the graph, then the agent file or the raw events. */
-export function Trace({ yaml, graph, events }: { yaml: string; graph: Graph; events: RunEvent[] }) {
-  const [view, setView] = useState<"yaml" | "events">("yaml");
+/** A person the agent asks outside the chat: their tab's name, the question waiting (if any), and what the tab shows. */
+export type Inbox = { name: string; waiting?: string; body: ReactNode };
+
+/** The right column: the graph, then the agent file, the raw events, or a person's questions. */
+export function Trace({ yaml, graph, events, inbox }: { yaml: string; graph: Graph; events: RunEvent[]; inbox: Inbox }) {
+  const [view, setView] = useState<"yaml" | "events" | "inbox">("yaml");
   const run = progress(events);
   const lines = yaml.split("\n");
   const owners = stepOfLine(lines);
@@ -117,19 +120,27 @@ export function Trace({ yaml, graph, events }: { yaml: string; graph: Graph; eve
   useEffect(() => {
     lastEvent.current?.scrollIntoView({ block: "nearest" });
   }, [events.length, view]);
+  // A question for the person opens their tab; once it is answered, back to the agent file.
+  useEffect(() => {
+    setView((v) => (inbox.waiting ? "inbox" : v === "inbox" ? "yaml" : v));
+  }, [inbox.waiting]);
+  const tabs = [["yaml", "refund-desk.agent.yaml"], ["events", `events (${events.length})`], ["inbox", inbox.name]] as const;
 
   return (
-    <section className="flex min-h-0 flex-col gap-3 bg-base-200 p-6">
+    <section className="flex min-h-0 flex-1 flex-col gap-3 bg-base-200 p-6">
       <Flow graph={graph} run={run} />
-      <div role="tablist" className="tabs tabs-box tabs-sm w-fit bg-base-300">
-        {(["yaml", "events"] as const).map((v) => (
-          <button key={v} role="tab" className={`tab font-mono ${view === v ? "tab-active" : ""}`} onClick={() => setView(v)}>
-            {v === "yaml" ? "refund-desk.agent.yaml" : `events (${events.length})`}
+      <div role="tablist" className="tabs tabs-box tabs-sm w-full flex-nowrap bg-base-300">
+        {tabs.map(([v, text]) => (
+          <button key={v} role="tab" className={`tab flex-auto whitespace-nowrap font-mono ${view === v ? "tab-active" : ""}`} onClick={() => setView(v)}>
+            {text}
+            {v === "inbox" && inbox.waiting && <span className="ml-2 inline-block size-2 animate-pulse rounded-full bg-primary" />}
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto rounded-box bg-base-100 p-3 font-mono text-[0.78rem] leading-relaxed">
-        {view === "yaml" ? (
+      <div className={`min-h-0 flex-1 overflow-y-auto rounded-box bg-base-100 p-3 ${view === "inbox" ? "" : "font-mono text-[0.78rem] leading-relaxed"}`}>
+        {view === "inbox" ? (
+          inbox.body
+        ) : view === "yaml" ? (
           <pre className="whitespace-pre-wrap">
             {lines.map((line, i) => (
               <span

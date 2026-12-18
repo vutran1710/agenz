@@ -13,7 +13,7 @@ const GAP = 40;
 const SIDE = 76; // room for cycles on the left and long edges on the right
 
 type Step = Record<string, unknown> & { next?: unknown; max_runs?: number; on_max?: string };
-const ACTIONS = ["classify", "ask", "tool", "prompt", "run", "return"];
+const ACTIONS = ["ask", "tool", "prompt", "run", "return"];
 const targets = (t: unknown): string[] =>
   Array.isArray(t) ? t.flatMap(targets) : t && typeof t === "object" ? targets((t as { to: unknown }).to) : [String(t)];
 
@@ -29,7 +29,8 @@ export function graphOf(yaml: string): Graph {
 
   names.slice(0, -1).forEach((name, i) => {
     const s = steps[name];
-    const action = ACTIONS.find((a) => a in s) ?? "route";
+    // A ready-made step's kind is its `type:` (`ask:` on it is a setting, not the action).
+    const action = typeof s.type === "string" ? s.type : (ACTIONS.find((a) => a in s) ?? "route");
     kinds[name] = action === "ask" || action === "tool" ? `${action} ${s[action]}` : action;
     const next = s.next ?? (action === "return" ? "end" : names[i + 1]);
     const cases: [string | undefined, unknown][] =

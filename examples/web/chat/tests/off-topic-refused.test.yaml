@@ -1,0 +1,14 @@
+# A message that is not a refund request gets the clear refusal.
+agent: ../refund-desk.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { order_id: A-1 }
+input: What is the weather like in Hanoi?
+mock:
+  steps:
+    screen: safe
+    topic: off_topic
+expect:
+  status: completed
+  ran: [screen, topic, refuse]
+  not_ran: [order, approval, refund]
+  output: { contains: I can only help with refunds }

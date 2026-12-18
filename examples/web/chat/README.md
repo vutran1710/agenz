@@ -4,15 +4,20 @@ A chat on one agent file, [`refund-desk.agent.yaml`](refund-desk.agent.yaml), wi
 run drawn live beside it. Built with Next.js, the AI SDK's `useChat`, daisyUI, and
 `agenz` from npm.
 
-The agent has five steps:
+The agent has six steps. Two are ready-made (`type:`): their prompts are fixed inside
+Agenz, and `agenz explain refund-desk.agent.yaml topic` prints them.
 
 | Step | Does |
 | --- | --- |
-| `topic` | Classifies the customer's free-text message: a refund request, or off topic |
-| `clarify` | Refuses an off-topic message and asks the **customer** what went wrong, then goes back to `topic`. This cycle runs twice at most, then the run stops. |
+| `screen` | `type: guard`: checks the free-text message is safe to act on; an attempt to change the agent's rules goes to `refuse` |
+| `topic` | `type: classify`: sorts the message into charged twice, never arrived, damaged, or off topic. When unsure it asks the **customer** to pick; their own words are sorted again |
 | `order` | `lookup_order`, a tool provided in code by `app/api/chat/route.ts` |
 | `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason |
 | `refund` | `issue_refund`, a tool the agent file runs itself (an inline `node -e` command) |
+| `refuse` | Ends the run with a clear refusal: the desk only handles refunds |
+
+`tests/` holds mocked runs of the agent (`agenz test tests`): off topic, unsure then a
+pick, and an injection.
 
 Each question pauses the run until it is answered in the chat. The right column draws
 the agent's graph from the file: the step running is red, a step waiting for a person
@@ -25,7 +30,7 @@ npm run build && npm start      # http://localhost:3000
 ```
 
 Paste an OpenRouter key at the top. The page checks it with OpenRouter, and the chat
-opens once it is valid. `topic`'s classification goes through OpenRouter with that
+opens once it is valid. `screen` and `topic` call the model through OpenRouter with that
 key (`model:` in the agent file). The key stays in your browser and is sent with each
 request.
 
