@@ -49,21 +49,9 @@ steps:
     question: What went wrong with this order?
     choices: Problem
     allow_other: true
-    next:
-      charged_twice: order
-      never_arrived: order
-      damaged: order
-      other: recheck
-
-  recheck:
-    type: classify
-    from: $clarify.other
-    next:
-      charged_twice: order
-      never_arrived: order
-      damaged: order
-      off_topic: refuse
-      unclear: refuse
+    max_runs: 1
+    on_max: refuse
+    next: topic
 
   order:
     tool: lookup_order
@@ -72,16 +60,27 @@ steps:
 
   approval:
     ask: bill_leader
-    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ first_of($recheck, $clarify, $topic) | replace('_', ' ') }}."
+    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ $topic | replace('_', ' ') }}."
     choices: Decision
     next:
       approve: refund
-      reject: end
+      reject: declined
 
   refund:
     tool: issue_refund
     with: { order_id: $context.order_id, amount: $order.amount }
+    next: paid
+
+  paid:
+    say: customer
+    message: "Refunded {{ $refund.amount }} USD. Reference {{ $refund.refund_id }}."
+    next: end
+
+  declined:
+    say: customer
+    message: "No refund: {{ $approval.reject.reason }}"
     next: end
 
   refuse:
-    return: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged."
+    say: customer
+    message: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged."

@@ -10,3 +10,4 @@ expect:
   status: completed
   ran: [screen, refuse]
   not_ran: [topic, order, approval, refund]
+  output: { contains: I can only help with refunds }

@@ -1,4 +1,5 @@
-# A clear problem: the bill leader is asked, approves, and the refund is issued.
+# A clear problem: the bill leader is asked, approves, the refund is issued and the
+# customer is told.
 agent: ../refund-desk.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 context: { order_id: A-1 }
@@ -19,5 +20,5 @@ then:
       approval: approve
     expect:
       status: completed
-      ran: [screen, topic, order, approval, refund]
-      output: { refund_id: RF-1 }
+      ran: [screen, topic, order, approval, refund, paid]
+      output: Refunded 42 USD. Reference RF-1.

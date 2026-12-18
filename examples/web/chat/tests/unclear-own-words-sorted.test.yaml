@@ -1,5 +1,5 @@
-# Unsure, the customer answers in their own words; the model sorts those words and the
-# bill leader is asked about the problem it found.
+# Unsure: the customer answers in their own words, which go back to `topic` as text; it
+# sorts them and the bill leader is asked about the problem it found.
 agent: ../refund-desk.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 context: { order_id: A-1 }
@@ -7,9 +7,9 @@ input: delivery issue
 mock:
   steps:
     screen: safe
-    topic: never_arrived
-    recheck: damaged
-  confidence: { topic: 0.3 }
+  sequences:
+    topic: [never_arrived, damaged]
+  confidence: { topic: [0.3, 0.9] }
   tools:
     lookup_order: { order_id: A-1, amount: 42, status: delivered }
 expect:
@@ -20,6 +20,6 @@ then:
       clarify: { other: the box was crushed }
     expect:
       status: paused
-      ran: [screen, topic, clarify, recheck, order]
+      runs: { topic: 2, clarify: 1 }
       pending:
         - { key: approval, to: bill_leader, question: { contains: "Problem: damaged." } }

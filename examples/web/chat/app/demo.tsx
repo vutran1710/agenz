@@ -52,7 +52,6 @@ function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) 
   const step = events.findLast((e) => e.type === "step_started")?.step;
   const ask = r?.status === "paused" ? r.pending[0] : undefined;
   const inChat = ask?.to === "customer"; // anyone else answers in their own tab, beside the trace
-  const out = r?.output as { refund_id?: string; amount?: number; reject?: { reason: string } } | undefined;
   return (
     <div className="chat chat-start">
       <div className="chat-header">{inChat ? `refund-desk asks the ${label(ask.to)}` : "refund-desk"}</div>
@@ -61,8 +60,6 @@ function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) 
         {ask && !inChat && <>Waiting for the {label(ask.to)} to decide.</>}
         {inChat && <>{ask.question}<Choices ask={ask} onAnswer={onAnswer} /></>}
         {inChat && ask.allowOther && onAnswer && <p className="mt-2 text-xs opacity-60">Or answer below, in your own words.</p>}
-        {out?.refund_id && <>Refunded {out.amount} USD. Reference {out.refund_id}.</>}
-        {out?.reject && <>No refund: {out.reject.reason}</>}
         {typeof r?.output === "string" && r.output}
         {r?.status === "failed" && r.error?.message}
       </div>

@@ -16,7 +16,7 @@ const TOP = 48; // room above the steps for edges that skip columns
 const BOTTOM = 96; // room below for names, and for cycles and skipping edges
 
 type Step = Record<string, unknown> & { next?: unknown; max_runs?: number; on_max?: string };
-const ACTIONS = ["ask", "tool", "prompt", "run", "return"];
+const ACTIONS = ["ask", "say", "tool", "prompt", "run", "return"];
 const targets = (t: unknown): string[] =>
   Array.isArray(t) ? t.flatMap(targets) : t && typeof t === "object" ? targets((t as { to: unknown }).to) : [String(t)];
 
@@ -35,8 +35,9 @@ export function graphOf(yaml: string): Graph {
     const s = steps[name];
     // A ready-made step's kind is its `type:` (`ask:` on it is a setting, not the action).
     const action = typeof s.type === "string" ? s.type : (ACTIONS.find((a) => a in s) ?? "route");
-    // Under the dot: who an ask asks (on its own line), a tool's name, or the step's kind.
-    kinds[name] = action === "ask" ? `ask\n${s.ask}` : action === "tool" ? String(s.tool) : action;
+    // Under the dot: who an ask asks or a say tells (on its own line), a tool's name, or the step's kind.
+    kinds[name] =
+      action === "ask" || action === "say" ? `${action}\n${s[action]}` : action === "tool" ? String(s.tool) : action;
     const next = s.next ?? (action === "return" ? "end" : names[i + 1]);
     const cases: [string | undefined, unknown][] =
       next && typeof next === "object" && !Array.isArray(next) ? Object.entries(next) : [[undefined, next]];

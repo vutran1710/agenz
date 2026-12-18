@@ -4,23 +4,24 @@ A chat on one agent file, [`refund-desk.agent.yaml`](refund-desk.agent.yaml), wi
 run drawn live beside it. Built with Next.js, the AI SDK's `useChat`, daisyUI, and
 `agenz` from npm.
 
-The agent has eight steps. Three are ready-made (`type:`): their prompts are fixed inside
-Agenz, and `agenz explain refund-desk.agent.yaml topic` prints them.
+The agent has nine steps, run as a pipeline: each step receives what the step before it
+passed on. Two are ready-made (`type:`): their prompts are fixed inside Agenz, and
+`agenz explain refund-desk.agent.yaml topic` prints them.
 
 | Step | Does |
 | --- | --- |
 | `screen` | `type: guard`: checks the free-text message is safe to act on; an attempt to change the agent's rules goes to `refuse` |
 | `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, off topic, or unclear. It never asks: when unsure, the result is unclear, the last case, which goes to `clarify` |
-| `clarify` | Asks the **customer** what went wrong: a button per problem, or their own words |
-| `recheck` | `type: classify` on the customer's own words; still unclear goes to `refuse` |
+| `clarify` | Asks the **customer** what went wrong: a button per problem, or their own words. The answer goes back to `topic`, which sorts it. It runs once (`max_runs: 1`): still unclear goes to `refuse` |
 | `order` | `lookup_order`, a tool provided in code by `app/api/chat/route.ts` |
 | `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason |
 | `refund` | `issue_refund`, a tool the agent file runs itself (an inline `node -e` command) |
-| `refuse` | Ends the run with a clear refusal: the desk only handles refunds |
+| `paid`, `declined` | `say: customer`: tells the customer the refund went out, or why it didn't |
+| `refuse` | `say: customer`: a clear refusal, the desk only handles refunds |
 
 `tests/` holds mocked runs of the agent (`agenz test tests`): off topic, an injection, a
-refund the bill leader approves, and an unclear message clarified by a tap, by the
-customer's own words, or not at all.
+refund the bill leader approves or rejects, and an unclear message clarified by a tap, by
+the customer's own words, or not at all.
 
 Each question pauses the run: the customer answers in the chat, the bill leader in
 their own tab. The right column draws the agent's graph from the file, left to right:

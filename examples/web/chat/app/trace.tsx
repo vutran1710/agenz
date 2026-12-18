@@ -167,6 +167,7 @@ function eventRows(events: RunEvent[]) {
           : e.type === "tool_called" ? `${e.tool}(${short(e.input)}) → ${short(e.output ?? e.error)}`
           : e.type === "state_updated" ? `$${e.field} = ${short(e.value)}`
           : e.type === "ask_pending" ? `${e.request.to}: ${e.request.question}`
+          : e.type === "said" ? `→ ${e.to}: ${e.message}`
           : e.type === "step_ended" ? `${e.step} in ${e.durationMs} ms`
           : `${e.result.status}${e.result.error ? `: ${e.result.error.message}` : ""}`,
       });
