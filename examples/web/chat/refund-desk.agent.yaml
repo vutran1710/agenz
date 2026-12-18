@@ -32,13 +32,14 @@ steps:
       safe: topic
       unsafe: refuse
 
-  topic:                                   # then sort it; unsure counts as off_topic, the last case
+  topic:                                   # then sort it; unsure counts as unclear, the last case
     type: classify
     next:
       charged_twice: order
       never_arrived: order
       damaged: order
       off_topic: refuse
+      unclear: unclear
 
   order:
     tool: lookup_order
@@ -60,3 +61,6 @@ steps:
 
   refuse:
     return: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged."
+
+  unclear:                                 # a refund request too vague to sort: ask, don't refuse
+    return: "What went wrong with this order: did it never arrive, did it arrive damaged, or were you charged twice?"

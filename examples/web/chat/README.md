@@ -4,17 +4,18 @@ A chat on one agent file, [`refund-desk.agent.yaml`](refund-desk.agent.yaml), wi
 run drawn live beside it. Built with Next.js, the AI SDK's `useChat`, daisyUI, and
 `agenz` from npm.
 
-The agent has six steps. Two are ready-made (`type:`): their prompts are fixed inside
+The agent has seven steps. Two are ready-made (`type:`): their prompts are fixed inside
 Agenz, and `agenz explain refund-desk.agent.yaml topic` prints them.
 
 | Step | Does |
 | --- | --- |
 | `screen` | `type: guard`: checks the free-text message is safe to act on; an attempt to change the agent's rules goes to `refuse` |
-| `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, or off topic. It never asks: when unsure, the result is off topic, the last case |
+| `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, off topic, or unclear. It never asks: when unsure, the result is unclear, the last case |
 | `order` | `lookup_order`, a tool provided in code by `app/api/chat/route.ts` |
 | `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason |
 | `refund` | `issue_refund`, a tool the agent file runs itself (an inline `node -e` command) |
 | `refuse` | Ends the run with a clear refusal: the desk only handles refunds |
+| `unclear` | Ends the run with a question: what went wrong with the order. The customer's answer starts a new run |
 
 `tests/` holds mocked runs of the agent (`agenz test tests`): off topic, unsure, an
 injection, and a refund the bill leader approves.

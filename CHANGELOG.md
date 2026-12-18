@@ -12,8 +12,9 @@ the Python package, the npm packages and the Rust crates share one version.
 - **Tests:** a `mock.confidence` list is read one per run of the step (like `sequences`),
   not one per model call.
 - `agenz explain` shows what an unsure classify step does: the last case.
-- The chat demo no longer asks the customer to pick a category; an unclear message is
-  refused with what the desk handles.
+- The chat demo no longer asks the customer to pick a category. A vague message ("delivery
+  issue") goes to a new last case, `unclear`, which asks what went wrong; an off-topic one
+  is refused.
 
 ## 0.2.0
 

@@ -240,7 +240,7 @@ steps:
 **`classify`** sorts the value into one of its `next:` cases.
 - The cases are the categories, names only; `_` is not allowed. A case's target is a step, `end`, a parallel list, or `{ to: … }`. The model sees only the value and the category names.
 - Result: the category name (`$topic` is `"damaged"`).
-- The model decides alone, in one call. Below `min_confidence`, the result is the last case, so put the catch-all (`off_topic`, `other`) last and route it to a step that says what the agent handles.
+- The model decides alone, in one call. Below `min_confidence`, the result is the last case. An unsure message is usually a vague one, not an off-topic one: make the last case `unclear` and route it to a step that asks for what is missing, and keep a separate case (`off_topic`) for what the agent does not handle.
 - It never asks: `ask:` and `language:` on a classify step are load errors.
 
 **`extract`** fills `returns:`, a record type, from the value.

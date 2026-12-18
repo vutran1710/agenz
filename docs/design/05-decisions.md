@@ -521,7 +521,7 @@ decided (2026-12-18).
 
 **D-71. Classify never asks (0.2.1).** Classification is the model's own reasoning, never a
 person picking from a list. `type: classify` makes one model call; below `min_confidence`
-the result is the last case, so the catch-all goes last and routes to a step that says what
-the agent handles. `ask:` and `language:` on a classify step are load errors; `extract`
+the result is the last case: an `unclear` case that asks for what is missing, kept apart from
+the off-topic case (an unsure message is usually vague, not off topic). `ask:` and `language:` on a classify step are load errors; `extract`
 keeps both. A `mock.confidence` list is read one per run of the step, like `sequences`.
 This replaces D-69's classify ask. The owner decided (2026-12-19).
