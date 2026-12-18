@@ -17,11 +17,11 @@ expect:
     - { key: topic, to: customer, question: { contains: Which of these fits best? } }
 then:
   - people:
-      topic: damaged
+      topic: never_arrived
     expect:
       status: paused
       pending:
-        - { key: approval, to: bill_leader, question: { contains: "Problem: damaged." } }
+        - { key: approval, to: bill_leader, question: { contains: "(delivered)? Problem: never arrived." } }
   - people:
       approval: approve
     expect:

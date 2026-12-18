@@ -49,7 +49,7 @@ steps:
 
   approval:
     ask: bill_leader
-    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ $topic }}. The customer wrote: {{ $input }}"
+    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ $topic | replace('_', ' ') }}."
     choices: Decision
     next:
       approve: refund
