@@ -25,7 +25,7 @@ support.handler("log_conversation", async (input, state) => ({ logged: await log
 // Answer the questions put to `customer` (a person in the `ask:` block) in code, or defer them.
 support.person("customer", async (req) => { await chat.send(req); return Defer; });
 
-// A run takes text (`$input`) and the app's facts (`$context`).
+// A run takes text (`$run.input`, the first step's `$input`) and the app's facts (`$context`).
 const result = await support.run("I was charged twice", { context: { customer_id: "c1" } });
 if (result.status === "paused") {
   // `pending[0].to` says who is asked; answer by the ask's key.

@@ -20,7 +20,7 @@ pub fn agent_summary(p: &Program) -> Value {
 
 /// `GET /v1/agents/{agent}`: the summary, plus what a client needs to drive the agent.
 ///
-/// * `input_schema`: a run's input is always text (`$input`); facts the app knows go in
+/// * `input_schema`: a run's input is always text (`$run.input`); facts the app knows go in
 ///   the run request's `context` (`$context`). The output is the last step's result,
 ///   any JSON, so there is no output schema.
 /// * `can_pause`, and `asks`: every ask by id (the step name; `<step>.<path>` for an
@@ -31,7 +31,7 @@ pub fn agent_summary(p: &Program) -> Value {
 /// * `requires`: what the server's `provide:` block supplies for this agent.
 pub fn agent_description(p: &Program) -> Value {
     let mut v = agent_summary(p);
-    v["input_schema"] = json!({"type": "string", "description": "The run's input text ($input)."});
+    v["input_schema"] = json!({"type": "string", "description": "The run's input text ($run.input)."});
     v["can_pause"] = json!(p.can_pause());
     let mut asks = Map::new();
     for (id, d) in &p.asks {
@@ -250,7 +250,7 @@ pub fn openapi(version: &str, agents: &[String]) -> Value {
                         "tools": {"type": "array", "items": {"type": "string"}}, "handlers": {"type": "array", "items": {"type": "string"}},
                         "people": {"type": "array", "items": {"type": "string"}}}}}}]},
                 "StartRun": {"type": "object", "additionalProperties": false, "properties": {
-                    "input": {"type": "string", "description": "The run's input text ($input). Default: empty."},
+                    "input": {"type": "string", "description": "The run's input text ($run.input). Default: empty."},
                     "context": {"type": "object", "description": "Facts the caller knows ($context). With `context_from_token`, the caller's JWT claims replace those keys."}}},
                 "Resume": {"type": "object", "additionalProperties": false, "required": ["answers"],
                     "properties": {"answers": {"type": "object", "description": "Answers by the pending request's `key`."}}},

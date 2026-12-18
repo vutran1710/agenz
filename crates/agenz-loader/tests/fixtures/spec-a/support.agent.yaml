@@ -3,7 +3,9 @@ name: support                      # required — lowercase, letters/digits/dash
 version: 1.0.0                     # optional — YOUR agent's version (semver)
 description: Answers customer support questions   # optional
 
-# Input: always one piece of text, $input. App-known facts: $context.<key>.
+# Input: one piece of text. Each step receives $input: the text for the first
+# step, otherwise what the step before passed on; $run.input is the text anywhere.
+# App-known facts: $context.<key>.
 # Output: whatever the last step that ran produced (see `done`).
 
 prompts: ./prompts                 # optional — a folder; default ./prompts if it exists

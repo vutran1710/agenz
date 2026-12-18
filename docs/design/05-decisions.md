@@ -525,3 +525,22 @@ the result is the last case: an `unclear` case that asks for what is missing, ke
 the off-topic case (an unsure message is usually vague, not off topic). `ask:` and `language:` on a classify step are load errors; `extract`
 keeps both. A `mock.confidence` list is read one per run of the step, like `sequences`.
 This replaces D-69's classify ask. The owner decided (2026-12-19).
+
+**D-72. Steps form a pipeline (0.2.1).** Each step receives one value, `$input`: the
+run's text for the first step, otherwise what the step before it passed on; the run's text
+is `$run.input` anywhere. Deciders (routing steps, `classify`, `guard`) and `say` pass
+their input through; an `ask` passes on the answer (an own-words answer as its text);
+every other step passes on its result. A ready-made step's `from:` and a tool's missing
+`with:` default to `$input`, and `reply` takes `from:`. A join reads no `$input`
+(`JoinInput`). So a clarify step loops straight back to `classify` with the person's
+answer, with no second classify step or `first_of`. Agents in the repo that read the
+text after their first step now read `$run.input`; there is no migration tool. The owner
+decided (2026-12-19: "output of prev step become input of next step").
+
+**D-73. `say:` tells a person something (0.2.1).** The counterpart of `ask:`: `say:
+<person>` with a `message:` template, never waiting. Its result is the message; it passes
+on its input. Delivery is a `said` event, then the person's channel (`http` POST, a
+plugin's optional `say`); `pause`, `{}`, `cli` and `user` get the event only; mocked runs
+reach no channel. AG-UI gets a `CUSTOM` event, not assistant text, because the person told
+may not be the one watching. The owner asked for telling a specific role, not a question,
+and left the name to us (2026-12-19).

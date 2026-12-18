@@ -349,7 +349,7 @@ class StateView(Mapping[str, Any]):
 
     @property
     def input(self) -> str:
-        """The run's input text (`$input`)."""
+        """The run's input text: what the user typed (`$run.input`)."""
         return self._input
 
     @property

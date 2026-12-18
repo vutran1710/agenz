@@ -1,4 +1,4 @@
-Write a report on: {{ $input }}
+Write a report on: {{ $run.input }}
 
 Findings:
 {% for f in $findings %}- {{ f.question }}: {{ f.answer }} (sources: {{ f.urls }})

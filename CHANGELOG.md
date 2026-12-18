@@ -5,6 +5,25 @@ the Python package, the npm packages and the Rust crates share one version.
 
 ## Unreleased
 
+- **Steps form a pipeline.** Each step receives one value, `$input`: what the user typed for
+  the first step, otherwise what the step before it passed on. What the user typed is
+  `$run.input` anywhere. A step that only decides (a routing step, `classify`, `guard`)
+  passes its input through, so the step after a guard works on the message; an `ask`
+  passes on the answer (an answer in the person's own words as plain text); every other
+  step passes on its result. `$input` is typed per step, so `$input.order_id` after an
+  `extract` is checked at load.
+  - **Upgrading:** a step that is not first and means what the user typed must now say
+    `$run.input` (in its prompt, `with:`, question or prompt file), and a ready-made step
+    there needs `from: $run.input`. `agenz validate` catches the cases where the types
+    differ; read the others.
+  - A `tool` step with no `with:` sends `$input` when the tool declares `input:`.
+  - `type: reply` takes `from:` (default `$input`).
+  - A step where parallel branches meet cannot read `$input`: new load error `JoinInput`.
+- **`say:` tells a person something without waiting**: `say: <person>` and a `message:`
+  template. The result is the message; the step passes on what it received. The run's
+  stream gets a `said` event (AG-UI: a `CUSTOM` event `agenz.said`); `http` people get a
+  POST of `{"type": "say", ...}`; a channel plugin may implement `say(person, request)`
+  (Rust `HumanChannel::say`, Python and Node plugins). Mocked runs reach no channel.
 - **`type: classify` never asks.** Classification is the model's own decision: one model
   call, and below `min_confidence` the result is the last case. `ask:` and `language:` on a
   classify step are now load errors that say to remove them; `extract` keeps both. To

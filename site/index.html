@@ -113,7 +113,7 @@
   <span class="k">draft</span>:
     <span class="k">prompt</span>: |
 <span class="s">      Order {{ $context.order_id }} is {{ $order.status }} ({{ $order.amount }} USD).
-      The customer writes: {{ $input }}
+      The customer writes: {{ $run.input }}
       Draft a short, polite reply.</span>
 
   <span class="k">decide</span>:

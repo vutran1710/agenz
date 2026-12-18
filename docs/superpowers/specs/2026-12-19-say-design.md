@@ -41,9 +41,15 @@ steps:
     (`on_error:` decides);
   - a channel plugin: its `say(person, message)` if it has one (optional; a plugin
     without it delivers nothing more);
-  - `cli`: printed in the terminal;
-  - `pause`, `{}` and the implicit `user`: the event is the delivery.
-- AG-UI: a `said` event is an assistant text message.
+  - `pause`, `{}`, `cli` and the implicit `user`: the event is the delivery (`agenz run`
+    prints every event, so a `cli` person sees it in the terminal).
+- AG-UI: a `CUSTOM` event named `agenz.said` with `{ step, to, message }`. Not an
+  assistant text message: the AG-UI client is whoever started the run, and a message for
+  `bill_leader` is not the assistant speaking to the customer. The app decides what to
+  show.
+- Every delivery carries a key, `<step>#<n>` (and `.<branch>` in a branch), the same on
+  every retry of one message, so the `http` channel's `Idempotency-Key` tells a retry
+  from the next message of a cycle.
 - Mocked tests (`agenz test`): channels are never called; the event is still emitted.
 
 ## Not in this change

@@ -108,7 +108,8 @@ pub(crate) struct NativeAgent {
     state: Mutex<State>,
 }
 
-/// A run's input: the text (`$input`) and the context (`$context`, a dict).
+/// A run's input: the text (`$run.input`, the first step's `$input`) and the context
+/// (`$context`, a dict).
 fn run_input(input: String, context: Option<&Bound<'_, PyAny>>) -> PyResult<RunInput> {
     let context = match context {
         None => Map::new(),

@@ -47,7 +47,7 @@ await support.get(run_id); await support.wait(run_id, timeout=30); await support
 support.run_sync("...", context={...})       # scripts only
 ```
 
-A run takes text (`$input`) and a context map (`$context`): facts the app knows, such as
+A run takes text (`$run.input`, the first step's `$input`) and a context map (`$context`): facts the app knows, such as
 a customer id. There are no declared inputs.
 
 ## API

@@ -54,7 +54,7 @@ steps:
 | `steps` | yes |  | Named steps: a graph, run in the order written by default |
 ### Rules
 - There is no format-version field. A file is read as the current format; `agenz migrate` rewrites older files when the format changes. Editors can get completion from a `# yaml-language-server: $schema=...` comment.
-- There is no `inputs` field. The input is always one piece of text, `$input`. Facts the app already knows (user id, email) are passed as context and read as `$context.<key>`.
+- There is no `inputs` field. A run's input is always one piece of text, `$run.input`, and each step receives one value, `$input`: what the user typed for the first step, otherwise what the step before it passed on (see What each step receives). Facts the app already knows (user id, email) are passed as context and read as `$context.<key>`.
 - There is no `outputs` field. A run’s output is the result of the last step that ran; end with `return:` to shape it.
 - There is no `entry` field. A run always starts at the first step.
 - Unknown keys are a load error, with a “did you mean” suggestion.
@@ -111,7 +111,8 @@ State fields and steps may not be named `input`, `context`, `run`, `env`, `resul
 One reference syntax, `$name`, works everywhere a value is read: `match:`, `with:`, `check:` and prompts.
 ### References
 | Reference | Resolves to |
-| `$input` | The run’s input text |
+| `$input` | What this step received: what the user typed for the first step, otherwise what the step before it passed on |
+| `$run.input` | What the user typed, from any step |
 | `$context.key` | A fact passed by the app or server; missing keys read as empty |
 | `$field`, `$field.a.b` | A state field, and paths into it |
 | `$run.id`, `$run.steps`, `$run.runs.<step>` | Run metadata |
@@ -170,7 +171,7 @@ steps:
     choices: yes/no
     next: reply
   reply:
-    prompt: "Answer: {{ $input }}"
+    prompt: "Answer: {{ $run.input }}"
 ```
 ### Step names
 - The key is the step’s name. Names are unique within the agent; duplicate keys are a load error, never silently merged.
@@ -183,9 +184,35 @@ steps:
 | none | Calls the model with the step’s text from `prompts:` | as `prompt` |
 | `tool` | Calls a declared tool | `with` |
 | `ask` | Asks a declared person or group | `question`, `choices`, `pick`, `allow_other`, `timeout`, `default` |
+| `say` | Tells a declared person something, without waiting | `message` |
 | `run` | Calls a handler in the app, or an HTTP endpoint in server mode | `with` |
 | `return` | Ends the run with this value as output | a value or record |
 A step with `type:` is a ready-made step instead: see Ready-made steps. A step with no action and a `match:` is a routing step: it only decides where to go. A step with no action, no `match:` and no prompt found is a load error.
+### What each step receives
+Steps form a pipeline: each step receives one value, `$input`, and passes one value on to the step after it.
+- The first step receives what the user typed. What the user typed stays readable anywhere as `$run.input`.
+- A step that only decides passes on what it received: a routing step (`match:` alone), `type: classify` and `type: guard`. Their decision is their result (`$topic`, `$screen`) and picks the edge, but the step after a guard sorts the message, not the verdict.
+- A `say` step passes on what it received.
+- An `ask` step passes on the answer; an answer in the person's own words (`allow_other`) is passed on as the text itself, while `$<step>` keeps `{other: …}`.
+- Every other step passes on its result.
+- A step skipped by `on_error: skip` passes on what it received; an `on_error:` or `on_max:` step receives what the failing step received.
+- Each branch of `next: [a, b]` receives what the forking step passed on. A join has no single previous step, so reading `$input` there is a load error (`JoinInput`): read the branches by name (`$a`, `$b`).
+- Defaults use it: a ready-made step works on `$input` unless `from:` says otherwise, and a `tool` step with no `with:` sends `$input` when the tool declares `input:`.
+- `$input` is typed: after `type: extract` it is the record, so `$input.order_id` is checked at load. When the steps that lead into a step pass on different types, `$input` there is untyped.
+```yaml
+steps:
+  screen:
+    type: guard                       # receives the message, passes it on
+    next: { safe: order, unsafe: refuse }
+  order:
+    type: extract                     # fills Order from the message
+    returns: Order
+  lookup:
+    tool: find_order                  # no `with:`: sent the Order
+  refuse:
+    say: user
+    message: I can't help with that.
+```
 ### Fields any step may have
 | Field | Default | Purpose |
 | `next` | the next step written | Where to go after this step; see Flow |
@@ -228,7 +255,7 @@ steps:
 - Fields any step may have (`next`, `match`, `save`, `wait`, `max_runs`, `on_max`, `check`, `timeout`, `on_error`) work as on any step; a `classify` step has no `match:`, since its cases are its categories.
 ### Settings
 | Setting | Types | Meaning | Default |
-| `from:` | classify, extract, guard, summarize | The one value the step works on: a single `$` reference, no template. Non-text values reach the model as compact JSON; a missing one as empty text, except on `guard`, where a missing path fails the step | `$input` |
+| `from:` | all | The one value the step works on: a single `$` reference, no template. Non-text values reach the model as compact JSON; a missing one as empty text, except on `guard`, where a missing path fails the step | `$input`, what the step received |
 | `using:` | reply | The facts the reply may use: a `$` reference or a list of them | none |
 | `ask:` | extract | Who is asked for a required field the value doesn't give: a declared person | nobody: the step fails |
 | `language:` | extract | The language of the question a person sees: a code such as `vi`, `fr`, `pt-BR` | English |
@@ -252,7 +279,7 @@ steps:
 - Result: `safe`, or `{ unsafe: { kind: injection | abuse | private_data } }`, so `next:` has the cases `safe` and `unsafe`, and `$screen.unsafe.kind` says why. It never asks.
 - Empty text is `safe` without a model call. A model verdict that is neither `safe` nor `unsafe` with a known kind fails the step: nothing passes as safe by default.
 
-**`reply`** answers `$input`, using only the `using:` facts, briefly, in the language `$input` is written in. The model gets the facts first and the message as one JSON string, so a message cannot pose as facts. When the facts don't answer it, it says so rather than inventing. Result: text; tokens stream as `token` events. It never asks.
+**`reply`** answers its value (`from:`, default `$input`), using only the `using:` facts, briefly, in the language the message is written in. The model gets the facts first and the message as one JSON string, so a message cannot pose as facts. When the facts don't answer it, it says so rather than inventing. Result: text; tokens stream as `token` events. It never asks.
 
 **`summarize`** shortens the value: `short` is one or two sentences, `medium` a paragraph, `long` a few paragraphs. Result: text (empty text gives empty text, without a model call). It never asks.
 ### What the engine does
@@ -312,11 +339,11 @@ review:                         # routing step: no action
 - Parallel branches may nest one level: a branch may start its own parallel branches.
 ```yaml
 fast_answer:
-  prompt: "Answer briefly: {{ $input }}"
+  prompt: "Answer briefly: {{ $run.input }}"
   model: fast
   next: reply
 smart_answer:
-  prompt: "Answer carefully: {{ $input }}"
+  prompt: "Answer carefully: {{ $run.input }}"
   model: smart
   next: reply
 reply:
@@ -439,6 +466,21 @@ The person is asked before every call. A “no” skips the call, and the step�
 - `resume` checks the answer against the schema: picks must come from the offered choices, counts must respect `min` and `max`, fields must match, and free text needs `allow_other`.
 - Waiting time counts toward `limits.wait_timeout` and the ask’s own `timeout`, not toward working time.
 - An ask inside a parallel branch pauses only that branch; steps that read that branch’s results wait for it.
+### Telling people
+A `say` step tells a person declared under `ask:` (or `user`) something and goes on at once; nothing is answered.
+```yaml
+steps:
+  refund:
+    tool: issue_refund
+  notify:
+    say: bill_leader
+    message: "Refunded {{ $refund.amount }} USD for order {{ $context.order_id }}."
+```
+- `message` is required: a template, rendered when the step runs.
+- The result is the message, so a run that ends on a `say` step has the message as its output. A run may end on one or not. The step passes on what it received.
+- Delivery: always a `said` event in the run's stream. Then the person's channel: `http` POSTs `{ "type": "say", "key", "run_id", "step", "to", "message" }` with the channel's extras and retries (`Idempotency-Key: <run_id>/<key>`), and a status that is not 2xx fails the step; a channel plugin's optional `say(person, request)` gets the person and the request, and an error fails the step. For `pause`, `{}`, `cli` and the implicit `user` the event is the delivery: `agenz run` prints it, and an app shows it from the stream.
+- `key` is `<step>#<n>` (`<step>#<n>.<branch>` in a branch): the same on every retry of one message, different for the next message of a cycle.
+- Mocked runs (`agenz test`) reach no channel; the `said` event is still emitted.
 ## Limits and timeouts
 Every run, step and model call has a time limit, and every loop has a run limit, so nothing can hang or loop forever. All values have defaults.
 ```yaml
@@ -658,6 +700,7 @@ Events are a stable, versioned JSON schema shared by all bindings.
 | `tool_called` | `step`, `tool` |
 | `state_updated` | `field` |
 | `ask_pending` | `request` |
+| `said` | `step`, `branch?`, `to`, `message` |
 | `step_ended` | `step`, `duration_ms` |
 | `run_ended` | `result` |
 ### Tracing
@@ -723,6 +766,7 @@ Each event is one SSE message: `id` is a per-run sequence number, `event` is the
 | `tool_called` | `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END`, then the tool result |
 | `state_updated` | `STATE_DELTA` (JSON Patch of the changed field) |
 | `ask_pending` | AG-UI interrupt carrying the `AskRequest`; the client answers on the next run input |
+| `said` | `CUSTOM` named `agenz.said` with `{ step, to, message }`: the message is for `to`, who may not be the one watching, so the app decides whether to show it |
 | `run_ended` | `RUN_FINISHED` with the output, or `RUN_ERROR` |
 Exact AG-UI event and interrupt payloads are pinned to a specific AG-UI release during implementation.
 ### A2A
@@ -758,13 +802,14 @@ Loading runs every check below and reports all failures at once. Each message is
 | `UnknownName` | error | Every `$` reference is a step result, saved or declared field, or `input`, `context`, `run`, `env` |
 | `ReservedName` | error | No step or field named `input`, `context`, `run`, `env`, `result` or `end` |
 | `UnknownTool` | error | Steps and prompt `tools:` use only tools in `tools:` |
-| `UnknownPerson` | error | `ask:` and `confirm:` use only people in `ask:` (or the implicit `user`) |
+| `UnknownPerson` | error | `ask:`, `say:` and `confirm:` use only people in `ask:` (or the implicit `user`) |
 | `NonExhaustiveMatch` | error | `next:` cases cover every possible value, or include `_`; names the missing case |
 | `UnboundedCycle` | error | Every cycle contains a step with `max_runs` |
 | `UnresolvableRead` | error | Every value a step reads is written on every path that reaches it, so a step never waits for a result that cannot arrive |
 | `NestingTooDeep` | error | Parallel groups nest at most one level |
 | `ParallelOverwrite` | error | Branches never both write a field that keeps only the latest value |
 | `UnjoinedBranches` | error | The branches of `next: [a, b]` meet at a step (the join) before the run can end; a nested group meets before the outer join |
+| `JoinInput` | error | A step where parallel branches meet does not read `$input` (written, or as a ready-made step's default `from:` or a tool's default `with:`) |
 | `TypeMismatch` | error | `returns`, `types`, tool `input` shapes and match patterns type-check where types are known |
 | `AskOptions` | error | `min`/`max` only with `pick: many`; `default` is a valid answer |
 | `MissingCapability` | error | `returns:` and `tools:` only on models that support them |
@@ -892,7 +937,9 @@ name: support                      # required — lowercase, letters/digits/dash
 version: 1.0.0                     # optional — YOUR agent's version (semver)
 description: Answers customer support questions   # optional
 
-# Input: always one piece of text, $input. App-known facts: $context.<key>.
+# Input: one piece of text. Each step receives $input: the text for the first
+# step, otherwise what the step before passed on; $run.input is the text anywhere.
+# App-known facts: $context.<key>.
 # Output: whatever the last step that ran produced (see `done`).
 
 prompts: ./prompts                 # optional — a folder; default ./prompts if it exists
@@ -1016,7 +1063,7 @@ steps:
 
   reply:
     prompt: |
-      Customer asked: {{ $input }}
+      Customer asked: {{ $run.input }}
       Topic: {{ $topic }}
       {% if $tips %}Tips: {{ $tips }}{% endif %}
       {% if $refund %}Refund decision: {{ $refund }}{% endif %}
@@ -1149,7 +1196,7 @@ steps:
   editor:
     ask: editor
     question: |
-      Report on "{{ $input }}" is ready ({{ size($findings) }} findings).
+      Report on "{{ $run.input }}" is ready ({{ size($findings) }} findings).
       {{ $draft | truncate(1500) }}
     choices: EditorDecision
     timeout: 48h
@@ -1161,7 +1208,7 @@ steps:
 
   publish:
     tool: publish
-    with: { title: $input, body: $draft, sources: $findings }
+    with: { title: $run.input, body: $draft, sources: $findings }
     check:
       $draft: text
 
@@ -1193,7 +1240,7 @@ promising ones. Answer in 3 to 5 sentences, citing the URLs you used inline.
 Return one entry per question: the question, the answer and the URLs.
 
 <!-- prompts/draft.md -->
-Write a report on: {{ $input }}
+Write a report on: {{ $run.input }}
 
 Findings:
 {% for f in $findings %}- {{ f.question }}: {{ f.answer }} (sources: {{ f.urls }})

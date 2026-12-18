@@ -1,8 +1,10 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/vutran1710/agenz/main/crates/agenz/schema/agenz-v1.schema.json
 #
 # An Agenz agent. Run it:   agenz run <this file> "some text"
-# The input is one piece of text, $input. Facts your app already knows (a user id, an
-# email) come in as context: $context.<key>. The output is the last step's result.
+# The input is one piece of text. Each step receives $input: that text for the first
+# step, then whatever the step before it passed on ($run.input is the text anywhere).
+# Facts your app already knows (a user id, an email) come in as context:
+# $context.<key>. The output is the last step's result.
 
 name: hello                        # lowercase letters, digits and dashes
 # version: 0.1.0                   # your agent's own version (semver); shown in traces
@@ -44,5 +46,5 @@ steps:                             # named steps, run in the order written
     prompt: "Say hi to {{ $input }} in one short sentence."
   # summary:                       # a ready-made step: Agenz writes its prompt (agenz explain <file> summary)
   #   type: summarize              # also classify, extract, guard, reply
-  #   from: $greet                 # what it reads; default $input
+  #   from: $run.input             # what it reads; default $input, here the greeting
   #   length: short                # short (default), medium or long

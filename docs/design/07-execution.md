@@ -14,7 +14,8 @@ Names an expression or template can read:
 
 | Name | Value |
 | --- | --- |
-| `$input` | The run's input text |
+| `$input` | What this step received (below) |
+| `$run.input` | The run's input text, what the user typed |
 | `$context.k` | `context["k"]`; a missing key reads as null |
 | `$field`, `$field.a.b` | A state field as this thread sees it; an unset field reads as null, a missing path is a step error (below) |
 | `$run.id`, `$run.steps`, `$run.runs.<step>` | Run id, step runs so far, runs of one step |
@@ -28,6 +29,17 @@ Three things never fail: `has(...)` (false), `first_of(...)` (skips it), and a c
 that was not picked (`$refund.partial` is false/null). In `check:` a missing value fails
 the check (kind `check`). In templates, printing a missing path is the same step error,
 while testing one in `{% if %}` is false; an unset field prints as empty text.
+
+**What a step receives (D-72).** Each thread carries `input`, the value its next step
+receives (`Thread.input`, kept in checkpoints, so a resumed step receives the same
+value). The main thread starts with the run's text. When a step completes, the thread's
+`input` becomes what that step passes on: its input for a routing step, `classify`,
+`guard` and `say`; the text for an own-words answer (`{"other": "..."}`) to an `ask`
+with `allow_other`; its result for every other step. `on_error: skip` and an
+`on_error:`/`on_max:` target keep the step's input. A fork hands its output to every
+branch; a join reads no `$input` (`JoinInput`, checked at load). The loader types
+`$input` per step from the steps that lead into it (`flow_in.rs`): the type they pass on
+when they agree, otherwise untyped.
 
 A choice value is `"approve"` (a choice without fields) or `{"partial": {"amount": 40}}`.
 `$refund.partial` is the choice's fields when that choice was picked (`true` for a
