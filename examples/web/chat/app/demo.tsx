@@ -46,21 +46,18 @@ function Choices({ ask, onAnswer }: { ask: AskRequest; onAnswer?: Answer }) {
   );
 }
 
-/** The agent's side of the chat: working, a question, or how the run ended. */
-function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) {
+/** The agent's side of the chat: working, waiting for the bill leader, or how the run ended. */
+function Reply({ events }: { events: RunEvent[] }) {
   const r = endOf(events);
   const step = events.findLast((e) => e.type === "step_started")?.step;
   const ask = r?.status === "paused" ? r.pending[0] : undefined;
-  const inChat = ask?.to === "customer"; // anyone else answers in their own tab, beside the trace
   const out = r?.output as { refund_id?: string; amount?: number; reject?: { reason: string } } | undefined;
   return (
     <div className="chat chat-start">
-      <div className="chat-header">{inChat ? `refund-desk asks the ${label(ask.to)}` : "refund-desk"}</div>
+      <div className="chat-header">refund-desk</div>
       <div className={`chat-bubble ${r?.status === "failed" ? "chat-bubble-error" : ""}`}>
         {!r && <><span className="loading loading-dots loading-xs align-middle" /> {step}</>}
-        {ask && !inChat && <>Waiting for the {label(ask.to)} to decide.</>}
-        {inChat && <>{ask.question}<Choices ask={ask} onAnswer={onAnswer} /></>}
-        {inChat && ask.allowOther && onAnswer && <p className="mt-2 text-xs opacity-60">Or answer below, in your own words.</p>}
+        {ask && <>Waiting for the {label(ask.to)} to decide.</>}
         {out?.refund_id && <>Refunded {out.amount} USD. Reference {out.refund_id}.</>}
         {out?.reject && <>No refund: {out.reject.reason}</>}
         {typeof r?.output === "string" && r.output}
@@ -122,15 +119,14 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
   const waiting = endOf(run)?.status === "paused" ? endOf(run)!.pending[0] : undefined;
 
   // The bill leader answers in their own tab beside the trace, not in the customer's chat.
-  const decide = waiting && waiting.to !== "customer" ? waiting : undefined;
   const inbox: Inbox = {
     name: "bill_leader",
-    waiting: decide?.askId,
-    body: decide ? (
+    waiting: waiting?.askId,
+    body: waiting ? (
       <div className="p-2">
         <p className="text-sm font-semibold text-primary">refund-desk asks</p>
-        <p className="mt-1 text-lg leading-snug">{decide.question}</p>
-        <Choices ask={decide} onAnswer={ready ? answer : undefined} />
+        <p className="mt-1 text-lg leading-snug">{waiting.question}</p>
+        <Choices ask={waiting} onAnswer={ready ? answer : undefined} />
       </div>
     ) : (
       <p className="p-2 opacity-60">No question for the bill leader right now.</p>
@@ -143,10 +139,8 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
   }, [messages]);
 
   const submit = (text: string) => {
-    if (!text.trim() || !ready) return;
-    // While the customer is asked something, the chat box answers it in free text.
-    if (waiting?.to === "customer") answer(waiting, { other: text.trim() }, text.trim());
-    else void send(text.trim());
+    if (!text.trim() || !ready || waiting) return;
+    void send(text.trim());
     setInput("");
   };
 
@@ -173,7 +167,7 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
               ))}
             </div>
           )}
-          {messages.map((m, i) =>
+          {messages.map((m) =>
             m.role === "user" ? (
               <div key={m.id} className="chat chat-end">
                 <div className="chat-header">{label(m.metadata?.as ?? "customer")}</div>
@@ -182,7 +176,7 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
                 </div>
               </div>
             ) : (
-              <Reply key={m.id} events={eventsOf(m)} onAnswer={i === messages.length - 1 && ready ? answer : undefined} />
+              <Reply key={m.id} events={eventsOf(m)} />
             ),
           )}
           {error && <div className="alert alert-error mt-2">{error.message}</div>}
@@ -195,17 +189,16 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
           </select>
           <input
             className="input join-item flex-1 bg-base-200"
-            disabled={!ready || waiting?.to === "bill_leader"}
+            disabled={!ready || !!waiting}
             placeholder={
               keyState !== "valid" ? "Add a valid OpenRouter key to start"
-              : waiting?.to === "bill_leader" ? "Waiting for the bill leader"
-              : waiting ? "Answer the question above"
+              : waiting ? "Waiting for the bill leader"
               : "Write as the customer"
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
-          <button className="btn btn-primary join-item" disabled={!ready || !input.trim() || waiting?.to === "bill_leader"}>Send</button>
+          <button className="btn btn-primary join-item" disabled={!ready || !input.trim() || !!waiting}>Send</button>
         </form>
       </section>
 

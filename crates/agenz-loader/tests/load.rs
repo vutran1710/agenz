@@ -164,42 +164,24 @@ fn prompts_folder(
     }
 }
 
-/// A `type: classify` step: categories in order, `min_confidence` (default 0.6), and
-/// with `ask:` a fixed question that quotes the value and offers every category.
+/// A `type: classify` step: categories in order, `min_confidence` (default 0.6), and no
+/// ask: classify never asks.
 #[rstest]
-#[case::with_ask("ready-classify.agent.yaml", &["charged_twice", "never_arrived", "damaged", "off_topic"], 0.6, Some("customer"))]
-#[case::bare("ready-classify-bare.agent.yaml", &["billing", "other"], 0.6, None)]
-fn ready_classify_steps(
-    #[case] file: &str,
-    #[case] categories: &[&str],
-    #[case] min_confidence: f64,
-    #[case] person: Option<&str>,
-) {
+#[case::cases_with_to("ready-classify.agent.yaml", &["charged_twice", "never_arrived", "damaged", "off_topic"], 0.6)]
+#[case::bare("ready-classify-bare.agent.yaml", &["billing", "other"], 0.6)]
+fn ready_classify_steps(#[case] file: &str, #[case] categories: &[&str], #[case] min_confidence: f64) {
     let l = common::load_file(&common::fixtures().join("valid").join(file))
         .unwrap_or_else(|e| panic!("{}", common::show(&e.diagnostics)));
     let p = &l.program;
     let agenz_model::Action::Ready(r) = &p.steps[&StepId::new("topic")].action else { panic!("topic is ready-made") };
-    let agenz_model::Ready::Classify { categories: got, min_confidence: mc, ask, language } = &r.kind else {
+    let agenz_model::Ready::Classify { categories: got, min_confidence: mc } = &r.kind else {
         panic!("topic is a classify step")
     };
     assert_eq!(got, categories);
     assert_eq!(*mc, min_confidence);
-    assert_eq!(*language, None);
     let ValueExpr::Expr(from) = &r.from else { panic!("from is an expression") };
     assert_eq!(from.src, "$input");
-    match person {
-        None => assert!(ask.is_none() && p.asks.is_empty()),
-        Some(person) => {
-            let id = ask.as_ref().expect("an ask");
-            assert_eq!(id.as_str(), "topic");
-            let a = &p.asks[id];
-            assert_eq!(a.site, AskSite::Ready);
-            assert_eq!(a.people, [person]);
-            assert_eq!(a.question.src, "Which of these fits best?\n\n{{ $input }}");
-            assert_eq!(a.choices, agenz_model::ChoiceSource::Type { name: "topic.categories".into() });
-            assert!(a.allow_other);
-        }
-    }
+    assert!(p.asks.is_empty());
 }
 
 /// `type: guard`: its result is `guard.verdict`, `safe` or `unsafe { kind }`.

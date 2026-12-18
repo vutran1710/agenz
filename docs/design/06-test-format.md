@@ -21,7 +21,7 @@ mock:
   sequences:                             # step -> answers for successive runs of the step (last repeats)
     review: [{ ok: false, notes: "a" }, { ok: true, notes: "b" }]
   confidence:                            # classify step -> confidence of the mocked category (default 1.0):
-    topic: [0.4, 0.9]                    # one value, or one per model call (the last repeats)
+    topic: [0.4, 0.9]                    # one value, or one per run of the step (the last repeats)
   calls:                                 # prompt step -> tool calls the model makes before answering
     reply: [{ tool: lookup_invoice, input: { customer_id: c1 } }]
   tools:                                 # tool -> result (every call)
@@ -67,11 +67,10 @@ then:                                    # optional resume phases, in order
   step's categories, the ask's choices.
 * A ready-made step's mock is its model's answer: a category for `classify`, the record
   for `extract`, `safe` or `{ unsafe: { kind } }` for `guard`, text for `reply` and
-  `summarize`. Each model call is one lookup: an unsure classify that sorts a person's own
-  words calls twice, so `confidence: { topic: [0.4, 0.9] }` covers both. In a mocked test a
-  person's answer to an extract question is the field's value as given, and `language:`
-  is skipped (questions stay in English). Ask keys: `topic`, then `topic.2`;
-  `<step>.<field>`, then `<step>.<field>.2`.
+  `summarize`. A classify step makes one model call per run, so a `confidence:` list is
+  read one per run, like `sequences`. In a mocked test a person's answer to an extract
+  question is the field's value as given, and `language:` is skipped (questions stay in
+  English). Extract ask keys: `<step>.<field>`, then `<step>.<field>.2`.
 * `calls` makes the mocked model ask for those tool calls in its first round; the
   calls go through the tool's `confirm:` and its mock; then `steps` is the final answer.
 * Every ask is answered from `mock.people` by its key (see `07-execution.md`): an answer

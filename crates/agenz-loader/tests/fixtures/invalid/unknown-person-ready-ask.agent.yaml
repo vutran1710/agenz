@@ -1,14 +1,12 @@
-# expect: UnknownPerson @ steps.topic.ask
+# expect: UnknownPerson @ steps.order.ask
 name: t
 model: anthropic/claude-haiku-5-5
 ask:
   customer: pause
+types:
+  Order: { order_id: text }
 steps:
-  topic:
-    type: classify
+  order:
+    type: extract
+    returns: Order
     ask: custmer
-    next:
-      billing: a
-      other: a
-  a:
-    return: $topic

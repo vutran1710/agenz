@@ -1,16 +1,14 @@
 //! Ready-made steps (`type: classify`, ...): their keys, results and asks. They take
 //! data and settings only; their prompts are fixed inside Agenz (`agenz_model::ready`).
 
-use agenz_model::ready::{
-    CLASSIFY_QUESTION, DEFAULT_MIN_CONFIDENCE, GUARD_KIND_TYPE, GUARD_KINDS, GUARD_TYPE, field_question,
-};
+use agenz_model::ready::{DEFAULT_MIN_CONFIDENCE, GUARD_KIND_TYPE, GUARD_KINDS, GUARD_TYPE, field_question};
 use agenz_model::{
     Action, AskId, AskSite, ChoiceSource, DiagCode, Length, Need, Pick, Ready, ReadyAction, ReadyKind, RecordTy, SumTy,
     Ty, TypeDef, TypeTable, ValueExpr,
 };
 use indexmap::IndexMap;
 
-use super::{AskShape, Decls, Pass2, Shape, StepSrc, ask_types, categories_type, people_of};
+use super::{AskShape, Decls, Pass2, Shape, StepSrc, categories_type, people_of};
 use crate::diags::{Diags, join};
 use crate::types::type_word;
 use crate::util::{did_you_mean, get_f64, get_str, word};
@@ -19,7 +17,7 @@ use crate::yaml::Node;
 /// The settings each type takes, on top of the common step keys.
 pub(super) fn keys(kind: ReadyKind) -> &'static [&'static str] {
     match kind {
-        ReadyKind::Classify => &["type", "from", "ask", "model", "min_confidence", "language"],
+        ReadyKind::Classify => &["type", "from", "model", "min_confidence"],
         ReadyKind::Extract => &["type", "from", "ask", "model", "returns", "language"],
         ReadyKind::Guard => &["type", "from", "model"],
         ReadyKind::Reply => &["type", "using", "model"],
@@ -76,6 +74,10 @@ pub(super) fn check_keys(s: &StepSrc, kind: ReadyKind, all: &[&str], d: &mut Dia
             "from" if kind == ReadyKind::Reply => {
                 "a reply answers `$input`, so it takes no `from:`; give it facts in `using:`".to_string()
             }
+            "ask" | "language" if kind == ReadyKind::Classify => format!(
+                "a classify step never asks: the model decides, and below `min_confidence` the result is \
+                 the last case. Remove `{k}:`"
+            ),
             "match" if kind == ReadyKind::Classify => {
                 "a classify step's cases are its categories, so it takes no `match:`".to_string()
             }
@@ -95,24 +97,6 @@ pub(super) fn shape(out: &mut Shape, s: &StepSrc, kind: ReadyKind, dc: &Decls, d
         ReadyKind::Classify => {
             out.result_ty = Ty::Named(categories_type(&s.id));
             out.categories = categories(s, d);
-            let choice_ty = Ty::Named(categories_type(&s.id));
-            out.ask = person(s, dc, d).map(|people| {
-                let (answer_ty, result_ty) = ask_types(&choice_ty, Pick::One, true, &people, Need::Any);
-                AskShape {
-                    people,
-                    need: Need::Any,
-                    choices: ChoiceSource::Type { name: categories_type(&s.id) },
-                    pick: Pick::One,
-                    min: 1,
-                    max: None,
-                    allow_other: true,
-                    timeout: None,
-                    default: None,
-                    choice_ty,
-                    answer_ty,
-                    result_ty,
-                }
-            });
         }
         ReadyKind::Guard => out.result_ty = Ty::Named(GUARD_TYPE.into()),
         ReadyKind::Extract => {
@@ -362,19 +346,7 @@ pub(super) fn action(p: &mut Pass2, s: &StepSrc, shape: &Shape, kind: ReadyKind)
                 Some(c) => c,
                 None => DEFAULT_MIN_CONFIDENCE,
             };
-            let language = p.ready_language(n, path).ok()?;
-            let (_, src) = from.as_ref()?;
-            let ask = match shape.ask.clone() {
-                Some(a) => {
-                    let text = format!("{CLASSIFY_QUESTION}\n\n{{{{ {src} }}}}");
-                    let at = n.get("ask").unwrap_or(n);
-                    let q = p.template(&text, at, &join(path, "ask"), None)?;
-                    p.declare_ask(AskId::new(id), AskSite::Ready, a, q);
-                    Some(AskId::new(id))
-                }
-                None => None,
-            };
-            Ready::Classify { categories, min_confidence, ask, language }
+            Ready::Classify { categories, min_confidence }
         }
         ReadyKind::Guard => Ready::Guard,
         ReadyKind::Extract => {

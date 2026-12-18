@@ -1,0 +1,13 @@
+# A classify step in a cycle sorts again on each run, by the model alone.
+name: draft-check
+model: anthropic/claude-haiku-5-5
+
+steps:
+  review:
+    type: classify
+    max_runs: 3
+    next:
+      needs_work: review
+      ready: done
+  done:
+    return: $review

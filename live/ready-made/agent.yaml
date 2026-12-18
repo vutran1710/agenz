@@ -17,7 +17,7 @@ steps:
       classify: topic
       guard: screen
       extract: order
-      language: topic_vi
+      language: order_vi
       reply: answer
       summarize: summary
       _: end
@@ -39,16 +39,12 @@ steps:
     returns: OrderRef
     next: end
 
-  topic_vi:
-    type: classify
-    ask: customer
-    language: vi
-    min_confidence: 0.99                   # make "hmm" unsure, so the customer is asked
-    next:
-      charged_twice: end
-      never_arrived: end
-      damaged: end
-      off_topic: end
+  order_vi:
+    type: extract
+    returns: OrderRef
+    ask: customer                          # a missing order_id is asked for
+    language: vi                           # in Vietnamese
+    next: end
 
   answer:
     type: reply

@@ -1,11 +1,11 @@
-# Unsure, the customer is asked in Vietnamese, with Vietnamese labels.
+# The order id is missing: the customer is asked for it in Vietnamese.
 live: true
 agent: agent.yaml
-input: hmm
+input: Please refund my order.
 context: { job: language }
 expect:
   status: paused
   pending:
-    - key: topic_vi
+    - key: order_vi.order_id
+      to: customer
       question: { matches: "[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]" }
-      choices: { size: 4 }

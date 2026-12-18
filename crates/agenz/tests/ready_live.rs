@@ -158,18 +158,23 @@ async fn reply_message_cannot_forge_facts() {
 /// non-strict mock table): the question and labels reach the person translated.
 #[tokio::test]
 async fn language_translates_in_a_live_test() {
-    let steps = "steps:\n  topic:\n    type: classify\n    ask: customer\n    language: vi\n    next:\n      billing: end\n      other: end\n";
-    let replies = [
-        r#"{"class": "billing", "confidence": 0.2}"#,
-        r#"{"question": "Cái nào phù hợp nhất?", "labels": ["thanh toán", "khác"]}"#,
-    ];
+    let steps = "types:\n  Order: { order_id: text }\nsteps:\n  order:\n    type: extract\n    returns: Order\n    ask: customer\n    language: vi\n";
+    let replies = [r#"{"order_id": null}"#, r#"{"question": "Mã đơn hàng là gì?", "labels": []}"#];
     let t = Scripted::new(steps, &replies, true);
     let r = t.run("hmm", Value::Null).await;
     assert_eq!(r.status, RunStatus::Paused, "{r:?}");
-    let q = &r.pending[0];
-    assert!(q.question.starts_with("Cái nào phù hợp nhất?"), "{}", q.question);
-    let labels: Vec<&str> = q.choices.iter().map(|c| c.label.as_str()).collect();
-    assert_eq!(labels, ["thanh toán", "khác"]);
+    assert!(r.pending[0].question.starts_with("Mã đơn hàng là gì?"), "{}", r.pending[0].question);
+    assert_eq!(t.requests().len(), 2);
+}
+
+/// An unsure classify takes the last case after its one model call: nobody is asked.
+#[tokio::test]
+async fn unsure_classify_takes_the_last_case() {
+    let steps = "steps:\n  topic:\n    type: classify\n    next:\n      billing: end\n      other: end\n";
+    let t = Scripted::new(steps, &[r#"{"class": "billing", "confidence": 0.2}"#], false);
+    let r = t.run("hmm", Value::Null).await;
+    assert_eq!((r.status, r.output.clone()), (RunStatus::Completed, Some(json!("other"))), "{r:?}");
+    assert_eq!(t.requests().len(), 1);
 }
 
 /// Every `$ref` in a schema resolves at its root, and every object lists all its

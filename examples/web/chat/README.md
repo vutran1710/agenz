@@ -10,16 +10,16 @@ Agenz, and `agenz explain refund-desk.agent.yaml topic` prints them.
 | Step | Does |
 | --- | --- |
 | `screen` | `type: guard`: checks the free-text message is safe to act on; an attempt to change the agent's rules goes to `refuse` |
-| `topic` | `type: classify`: sorts the message into charged twice, never arrived, damaged, or off topic. When unsure it asks the **customer** to pick; their own words are sorted again |
+| `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, or off topic. It never asks: when unsure, the result is off topic, the last case |
 | `order` | `lookup_order`, a tool provided in code by `app/api/chat/route.ts` |
 | `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason |
 | `refund` | `issue_refund`, a tool the agent file runs itself (an inline `node -e` command) |
 | `refuse` | Ends the run with a clear refusal: the desk only handles refunds |
 
-`tests/` holds mocked runs of the agent (`agenz test tests`): off topic, unsure then a
-pick, and an injection.
+`tests/` holds mocked runs of the agent (`agenz test tests`): off topic, unsure, an
+injection, and a refund the bill leader approves.
 
-Each question pauses the run until it is answered in the chat. The right column draws
+The bill leader's question pauses the run until they answer it in their tab. The right column draws
 the agent's graph from the file: the step running is red, a step waiting for a person
 is pale red, and the edges the run took turn black. Below it are the file itself, with
 the same step lit, and the run's raw events.

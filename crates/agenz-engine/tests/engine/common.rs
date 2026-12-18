@@ -682,8 +682,6 @@ impl Agent {
                     kind: Ready::Classify {
                         categories: categories.clone(),
                         min_confidence: min_confidence.unwrap_or(0.0),
-                        ask: None,
-                        language: None,
                     },
                     from: value(&mut c, &env, v, &expr, &template),
                     model: "default".into(),

@@ -172,9 +172,9 @@ fn support_declarations(support: Loaded) {
 fn support_steps(support: Loaded) {
     // Classify: a ready-made step; the categories are the case names, in order.
     let Action::Ready(r) = &step(&support, "topic").action else { panic!("topic is a ready-made step") };
-    let Ready::Classify { categories, min_confidence, ask, .. } = &r.kind else { panic!("topic is classify") };
+    let Ready::Classify { categories, min_confidence } = &r.kind else { panic!("topic is classify") };
     assert_eq!(categories, &["billing", "tech", "other"]);
-    assert_eq!((*min_confidence, ask), (0.7, &None));
+    assert_eq!(*min_confidence, 0.7);
     let ValueExpr::Expr(from) = &r.from else { panic!("from is an expression") };
     assert_eq!(from.src, "$input");
     assert_eq!(r.model, "default");

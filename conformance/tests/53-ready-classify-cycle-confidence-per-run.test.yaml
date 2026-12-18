@@ -1,0 +1,15 @@
+# A list of confidences is read one per run of the step, like `sequences`: the first run
+# is confident (needs_work, so it runs again); the second is unsure, so the result is
+# the last case, ready.
+agent: ../agents/53-ready-classify-cycle.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: draft one
+mock:
+  sequences:
+    review: [needs_work, needs_work]
+  confidence:
+    review: [0.9, 0.3]
+expect:
+  status: completed
+  runs: { review: 2 }
+  output: ready

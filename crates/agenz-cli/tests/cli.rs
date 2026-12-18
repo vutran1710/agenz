@@ -401,7 +401,7 @@ fn terminal_shows_the_question(#[case] to: &str, #[case] kind: AskKind, #[case] 
 }
 
 /// A small agent with ready-made and plain steps, for `agenz explain`.
-const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nask:\n  customer: pause\nsteps:\n  topic:\n    type: classify\n    ask: customer\n    next:\n      refund: notes\n      other: notes\n  notes:\n    type: summarize\n    length: medium\n    next: answer\n  answer:\n    prompt: \"Answer: {{ $input }}\"\n";
+const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nsteps:\n  topic:\n    type: classify\n    next:\n      refund: notes\n      other: notes\n  notes:\n    type: summarize\n    length: medium\n    next: answer\n  answer:\n    prompt: \"Answer: {{ $input }}\"\n";
 
 /// `agenz explain <file> <step>`: a ready-made step shows its settings (defaults
 /// marked), its fixed prompt and each ask's question; a plain step its kind; an
@@ -411,8 +411,7 @@ const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nask:\n
     "step topic: type classify",
     "min_confidence: (default) 0.6",
     "from: (default) $input",
-    "asks customer:",
-    "Which of these fits best?",
+    "when unsure: the last case, other (classify never asks)",
     agenz::model::ready::system_prompt(agenz::model::ReadyKind::Classify),
 ])]
 #[case::explain_ready_summarize_fills_length("notes", 0, &["step notes: type summarize", "length: medium", "one paragraph"])]

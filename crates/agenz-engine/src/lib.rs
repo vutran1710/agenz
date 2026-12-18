@@ -64,7 +64,7 @@ pub struct MockReply {
     /// with that message.
     pub value: Result<Value, String>,
     /// Confidence of a mocked category, per model call in the step run (the last
-    /// repeats; empty: 1.0).
+    /// repeats; empty: 1.0). A classify step makes one call per run.
     pub confidence: Vec<f64>,
     /// Simulated latency, counted toward the step timeout.
     pub delay: Option<Duration>,

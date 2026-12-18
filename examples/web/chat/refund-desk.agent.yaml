@@ -22,8 +22,7 @@ tools:
     input: RefundRequest
     command: [node, -e, "process.stdin.on('data', (d) => console.log(JSON.stringify({ refund_id: 'RF-' + Date.now(), ...JSON.parse(d) })))"]
 
-ask:                                       # the run pauses until the chat answers
-  customer: pause
+ask:                                       # the run pauses until the bill leader answers
   bill_leader: pause
 
 steps:
@@ -33,9 +32,8 @@ steps:
       safe: topic
       unsafe: refuse
 
-  topic:                                   # then sort it; when unsure, the customer picks
+  topic:                                   # then sort it; unsure counts as off_topic, the last case
     type: classify
-    ask: customer
     next:
       charged_twice: order
       never_arrived: order

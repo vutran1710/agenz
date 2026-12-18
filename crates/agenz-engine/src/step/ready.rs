@@ -3,13 +3,13 @@
 //! a resumed step repeats no model call. One model call is one mock lookup.
 
 use agenz_model::ready::{
-    CLASSIFY_QUESTION, EXTRACT_FIELD_PROMPT, GUARD_KINDS, GUARD_TYPE, MAX_ASKS, TRANSLATE_PROMPT, field_question,
-    length_words, system_prompt, words,
+    EXTRACT_FIELD_PROMPT, GUARD_KINDS, GUARD_TYPE, MAX_ASKS, TRANSLATE_PROMPT, field_question, length_words,
+    system_prompt,
 };
 use agenz_model::schema::{SchemaMode, schema_for};
 use agenz_model::{
-    AskDecl, AskId, AskKind, ChatRequest, ErrorKind, EvalError, Length, Message, Ready, ReadyAction, ReadyKind,
-    RecordTy, ResponseFormat, RunError, Ty, ValueExpr,
+    AskId, AskKind, ChatRequest, ErrorKind, EvalError, Length, Message, Ready, ReadyAction, ReadyKind, RecordTy,
+    ResponseFormat, RunError, Ty, ValueExpr,
 };
 use indexmap::IndexMap;
 use serde_json::Map;
@@ -69,10 +69,9 @@ impl StepRun {
             _ => self.ready_value(&ra.from, locals)?,
         };
         match &ra.kind {
-            Ready::Classify { categories, min_confidence, ask, language } => {
-                let decl = ask.as_ref().map(|a| self.decl(a)).transpose()?;
-                let c = Classify { categories, min: *min_confidence, decl, language: language.as_deref() };
-                self.ready_classify(ra, &c, &text(&value), locals).await
+            Ready::Classify { categories, min_confidence } => {
+                let c = Classify { categories, min: *min_confidence };
+                self.ready_classify(ra, &c, &text(&value)).await.map(Some)
             }
             Ready::Guard => self.ready_guard(ra, &text(&value)).await.map(Some),
             Ready::Reply { using } => self.ready_reply(ra, using, &text(&value), locals).await.map(Some),
@@ -182,53 +181,13 @@ impl StepRun {
         Ok((class, confidence))
     }
 
-    async fn ready_classify(
-        &self,
-        ra: &ReadyAction,
-        c: &Classify<'_>,
-        value: &str,
-        locals: &IndexMap<String, Value>,
-    ) -> Result<Option<Value>, RunError> {
-        let last = || Ok(Some(Value::String(c.categories.last().cloned().unwrap_or_default())));
+    /// The model's category; below `min_confidence`, the last case. It never asks.
+    async fn ready_classify(&self, ra: &ReadyAction, c: &Classify<'_>, value: &str) -> Result<Value, RunError> {
         let mut rp = self.ready_progress();
-        if rp.calls == 0 {
-            let (class, confidence) = self.sort(ra, &mut rp, c, value).await?;
-            self.keep(&rp);
-            if confidence >= c.min {
-                return Ok(Some(Value::String(class)));
-            }
-        }
-        let Some(decl) = c.decl else { return last() };
-        while rp.asks < MAX_ASKS {
-            if let Some(lang) = c.language
-                && rp.translated.is_none()
-            {
-                let labels = c.categories.iter().map(|n| words(n)).collect();
-                self.translate(ra, &mut rp, lang, CLASSIFY_QUESTION, labels).await;
-            }
-            let key = if rp.asks == 0 { self.step.id.to_string() } else { format!("{}.{}", self.step.id, rp.asks + 1) };
-            self.keep(&rp);
-            let Some(got) = self.ask(decl, &key, AskKind::Ask, locals).await? else { return Ok(None) };
-            match ask_result(decl, got) {
-                Value::String(pick) if c.categories.contains(&pick) => return Ok(Some(Value::String(pick))),
-                Value::Object(o) => {
-                    let own = o.get(agenz_model::ask::OTHER).and_then(Value::as_str).unwrap_or_default().to_string();
-                    let (class, confidence) = self.sort(ra, &mut rp, c, &own).await?;
-                    rp.asks += 1;
-                    self.keep(&rp);
-                    if confidence >= c.min {
-                        return Ok(Some(Value::String(class)));
-                    }
-                }
-                other => {
-                    return Err(RunError::new(
-                        ErrorKind::InvalidAnswer,
-                        format!("answer to `{key}`: {} is not a category", agenz_model::json::compact(&other)),
-                    ));
-                }
-            }
-        }
-        last()
+        let (class, confidence) = self.sort(ra, &mut rp, c, value).await?;
+        self.keep(&rp);
+        let class = if confidence >= c.min { class } else { c.categories.last().cloned().unwrap_or_default() };
+        Ok(Value::String(class))
     }
 
     /// With `language:`, the fixed question and labels in that language, kept in the
@@ -510,6 +469,4 @@ struct Extract<'a> {
 struct Classify<'a> {
     categories: &'a [String],
     min: f64,
-    decl: Option<&'a AskDecl>,
-    language: Option<&'a str>,
 }

@@ -30,19 +30,21 @@ pub struct MockCall {
     pub input: Value,
 }
 
-/// `mock.confidence` of one step: one value, or a list read per model call.
+/// `mock.confidence` of one classify step: one value, or a list read one per run of
+/// the step (the last repeats), like `sequences`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum Confidence {
     One(f64),
-    PerCall(Vec<f64>),
+    PerRun(Vec<f64>),
 }
 
 impl Confidence {
-    fn values(&self) -> Vec<f64> {
+    /// The confidence of the step's `run`-th run (1-based).
+    fn at(&self, run: u32) -> Option<f64> {
         match self {
-            Confidence::One(c) => vec![*c],
-            Confidence::PerCall(v) => v.clone(),
+            Confidence::One(c) => Some(*c),
+            Confidence::PerRun(v) => v.get(run.max(1) as usize - 1).or(v.last()).copied(),
         }
     }
 }
@@ -135,7 +137,7 @@ impl StepMocks for StepMockTable {
         }?;
         Some(MockReply {
             value: Ok(value),
-            confidence: m.confidence.get(step).map(Confidence::values).unwrap_or_default(),
+            confidence: m.confidence.get(step).and_then(|c| c.at(run)).into_iter().collect(),
             delay: m.delay(step),
             calls: m
                 .calls

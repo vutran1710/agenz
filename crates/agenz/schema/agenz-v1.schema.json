@@ -337,7 +337,7 @@
             },
             "ask": {
               "$ref": "#/$defs/names",
-              "description": "Who to ask: a person from `ask:` (or `user`), or a list with `need:`. On `type: classify` and `extract`, who is asked when unsure or a field is missing; without it nobody is."
+              "description": "Who to ask: a person from `ask:` (or `user`), or a list with `need:`. On `type: extract`, who is asked when a required field is missing; without it nobody is. `type: classify` never asks."
             },
             "run": {
               "type": "string",
@@ -401,12 +401,13 @@
             },
             "language": {
               "type": "string",
-              "description": "`type: classify` and `extract`: the language people are asked in, a code such as `vi`, `fr` or `pt-BR`; default English."
+              "description": "`type: extract`: the language people are asked in, a code such as `vi`, `fr` or `pt-BR`; default English."
             },
             "min_confidence": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "description": "`type: classify`: below this confidence the result is the last case; default 0.6."
             },
             "question": {
               "type": "string"
@@ -655,10 +656,8 @@
                   "enum": [
                     "type",
                     "from",
-                    "ask",
                     "model",
                     "min_confidence",
-                    "language",
                     "next",
                     "save",
                     "wait",

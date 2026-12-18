@@ -5,6 +5,16 @@ the Python package, the npm packages and the Rust crates share one version.
 
 ## Unreleased
 
+- **`type: classify` never asks.** Classification is the model's own decision: one model
+  call, and below `min_confidence` the result is the last case. `ask:` and `language:` on a
+  classify step are now load errors that say to remove them; `extract` keeps both. To
+  upgrade, delete those two keys and make sure the last case is your catch-all.
+- **Tests:** a `mock.confidence` list is read one per run of the step (like `sequences`),
+  not one per model call.
+- `agenz explain` shows what an unsure classify step does: the last case.
+- The chat demo no longer asks the customer to pick a category; an unclear message is
+  refused with what the desk handles.
+
 ## 0.2.0
 
 - **Ready-made steps:** `type: classify`, `extract`, `guard`, `reply` and `summarize` do a

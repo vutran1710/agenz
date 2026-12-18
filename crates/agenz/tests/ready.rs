@@ -20,12 +20,10 @@ ask:
   customer: pause
 "#;
 
-/// `ASK` is the classify step's `ask:` line (or nothing).
 const DESK: &str = r#"
 steps:
   topic:
     type: classify
-ASK
     next:
       charged_twice: done
       never_arrived: done
@@ -65,25 +63,11 @@ steps:
     length: long
 "#;
 
-const CYCLE: &str = r#"
-steps:
-  topic:
-    type: classify
-    ask: customer
-    max_runs: 2
-    next:
-      again: topic
-      fine: done
-  done:
-    return: $topic
-"#;
-
 const MISSING_FROM: &str = r#"
 steps:
   topic:
     type: classify
     from: $context.note
-    ask: customer
     next:
       billing: done
       other: done
@@ -92,26 +76,23 @@ steps:
 "#;
 
 const PARALLEL: &str = r#"
+types:
+  Ref: { order_id: text }
 steps:
   start:
     type: summarize
-    next: [topic, other]
-  topic:
-    type: classify
+    next: [req, other]
+  req:
+    type: extract
+    returns: Ref
     ask: customer
-    next:
-      billing: join
-      other: join
+    next: join
   other:
     type: summarize
     next: join
   join:
-    return: { topic: $topic, other: $other }
+    return: { req: $req, other: $other }
 "#;
-
-fn desk(ask: &str) -> String {
-    DESK.replace("ASK\n", &if ask.is_empty() { String::new() } else { format!("    {ask}\n") })
-}
 
 /// Step mocks from a mocks document, counting model calls by step. Steps in `fail`
 /// fail their model call.
@@ -189,80 +170,21 @@ impl Run {
     }
 }
 
-/// type: classify — confident results go straight on; unsure ones ask `ask:` (or, without
-/// it, take the last case); a pick is the result; own words are sorted again; after
-/// two asks the last case wins. Each resume answers the question then pending.
+/// type: classify — the model's category; below `min_confidence` (0.6 by default),
+/// the last case. It never asks: one model call, nothing pending.
 #[rstest]
-#[case::confident_goes_straight("ask: customer", "steps: {topic: damaged}", &[], "damaged", 1)]
-#[case::confident_last_case_does_not_ask("ask: customer", "steps: {topic: off_topic}", &[], "off_topic", 1)]
-#[case::unsure_without_ask_takes_last_case("", "steps: {topic: damaged}\nconfidence: {topic: 0.3}", &[], "off_topic", 1)]
-#[case::unsure_asks_and_a_pick_is_the_result(
-    "ask: customer",
-    "steps: {topic: damaged}\nconfidence: {topic: 0.3}",
-    &[json!({"topic": "never_arrived"})],
-    "never_arrived",
-    1
-)]
-#[case::own_words_are_sorted_again(
-    "ask: customer",
-    "steps: {topic: damaged}\nconfidence: {topic: [0.3, 0.9]}",
-    &[json!({"topic": {"other": "the box came broken"}})],
-    "damaged",
-    2
-)]
-#[case::two_unsure_asks_take_last_case(
-    "ask: customer",
-    "steps: {topic: damaged}\nconfidence: {topic: 0.3}",
-    &[json!({"topic": {"other": "x"}}), json!({"topic.2": {"other": "y"}})],
-    "off_topic",
-    3
-)]
-#[case::own_words_then_a_pick(
-    "ask: customer",
-    "steps: {topic: damaged}\nconfidence: {topic: 0.3}",
-    &[json!({"topic": {"other": "x"}}), json!({"topic.2": "charged_twice"})],
-    "charged_twice",
-    2
-)]
+#[case::confident("steps: {topic: damaged}", "damaged")]
+#[case::confident_last_case("steps: {topic: off_topic}", "off_topic")]
+#[case::at_the_threshold("steps: {topic: damaged}\nconfidence: {topic: 0.6}", "damaged")]
+#[case::unsure_takes_last_case("steps: {topic: damaged}\nconfidence: {topic: 0.3}", "off_topic")]
 #[tokio::test]
-async fn classify_runs(
-    #[case] ask: &str,
-    #[case] mocks: &str,
-    #[case] answers: &[Value],
-    #[case] want: &str,
-    #[case] model_calls: u32,
-) {
-    let t = Run::new(&desk(ask), mocks, &[]);
-    let mut r = t.run("hmm", Value::Null).await;
-    assert_eq!(t.take_started("topic"), 1);
-    for (i, a) in answers.iter().enumerate() {
-        assert_eq!(r.status, RunStatus::Paused, "{r:?}");
-        let req = &r.pending[0];
-        let key = a.as_object().unwrap().keys().next().unwrap();
-        assert_eq!(&req.key, key);
-        assert_eq!(req.to, "customer");
-        assert_eq!(req.question, "Which of these fits best?\n\nhmm");
-        let labels: Vec<&str> = req.choices.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["charged twice", "never arrived", "damaged", "off topic"]);
-        assert!(req.allow_other);
-        assert_eq!(t.calls("topic"), if i == 0 { 1 } else { 2 }, "no model call repeats while paused");
-        r = t.resume(&r, a).await;
-        assert_eq!(t.take_started("topic"), 1);
-    }
-    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
-    assert_eq!(r.output, Some(json!(want)));
-    assert_eq!(t.calls("topic"), model_calls);
-}
-
-/// With `language:`, a mocked test never calls the model to translate: the question
-/// stays in English.
-#[tokio::test]
-async fn language_is_skipped_when_mocked() {
-    let t =
-        Run::new(&desk("ask: customer\n    language: vi"), "steps: {topic: damaged}\nconfidence: {topic: 0.3}", &[]);
+async fn classify_runs(#[case] mocks: &str, #[case] want: &str) {
+    let t = Run::new(DESK, mocks, &[]);
     let r = t.run("hmm", Value::Null).await;
-    assert_eq!(r.pending[0].question, "Which of these fits best?\n\nhmm");
-    assert_eq!(t.calls("topic"), 1);
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    assert!(r.pending.is_empty());
+    assert_eq!(r.output, Some(json!(want)));
+    assert_eq!((t.take_started("topic"), t.calls("topic")), (1, 1));
 }
 
 /// guard: `safe`, or `unsafe` with the kind, routed by `next:`.
@@ -291,36 +213,6 @@ async fn text_steps(#[case] steps: &str, #[case] mocks: &str, #[case] fail: &[&s
     assert_eq!(r.output, Some(json!(want)));
 }
 
-/// A classify step in a cycle asks again on its next run, under the same key, and
-/// uses the new answer.
-#[tokio::test]
-async fn cycle_asks_again_on_the_next_run() {
-    let t = Run::new(CYCLE, "steps: {topic: again}\nconfidence: {topic: 0.3}", &[]);
-    let r = t.run("hmm", Value::Null).await;
-    assert_eq!(r.pending[0].key, "topic");
-    let r = t.resume(&r, &json!({"topic": "again"})).await;
-    assert_eq!(r.status, RunStatus::Paused, "{r:?}");
-    assert_eq!(r.pending[0].key, "topic");
-    let r = t.resume(&r, &json!({"topic": "fine"})).await;
-    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
-    assert_eq!(r.output, Some(json!("fine")));
-    assert_eq!(t.calls("topic"), 2);
-}
-
-/// A step that asked more than once in one run asks afresh on its next run: none of
-/// the first run's answers (`topic`, `topic.2`, `s.order_id`, …) are reused.
-#[tokio::test]
-async fn cycle_after_two_asks_asks_again_from_the_start() {
-    let t = Run::new(CYCLE, "steps: {topic: again}\nconfidence: {topic: 0.3}", &[]);
-    let r = t.run("hmm", Value::Null).await;
-    let r = t.resume(&r, &json!({"topic": {"other": "not sure"}})).await;
-    assert_eq!(r.pending[0].key, "topic.2", "{r:?}");
-    let r = t.resume(&r, &json!({"topic.2": "again"})).await;
-    assert_eq!(r.status, RunStatus::Paused, "{r:?}");
-    assert_eq!(r.pending[0].key, "topic", "the second run asks from its first question");
-    assert_eq!(t.calls("topic"), 3, "the second run sorts the input once, not the old own words");
-}
-
 const EXTRACT_CYCLE: &str = r#"
 types:
   Ref: { order_id: text, amount: number }
@@ -333,55 +225,46 @@ steps:
     next: s
 "#;
 
+/// A step in a cycle asks every field again on its next run: no answer from the first
+/// run is reused, `s.amount.2` included.
 #[tokio::test]
 async fn extract_in_a_cycle_asks_every_field_again() {
     let t = Run::new(EXTRACT_CYCLE, "steps: {s: {}}", &[]);
     let r = t.run("hmm", Value::Null).await;
     let r = t.resume(&r, &json!({"s.order_id": "A-1"})).await;
-    let r = t.resume(&r, &json!({"s.amount": "3"})).await;
+    let r = t.resume(&r, &json!({"s.amount": "lots"})).await;
+    assert_eq!(r.pending[0].key, "s.amount.2", "{r:?}");
+    let r = t.resume(&r, &json!({"s.amount.2": "3"})).await;
     assert_eq!(r.status, RunStatus::Paused, "{r:?}");
     assert_eq!(r.pending[0].key, "s.order_id", "the second run asks for order_id again");
+    let r = t.resume(&r, &json!({"s.order_id": "A-2"})).await;
+    assert_eq!(r.pending[0].key, "s.amount", "the second run asks for amount from its first question");
 }
 
 /// A `from:` that reads a missing value runs on empty text.
 #[rstest]
-#[case::confident("steps: {topic: billing}", RunStatus::Completed)]
-#[case::unsure("steps: {topic: billing}\nconfidence: {topic: 0.3}", RunStatus::Paused)]
+#[case::confident("steps: {topic: billing}", "billing")]
+#[case::unsure("steps: {topic: billing}\nconfidence: {topic: 0.3}", "other")]
 #[tokio::test]
-async fn from_missing_value_runs_on_empty_text(#[case] mocks: &str, #[case] status: RunStatus) {
+async fn from_missing_value_runs_on_empty_text(#[case] mocks: &str, #[case] want: &str) {
     let t = Run::new(MISSING_FROM, mocks, &[]);
     let r = t.run("hmm", json!({})).await;
-    assert_eq!(r.status, status, "{r:?}");
-    if status == RunStatus::Paused {
-        assert_eq!(r.pending[0].question, "Which of these fits best?\n\n");
-    }
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    assert_eq!(r.output, Some(json!(want)));
 }
 
 /// An ask inside a parallel branch pauses only that branch: the other one finishes
 /// and is not run again on resume.
 #[tokio::test]
 async fn ask_in_parallel_branch_pauses_only_that_branch() {
-    let t = Run::new(PARALLEL, "steps: {start: s, topic: billing, other: o}\nconfidence: {topic: 0.3}", &[]);
+    let t = Run::new(PARALLEL, "steps: {start: s, req: {}, other: o}", &[]);
     let r = t.run("hmm", Value::Null).await;
     assert_eq!(r.status, RunStatus::Paused, "{r:?}");
     assert_eq!(t.calls("other"), 1);
-    let r = t.resume(&r, &json!({"topic": "billing"})).await;
+    let r = t.resume(&r, &json!({"req.order_id": "A-1"})).await;
     assert_eq!(r.status, RunStatus::Completed, "{r:?}");
-    assert_eq!(r.output, Some(json!({"topic": "billing", "other": "o"})));
-    assert_eq!((t.calls("other"), t.calls("topic")), (1, 1));
-}
-
-/// Pausing twice and resuming twice calls the model once per sorting, never again
-/// for work done before a pause.
-#[tokio::test]
-async fn resume_does_not_repeat_the_model() {
-    let t = Run::new(&desk("ask: customer"), "steps: {topic: damaged}\nconfidence: {topic: [0.3, 0.3]}", &[]);
-    let r = t.run("hmm", Value::Null).await;
-    let r = t.resume(&r, &json!({"topic": {"other": "it broke"}})).await;
-    assert_eq!(r.pending[0].key, "topic.2");
-    let r = t.resume(&r, &json!({"topic.2": "damaged"})).await;
-    assert_eq!(r.output, Some(json!("damaged")));
-    assert_eq!(t.calls("topic"), 2);
+    assert_eq!(r.output, Some(json!({"req": {"order_id": "A-1"}, "other": "o"})));
+    assert_eq!((t.calls("other"), t.calls("req")), (1, 1));
 }
 
 /// `ASK` is the extract step's `ask:` line (or nothing).
@@ -479,6 +362,16 @@ async fn nested_required_field_fails_without_asking() {
     let r = t.run("hmm", Value::Null).await;
     assert_eq!(r.status, RunStatus::Failed, "{r:?}");
     assert!(r.error.unwrap().message.contains("order.order_id"));
+}
+
+/// With `language:`, a mocked test never calls the model to translate: the question
+/// stays in English.
+#[tokio::test]
+async fn language_is_skipped_when_mocked() {
+    let t = Run::new(&extract("ask: customer\n    language: vi"), "steps: {s: {amount: 10}}", &[]);
+    let r = t.run("hmm", Value::Null).await;
+    assert_eq!(r.pending[0].question, "What is the order id?\n\nhmm");
+    assert_eq!(t.calls("s"), 1);
 }
 
 /// The model reads the text once, whatever pauses happen after.

@@ -1,4 +1,4 @@
-# A confident result goes straight on; nobody is asked.
+# A confident result is the category.
 agent: ../agents/49-ready-classify.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: I was charged twice for order A-1.

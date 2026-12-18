@@ -1,0 +1,11 @@
+# A confidence equal to min_confidence (0.6 by default) is confident.
+agent: ../agents/49-ready-classify.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: my parcel never came
+mock:
+  steps: { topic: never_arrived }
+  confidence: { topic: 0.6 }
+expect:
+  status: completed
+  ran: [topic, refund]
+  output: { topic: never_arrived }

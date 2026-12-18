@@ -123,8 +123,6 @@ pub(crate) struct Progress {
 pub(crate) struct ReadyProgress {
     /// Model calls made (the next call's index, for mocks).
     pub calls: u32,
-    /// Classify: questions asked so far.
-    pub asks: u32,
     /// Extract: the record filled so far.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<Value>,

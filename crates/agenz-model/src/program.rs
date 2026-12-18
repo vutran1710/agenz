@@ -242,15 +242,11 @@ pub struct ReadyAction {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Ready {
-    /// The categories are the `next:` case names, in order; `ask` is the step's ask when
-    /// `ask:` names a person.
+    /// The categories are the `next:` case names, in order. Below `min_confidence` the
+    /// result is the last category: classify never asks.
     Classify {
         categories: Vec<String>,
         min_confidence: f64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        ask: Option<AskId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        language: Option<String>,
     },
     /// `returns`: a record type's name; `asks`: each required top-level field's ask
     /// (empty without `ask:`).

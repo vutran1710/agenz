@@ -124,13 +124,12 @@ For thread T at step S:
      (file first, else the app's registration), ask the tool's `confirm:` person,
      call it with the tool's `timeout` and `retries`. The result is saved as returned.
    - ready-made (`type:`): the fixed prompt for its kind, on the `from:` value (a
-     missing one is empty text). `classify` picks a category; below `min_confidence`
-     it asks its `ask:` person (key `<step>`, then `<step>.2`), a pick being the result
-     and own words sorted again, else the last case. `extract` fills its record and asks
+     missing one is empty text). `classify` picks a category in one model call; below
+     `min_confidence` the result is the last case, and it never asks. `extract` fills its record and asks
      for each missing required top-level field (`<step>.<field>`), failing after 2 asks
      or with nobody to ask. `guard` gives `safe` or `{unsafe: {kind}}`; `reply` and
-     `summarize` give text. Progress (`ReadyProgress`: calls, asks, the record, the
-     translation) is checkpointed, so a resume repeats no model call.
+     `summarize` give text. Progress (`ReadyProgress`: calls, the record, the
+     extract asks, the translation) is checkpointed, so a resume repeats no model call.
    - `ask`: below.
    - `run`: `Host::run_handler(name, with, StateView, cx)`; its value is the result.
    - `return`: the value is the run's output; the run ends (main thread only).

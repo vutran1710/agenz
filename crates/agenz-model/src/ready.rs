@@ -31,9 +31,6 @@ pub fn length_words(l: Length) -> &'static str {
     }
 }
 
-/// The question `classify` asks when it is unsure.
-pub const CLASSIFY_QUESTION: &str = "Which of these fits best?";
-
 /// The question `extract` asks for a missing required field: `What is the order id?`.
 pub fn field_question(field: &str) -> String {
     format!("What is the {}?", words(field))

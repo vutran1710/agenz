@@ -1,16 +1,11 @@
-# type: classify sorts the input into one of its `next:` cases. When unsure it asks
-# `ask:` "Which of these fits best?": a pick is the result; own words are sorted
-# again; after two asks the result is the last case.
+# type: classify sorts the input into one of its `next:` cases, by the model alone. It
+# never asks: below `min_confidence` the result is the last case.
 name: refund-topic
 model: anthropic/claude-haiku-5-5
-
-ask:
-  customer: pause
 
 steps:
   topic:
     type: classify
-    ask: customer
     next:
       charged_twice: refund
       never_arrived: refund

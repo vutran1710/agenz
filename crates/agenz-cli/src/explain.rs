@@ -52,16 +52,14 @@ fn ready(p: &Program, s: &Step, r: &ReadyAction, out: &mut String) {
     let mut asks: Vec<&AskId> = vec![];
     let mut prompt = system_prompt(kind).to_string();
     match &r.kind {
-        Ready::Classify { categories, min_confidence, ask, language } => {
+        Ready::Classify { categories, min_confidence } => {
             setting(out, "categories", categories.join(", "), false);
             setting(out, "min_confidence", min_confidence, *min_confidence == DEFAULT_MIN_CONFIDENCE);
-            if ask.is_none() {
-                setting(out, "ask", "nobody: when unsure, the last case", true);
-            }
-            if let Some(l) = language {
-                setting(out, "language", l, false);
-            }
-            asks.extend(ask);
+            let _ = writeln!(
+                out,
+                "  when unsure: the last case, {} (classify never asks)",
+                categories.last().map_or("", String::as_str)
+            );
         }
         Ready::Extract { returns, asks: by_field, language } => {
             setting(out, "returns", returns, false);

@@ -1,27 +1,20 @@
-# Unsure, the customer picks a problem; the bill leader approves; the refund is issued.
+# A clear problem: the bill leader is asked, approves, and the refund is issued.
 agent: ../refund-desk.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 context: { order_id: A-1 }
-input: my order is a mess
+input: my parcel never came
 mock:
   steps:
     screen: safe
-    topic: damaged
-  confidence: { topic: 0.3 }
+    topic: never_arrived
   tools:
     lookup_order: { order_id: A-1, amount: 42, status: delivered }
     issue_refund: { refund_id: RF-1, order_id: A-1, amount: 42 }
 expect:
   status: paused
   pending:
-    - { key: topic, to: customer, question: { contains: Which of these fits best? } }
+    - { key: approval, to: bill_leader, question: { contains: "(delivered)? Problem: never arrived." } }
 then:
-  - people:
-      topic: never_arrived
-    expect:
-      status: paused
-      pending:
-        - { key: approval, to: bill_leader, question: { contains: "(delivered)? Problem: never arrived." } }
   - people:
       approval: approve
     expect:

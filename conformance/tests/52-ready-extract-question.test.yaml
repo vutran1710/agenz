@@ -1,0 +1,14 @@
+# The question for a missing field names it in words and quotes the text under it.
+# A `pending:` item may be an object, matched against the pending request.
+agent: ../agents/52-ready-extract.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Please refund 20 dollars.
+mock:
+  steps:
+    request: { amount: 20 }
+expect:
+  status: paused
+  pending:
+    - key: request.order_id
+      to: customer
+      question: { contains: "What is the order id?\n\nPlease refund 20 dollars." }

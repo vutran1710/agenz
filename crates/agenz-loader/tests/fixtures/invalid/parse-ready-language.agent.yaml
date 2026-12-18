@@ -1,12 +1,13 @@
-# expect: Parse @ steps.topic.language
+# expect: Parse @ steps.order.language
 name: t
 model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+types:
+  Order: { order_id: text }
 steps:
-  topic:
-    type: classify
+  order:
+    type: extract
+    returns: Order
+    ask: customer
     language: Vietnamese
-    next:
-      billing: a
-      other: a
-  a:
-    return: $topic

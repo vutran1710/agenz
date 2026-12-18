@@ -216,8 +216,7 @@ steps:
     type: guard
     next: { safe: topic, unsafe: refuse }
   topic:
-    type: classify
-    ask: customer                    # when unsure, the customer picks
+    type: classify                   # unsure counts as the last case
     next:
       charged_twice: order
       never_arrived: order
@@ -231,18 +230,18 @@ steps:
 | Setting | Types | Meaning | Default |
 | `from:` | classify, extract, guard, summarize | The one value the step works on: a single `$` reference, no template. Non-text values reach the model as compact JSON; a missing one as empty text, except on `guard`, where a missing path fails the step | `$input` |
 | `using:` | reply | The facts the reply may use: a `$` reference or a list of them | none |
-| `ask:` | classify, extract | Who is asked when the step is stuck: a declared person | nobody: classify takes its last case, extract fails |
-| `language:` | classify, extract | The language of the question and choice labels a person sees: a code such as `vi`, `fr`, `pt-BR` | English |
+| `ask:` | extract | Who is asked for a required field the value doesn't give: a declared person | nobody: the step fails |
+| `language:` | extract | The language of the question a person sees: a code such as `vi`, `fr`, `pt-BR` | English |
 | `model:` | all | A name from `models:`, as on a prompt step | the agent's model |
-| `min_confidence:` | classify | Below this, the model counts as unsure | `0.6` |
+| `min_confidence:` | classify | Below this, the model counts as unsure and the result is the last case | `0.6` |
 | `returns:` | extract (required) | The record type to fill | none |
 | `length:` | summarize | `short`, `medium` or `long` | `short` |
 ### The types
 **`classify`** sorts the value into one of its `next:` cases.
 - The cases are the categories, names only; `_` is not allowed. A case's target is a step, `end`, a parallel list, or `{ to: … }`. The model sees only the value and the category names.
 - Result: the category name (`$topic` is `"damaged"`).
-- Below `min_confidence`, the step asks the `ask:` person “Which of these fits best?”, with the value quoted under it. Every category is a choice, labelled in words (`charged twice`), and `allow_other` is on. A pick is the result. An answer in their own words is sorted again: a confident result is the answer; if still unsure, the person is asked again. After 2 asks, the result is the last case.
-- Without `ask:`, an unsure result is the last case. A confident result never asks, even when it is the last case.
+- The model decides alone, in one call. Below `min_confidence`, the result is the last case, so put the catch-all (`off_topic`, `other`) last and route it to a step that says what the agent handles.
+- It never asks: `ask:` and `language:` on a classify step are load errors.
 
 **`extract`** fills `returns:`, a record type, from the value.
 - The model sees the value and the type's field names and types. Optional fields it can't fill stay empty.
@@ -258,8 +257,8 @@ steps:
 **`summarize`** shortens the value: `short` is one or two sentences, `medium` a paragraph, `long` a few paragraphs. Result: text (empty text gives empty text, without a model call). It never asks.
 ### What the engine does
 - A ready-made step is one step: `step_started` and `step_ended` under its own name, counted once toward `max_steps`, its result saved under its name (or `save:`).
-- Asks use the ordinary machinery: the request names the step, `to:` is the `ask:` person and `kind` is `ask`. A classify step's first ask is keyed by the step name (`topic`), its second `topic.2`; an extract step's by `<step>.<field>`, then `<step>.<field>.2`.
-- With `language:`, one model call translates the fixed question and labels before the first ask. Answers stay the category names, and the quoted value is shown as written. Mocked tests skip the translation and ask in English.
+- Asks use the ordinary machinery: the request names the step, `to:` is the `ask:` person and `kind` is `ask`. An extract step's asks are keyed `<step>.<field>`, then `<step>.<field>.2`.
+- With `language:`, one model call translates the fixed question before the first ask. The quoted value is shown as written. Mocked tests skip the translation and ask in English.
 - A paused ready-made step keeps what it learned (the model's results, the answers, how many asks it made) in its checkpoint, so a resumed step repeats no model call.
 - The model's reply is constrained with a response format where the gateway supports it, so `classify`, `extract` and `guard` need models with structured output (`MissingCapability` otherwise).
 ## Flow
@@ -806,9 +805,9 @@ mock:
   tools:
     lookup_invoice: { id: inv_1, amount: 40, status: paid }
     send_email: { sent: true }
-  confidence:                 # a classify step's confidence: one value, or one per model call
-    topic: [0.4, 0.9]         # default 1.0
-  people:                     # answers, by ask key (the step name, then `topic.2`, `<step>.<field>`)
+  confidence:                 # a classify step's confidence: one value, or one per run of the step
+    topic: [0.4, 0.9]         # default 1.0; the last repeats
+  people:                     # answers, by ask key (the step name; `<step>.<field>` for extract)
     refund: { reject: { reason: duplicate } }
 
 expect:
