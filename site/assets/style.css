@@ -1,21 +1,17 @@
 /* Agenz site. One family (Overpass, after US highway signage) and its mono cut.
-   The red is the crimson velvet of the maintainer's avatar: --red its highlights,
-   --velvet its shadows. Flat throughout: no borders, no shadows; surfaces are told
-   apart by fill alone. Green and amber stay for the two branches a person can choose. */
+   Three colors: white, black, and the crimson of the maintainer's avatar. Greys are
+   only tints of black, for quiet surfaces and secondary text. Flat throughout: no
+   borders, no shadows; surfaces are told apart by fill alone. */
 
 :root {
-  --paper: #fdfcfc;
-  --ink: #23090d;
-  --slate: #6b5659;
-  --panel: #f6eeef;
-  --panel-2: #fbf6f6;
+  --paper: #fff;
+  --ink: #000;
+  --slate: #5c5c5c;
+  --panel: #f2f2f2;
+  --panel-2: #f8f8f8;
   --red: #861316;
-  --red-deep: #520912;
-  --velvet: #2b0105;
-  --green: #1f8a4c;
-  --green-ink: #176b3a;
-  --amber: #d69a00;
-  --amber-ink: #7a4e00;
+  --red-deep: #5c0b0f;
+  --grey: #8a8a8a;
   --sans: "Overpass", "Helvetica Neue", Arial, sans-serif;
   --mono: "Overpass Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --measure: 66ch;
@@ -54,7 +50,7 @@ pre {
 }
 pre code { background: none; padding: 0; }
 .k { color: var(--red); }
-.s { color: var(--amber-ink); }
+.s { color: var(--slate); }
 
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 1rem; top: 1rem; background: var(--paper); padding: 0.5rem 0.75rem; z-index: 2; }
@@ -189,8 +185,8 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
   border-radius: 6px;
   cursor: pointer;
 }
-.choice.approve { background: var(--green-ink); color: #fff; }
-.choice.reject { background: var(--amber); color: var(--ink); }
+.choice.approve { background: var(--red); color: #fff; }
+.choice.reject { background: var(--ink); color: #fff; }
 .choice:hover:not(:disabled) { filter: brightness(0.9); }
 .choice:disabled { cursor: default; }
 .choice:disabled:not([aria-pressed="true"]) { opacity: 0.3; }
@@ -244,29 +240,29 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
 /* The route map */
 .route-map svg { width: 100%; height: auto; display: block; overflow: visible; }
 .line { fill: none; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
-.line-main { stroke: var(--red); }
-.line-approve { stroke: var(--green); }
-.line-reject { stroke: var(--amber); }
-.line.base { opacity: 0.22; }
+.line-main { stroke: var(--ink); }
+.line-approve { stroke: var(--red); }
+.line-reject { stroke: var(--grey); }
+.line.base { stroke: #e4e4e4; } /* untravelled; the run draws each line in its color */
 .trail { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
-.stop circle { fill: var(--paper); stroke: var(--red); stroke-width: 4; }
-.stop.approve circle { stroke: var(--green); }
-.stop.visited circle { fill: var(--red); }
-.stop.approve.visited circle { fill: var(--green); }
+.stop circle { fill: var(--paper); stroke: var(--ink); stroke-width: 4; }
+.stop.approve circle { stroke: var(--red); }
+.stop.visited circle { fill: var(--ink); }
+.stop.approve.visited circle { fill: var(--red); }
 .stop.interchange rect { fill: var(--paper); stroke: var(--ink); stroke-width: 4; }
 .stop.interchange.visited rect { fill: var(--ink); }
 .stop.interchange .ring { fill: none; stroke: var(--ink); stroke-width: 2; opacity: 0; transform-box: fill-box; transform-origin: center; }
 .stop.interchange.waiting .ring { opacity: 1; animation: ring 1.6s ease-out infinite; }
 @keyframes ring { from { transform: scale(0.7); opacity: 0.9; } to { transform: scale(1.35); opacity: 0; } }
-.end.approve rect { fill: var(--green); }
-.end.reject rect { fill: var(--amber); }
+.end.approve rect { fill: var(--red); }
+.end.reject rect { fill: var(--grey); }
 .end.reached rect { stroke: var(--ink); stroke-width: 3; }
 .route-map text { font: 600 15px var(--sans); fill: var(--ink); text-anchor: middle; }
 .route-map text.kind { font-weight: 400; font-size: 12.5px; fill: var(--slate); }
 .route-map .stop.interchange text { text-anchor: end; }
 .route-map .branch-label { font-size: 13px; }
-.route-map .approve-label { fill: var(--green-ink); }
-.route-map .reject-label { fill: var(--amber-ink); }
+.route-map .approve-label { fill: var(--red); }
+.route-map .reject-label { fill: var(--slate); }
 .route-map .ask-note.show { fill: var(--ink); font-weight: 600; }
 .train { fill: var(--ink); stroke: var(--paper); stroke-width: 2.5; visibility: hidden; }
 
@@ -277,24 +273,22 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
   padding: 0.75rem 0.95rem;
   overflow-y: auto;
   list-style: none;
-  background: var(--velvet);
-  color: #f5e9ea;
+  background: var(--ink);
+  color: #fff;
   border-radius: 6px;
   font: 0.72rem/1.6 var(--mono);
   scrollbar-width: thin;
-  scrollbar-color: #5a1a20 transparent;
+  scrollbar-color: #3a3a3a transparent;
 }
 .events li { display: grid; grid-template-columns: 8.6rem minmax(0, 1fr); gap: 0 0.9rem; padding: 0 0.3rem; margin: 0 -0.3rem; border-radius: 3px; }
-.events li.idle { display: block; color: #b59599; }
+.events li.idle { display: block; color: #9a9a9a; }
 .events li.new { animation: flash 1.4s ease-out; }
 @keyframes flash { from { background: rgba(255, 255, 255, 0.14); } to { background: transparent; } }
-.events .t { color: #f5e9ea; }
-.events .d { color: #cfb0b4; overflow-wrap: anywhere; }
-.events .call .t { color: #b59599; }
+.events .t { color: #fff; }
+.events .d { color: #bdbdbd; overflow-wrap: anywhere; }
+.events .call .t { color: #9a9a9a; }
 .events .call .d { color: #fff; }
-.events .s-main { color: #ff9ea4; }
-.events .s-approve { color: #7fdca5; }
-.events .s-reject { color: #f2c14e; }
+.events :is(.s-main, .s-approve, .s-reject) { color: #fff; font-weight: 600; }
 
 .demo figcaption {
   display: flex;
@@ -316,7 +310,7 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
   padding: 0.5rem 0.9rem;
   cursor: pointer;
 }
-.replay:hover { background: #efe1e3; }
+.replay:hover { background: #e6e6e6; }
 
 /* Below the demo: the file and the code that runs it, then the docs */
 .code-section, .next { padding-top: 4rem; }
@@ -370,7 +364,7 @@ main section > p { max-width: var(--measure); }
 .prose p, .prose ul, .prose ol { max-width: var(--measure); }
 .prose li { margin: 0.25rem 0; }
 .prose pre { margin: 1rem 0 1.25rem; }
-.prose .headerlink { margin-left: 0.4rem; color: #dcc8ca; text-decoration: none; font-weight: 400; }
+.prose .headerlink { margin-left: 0.4rem; color: #c4c4c4; text-decoration: none; font-weight: 400; }
 .prose :is(h2, h3, h4):hover .headerlink { color: var(--slate); }
 .table-wrap { overflow-x: auto; margin: 1rem 0 1.5rem; }
 .prose table { border-collapse: collapse; font-size: 0.86rem; line-height: 1.45; min-width: 60%; }
