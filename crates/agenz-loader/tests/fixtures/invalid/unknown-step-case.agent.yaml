@@ -1,0 +1,12 @@
+# expect: UnknownStep @ steps.a.next.no
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    match: has($context.x)
+    next:
+      yes: b
+      no: nowhere
+  b:
+    prompt: bye

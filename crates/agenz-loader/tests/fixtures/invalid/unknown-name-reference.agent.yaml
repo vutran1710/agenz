@@ -1,0 +1,6 @@
+# expect: UnknownName @ steps.a.prompt
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: "Answer {{ $question }}"

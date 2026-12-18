@@ -1,0 +1,165 @@
+//! The loader's public API and behaviour that fixtures alone do not show: file names,
+//! options, inline ask ids, the digest, and `$env` handling.
+
+mod common;
+
+use agenz_loader::{LoadOptions, PromptsFn, is_agent_file, load, validate};
+use agenz_model::{AskSite, DiagCode, Next, Pattern, StepId, Ty, ValueExpr};
+use rstest::rstest;
+use serde_json::json;
+
+const H: &str = "name: t\nmodel: anthropic/claude-haiku-5-5\n";
+
+#[rstest]
+#[case::suffix("support.agent.yaml", true)]
+#[case::folder_file("agent.yaml", true)]
+#[case::bare_suffix(".agent.yaml", false)]
+#[case::plain_yaml("support.yaml", false)]
+#[case::test_file("support.agenz-test.yaml", false)]
+fn agent_file_names(#[case] name: &str, #[case] expected: bool) {
+    assert_eq!(is_agent_file(name), expected);
+}
+
+#[test]
+fn validate_returns_errors_and_warnings() {
+    let src = format!("{H}steps:\n  a:\n    prompt: hi\n    next: end\n  b:\n    prompt: never\n");
+    let ds = validate(&src, &LoadOptions::default());
+    assert_eq!(ds.iter().map(|d| d.code).collect::<Vec<_>>(), [DiagCode::UnreachableStep]);
+    let ds = validate("name: t\nsteps: {}\n", &LoadOptions::default());
+    assert!(ds.iter().any(|d| d.code == DiagCode::Parse && d.path == "steps"), "{}", common::show(&ds));
+}
+
+#[test]
+fn no_ask_block_means_an_implicit_user() {
+    let l = common::load_str(&format!(
+        "{H}steps:\n  ok:\n    ask: user\n    question: Go on?\n    choices: yes/no\n    next:\n      yes: end\n      no: end\n"
+    ))
+    .unwrap();
+    let user = &l.program.people["user"];
+    assert!(user.implicit);
+    assert_eq!(user.channel.kind, "pause");
+    assert!(l.program.requirements.people.is_empty());
+}
+
+/// Inline asks: ids are `<step>.<path>`, a second ask in one value gets `.2`, and
+/// placeholders are numbered across the whole step.
+#[test]
+fn inline_ask_ids_and_placeholders() {
+    let src = format!(
+        r#"{H}types:
+  Draft: {{ title: text }}
+ask:
+  customer: {{}}
+  admin: cli
+tools:
+  send: {{}}
+steps:
+  drafts:
+    prompt: "Drafts for {{{{ $input }}}}"
+    returns: list of Draft
+  send:
+    tool: send
+    with:
+      body: ask.customer("Which draft?", $drafts)
+      cc: 'ask.admin("Copy the team?", yes/no) or ask.admin("Copy legal?", yes/no, default: no)'
+"#
+    );
+    let l = common::load_str(&src).unwrap_or_else(|e| panic!("{}", common::show(&e.diagnostics)));
+    let p = &l.program;
+    let ids: Vec<&str> = p.asks.keys().map(|k| k.as_str()).collect();
+    assert_eq!(ids, ["send.with.body", "send.with.cc", "send.with.cc.2"]);
+    assert!(p.asks.values().all(|a| a.site == AskSite::Inline));
+    assert_eq!(p.asks["send.with.cc.2"].default, Some(json!(false)));
+    assert_eq!(p.asks["send.with.body"].choice_ty, Ty::Named("Draft".into()));
+
+    let agenz_model::Action::Tool(t) = &p.steps[&StepId::new("send")].action else { panic!("send is a tool step") };
+    let with = t.with.as_ref().expect("with");
+    assert!(matches!(with, ValueExpr::Object { .. }));
+    let mut placeholders = vec![];
+    for expr in with.exprs() {
+        placeholders.extend(expr.asks.iter().map(|(ph, id)| (ph.clone(), id.as_str().to_string())));
+    }
+    placeholders.sort();
+    assert_eq!(
+        placeholders,
+        [
+            ("__ask0".to_string(), "send.with.body".to_string()),
+            ("__ask1".to_string(), "send.with.cc".to_string()),
+            ("__ask2".to_string(), "send.with.cc.2".to_string()),
+        ]
+    );
+}
+
+#[rstest]
+#[case::yes_no_words("yes: end\n      no: end")]
+#[case::yaml_booleans("true: end\n      false: end")]
+fn yes_no_cases_accept_both_spellings(#[case] cases: &str) {
+    let src = format!("{H}steps:\n  a:\n    prompt: hi\n    match: has($context.x)\n    next:\n      {cases}\n");
+    let l = common::load_str(&src).unwrap_or_else(|e| panic!("{}", common::show(&e.diagnostics)));
+    let Next::Cases { cases } = &l.program.steps[&StepId::new("a")].next else { panic!("cases") };
+    let pats: Vec<&Pattern> = cases.iter().map(|c| &c.pattern).collect();
+    assert_eq!(pats, [&Pattern::Value(json!(true)), &Pattern::Value(json!(false))]);
+}
+
+fn digest(src: &str, token: &str) -> String {
+    let env = move |n: &str| (n == "TOKEN").then(|| token.to_string());
+    let opts = LoadOptions { env: &env, ..LoadOptions::default() };
+    load(src, &opts).unwrap_or_else(|e| panic!("{}", common::show(&e.diagnostics))).program.digest.0
+}
+
+#[test]
+fn digest_covers_the_file_but_not_secrets() {
+    let tools =
+        "tools:\n  t:\n    http:\n      url: https://example.com\n      headers: { Authorization: $env.TOKEN }\n";
+    let a = format!("{H}{tools}steps:\n  a:\n    tool: t\n  b:\n    prompt: \"Sum up {{{{ $a }}}}\"\n");
+    let b = a.replace("Sum up", "Summarize");
+    assert_eq!(digest(&a, "one"), digest(&a, "two"), "resolved secrets are not in the digest");
+    assert_ne!(digest(&a, "one"), digest(&b, "one"), "prompt text is in the digest");
+}
+
+#[rstest]
+#[case::strict(true, false)]
+#[case::lenient(false, true)]
+fn missing_env_vars(#[case] strict_env: bool, #[case] loads: bool) {
+    let src = format!(
+        "{H}gateways:\n  local:\n    type: openai\n    url: $env.AGENZ_TEST_UNSET_URL\nsteps:\n  a:\n    prompt: hi\n"
+    );
+    let opts = LoadOptions { strict_env, ..LoadOptions::default() };
+    let r = load(&src, &opts);
+    assert_eq!(r.is_ok(), loads, "{:?}", r.err().map(|e| common::show(&e.diagnostics)));
+}
+
+/// A prompts folder `./prompts` holding `files`; no other folder exists.
+fn folder(files: &'static [(&'static str, &'static str)]) -> Box<PromptsFn> {
+    Box::new(move |dir: &str| {
+        Ok((dir == "./prompts" || dir == "prompts")
+            .then(|| files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect()))
+    })
+}
+
+#[rstest]
+#[case::default_folder_absent(&[], "", None)]
+#[case::default_folder_found(&[("a.md", "Hi {{ $input }}")], "", None)]
+#[case::explicit_folder_missing(&[], "prompts: ./elsewhere\n", Some(DiagCode::Parse))]
+#[case::include_missing(&[("a.md", "{% include \"partials/x.md\" %}")], "", Some(DiagCode::Parse))]
+#[case::folder_and_inline(&[("a.md", "Hi")], "", Some(DiagCode::PromptsBoth))]
+#[case::step_file_without_step(&[("a.md", "Hi"), ("b.md", "Bye")], "", Some(DiagCode::UnusedPromptFile))]
+fn prompts_folder(
+    #[case] files: &'static [(&'static str, &'static str)],
+    #[case] extra: &str,
+    #[case] code: Option<DiagCode>,
+) {
+    let read = folder(files);
+    let opts = LoadOptions { prompts: Some(read.as_ref()), ..LoadOptions::default() };
+    let step = match code {
+        Some(DiagCode::PromptsBoth) => "  a:\n    prompt: inline\n",
+        _ if files.is_empty() => "  a:\n    prompt: inline\n",
+        _ => "  a:\n",
+    };
+    let src = format!("{H}{extra}steps:\n{step}");
+    let ds = validate(&src, &opts);
+    match code {
+        None => assert!(ds.is_empty(), "{}", common::show(&ds)),
+        Some(c) => assert!(ds.iter().any(|d| d.code == c), "no {c:?}:\n{}", common::show(&ds)),
+    }
+}

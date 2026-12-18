@@ -1,0 +1,42 @@
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Refund:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
+ask:
+  lead:
+    http: https://ops.example.com/approvals
+tools:
+  issue:
+    command: [./bin/refund]
+steps:
+  refund:
+    ask: lead
+    question: "Refund for {{ $input }}?"
+    choices: Refund
+    allow_other: true
+    timeout: 24h
+    default: reject
+    next:
+      approve: full
+      partial: part
+      reject: done
+      other: done
+  full:
+    tool: issue
+    with: { amount: 100 }
+    next: done
+  part:
+    tool: issue
+    with: { amount: $refund.partial.amount }
+    check:
+      $refund.partial.amount: number > 0 and $_ < 100
+    next: done
+  done:
+    return:
+      decision: $refund
+      reason: "{{ $refund.reject.reason }}"
+      approved: $refund.approve

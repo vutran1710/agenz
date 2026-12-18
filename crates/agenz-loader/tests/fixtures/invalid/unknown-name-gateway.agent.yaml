@@ -1,0 +1,7 @@
+# expect: UnknownName @ models.fast.via
+name: t
+models:
+  fast: { use: x, via: cf }
+steps:
+  a:
+    prompt: hi

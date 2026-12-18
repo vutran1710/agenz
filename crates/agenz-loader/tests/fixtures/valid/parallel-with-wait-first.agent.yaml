@@ -1,0 +1,20 @@
+name: t
+models:
+  fast: { use: anthropic/claude-haiku-5-5 }
+  smart: { use: claude-sonnet-5-5, via: anthropic, temperature: 0.2, max_tokens: 2048, timeout: 45s, retries: 1, fallback: [fast] }
+steps:
+  start:
+    prompt: "Plan {{ $input }}"
+    next: [fast_answer, smart_answer]
+  fast_answer:
+    prompt: "Answer briefly: {{ $input }}"
+    model: fast
+    next: reply
+  smart_answer:
+    prompt: "Answer carefully: {{ $input }}"
+    model: smart
+    next: reply
+  reply:
+    wait: first
+    return:
+      answer: first_of($fast_answer, $smart_answer)

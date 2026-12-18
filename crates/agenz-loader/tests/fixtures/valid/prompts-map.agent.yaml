@@ -1,0 +1,11 @@
+name: t
+model: anthropic/claude-haiku-5-5
+prompts:
+  _system: Be brief.
+  greet: "Say hi to {{ $input }}"
+  greet.system: Be warm.
+  bye: Say bye.
+steps:
+  greet:
+  bye:
+    model: default

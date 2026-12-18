@@ -1,0 +1,11 @@
+# expect: TypeMismatch @ steps.a.choices
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    ask: user
+    question: Which?
+    choices: one of [a, b]
+    next:
+      a: end
+      b: end

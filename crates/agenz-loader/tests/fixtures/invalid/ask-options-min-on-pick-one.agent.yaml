@@ -1,0 +1,11 @@
+# expect: AskOptions @ steps.a.min
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  L: one of [a, b, c]
+steps:
+  a:
+    ask: user
+    question: Labels?
+    choices: L
+    min: 1

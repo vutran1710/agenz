@@ -1,0 +1,8 @@
+# expect: Parse @ inputs
+name: t
+model: anthropic/claude-haiku-5-5
+inputs:
+  q: text
+steps:
+  a:
+    prompt: hi

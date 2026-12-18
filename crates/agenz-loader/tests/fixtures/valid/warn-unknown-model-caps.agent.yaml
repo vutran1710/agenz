@@ -1,0 +1,9 @@
+# warn: UnknownModelCaps @ steps.a
+name: t
+model: mystery-model
+types:
+  R: { ok: yes/no }
+steps:
+  a:
+    prompt: hi
+    returns: R

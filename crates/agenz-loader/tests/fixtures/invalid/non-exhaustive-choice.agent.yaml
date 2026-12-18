@@ -1,0 +1,17 @@
+# expect: NonExhaustiveMatch @ steps.refund.next
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Refund: one of [approve, reject, escalate]
+ask:
+  lead: {}
+steps:
+  refund:
+    ask: lead
+    question: Refund?
+    choices: Refund
+    next:
+      approve: done
+      reject: done
+  done:
+    return: ok

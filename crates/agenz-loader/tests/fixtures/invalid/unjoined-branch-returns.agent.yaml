@@ -1,0 +1,20 @@
+# expect: UnjoinedBranches @ steps.s.next
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    prompt: go
+    next: [a, b]
+  a:
+    prompt: one
+    match: has($context.x)
+    next:
+      yes: out
+      no: j
+  b:
+    prompt: two
+    next: j
+  out:
+    return: early
+  j:
+    prompt: join

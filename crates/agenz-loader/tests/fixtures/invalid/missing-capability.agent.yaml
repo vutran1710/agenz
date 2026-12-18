@@ -1,0 +1,9 @@
+# expect: MissingCapability @ steps.a
+name: t
+model: text-only-1
+types:
+  R: { ok: yes/no }
+steps:
+  a:
+    prompt: hi
+    returns: R

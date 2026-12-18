@@ -1,0 +1,21 @@
+# expect: UnjoinedBranches @ steps.a.next
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  s:
+    prompt: go
+    next: [a, x]
+  a:
+    prompt: a
+    next: [b, c]
+  b:
+    prompt: b
+    next: j
+  c:
+    prompt: c
+    next: j
+  x:
+    prompt: x
+    next: j
+  j:
+    prompt: join

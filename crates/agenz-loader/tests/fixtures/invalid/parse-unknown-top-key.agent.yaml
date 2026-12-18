@@ -1,0 +1,7 @@
+# expect: Parse @ modle
+name: t
+modle: x
+model: m
+steps:
+  a:
+    prompt: hi

@@ -1,7 +1,8 @@
 //! Templates: minijinja with `$name` references.
 //!
 //! Inside `{{ }}` and `{% %}` tags, `$name` is rewritten to `__name` (outside string
-//! literals). Non-string values render as compact JSON. Filters: `json`, `yaml`, `bullet`.
+//! literals). Non-string values render as compact JSON. Filters: `truncate`, `json`,
+//! `yaml`, `bullet`.
 
 use serde_json::Value;
 
@@ -61,6 +62,54 @@ pub fn rewrite(src: &str) -> String {
         out.push(ch);
         i += ch.len_utf8();
     }
+    out
+}
+
+/// Replace every whole occurrence of the reference path `path` (e.g. `__refund.approve`)
+/// in rewritten template text with `with`. A match must not be part of a longer name
+/// or path.
+pub fn replace_path(src: &str, path: &str, with: &str) -> String {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find(path) {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + path.len()..].chars().next();
+        let whole =
+            !before.is_some_and(|c| ident(c) || c == '.') && !after.is_some_and(|c| ident(c) || c == '.' || c == '(');
+        out.push_str(&rest[..i]);
+        out.push_str(if whole { with } else { path });
+        rest = &rest[i + path.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Like [`replace_path`], but also replaces `path` where a longer path continues it:
+/// `__refund.partial` in `__refund.partial.amount`.
+pub fn replace_path_prefix(src: &str, path: &str, with: &str) -> String {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find(path) {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + path.len()..].chars().next();
+        let whole = !before.is_some_and(|c| ident(c) || c == '.') && !after.is_some_and(|c| ident(c) || c == '(');
+        out.push_str(&rest[..i]);
+        out.push_str(if whole { with } else { path });
+        rest = &rest[i + path.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Cut text to at most `n` characters, ending with `…` when cut.
+pub fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(n.saturating_sub(1)).collect();
+    out.push('…');
     out
 }
 

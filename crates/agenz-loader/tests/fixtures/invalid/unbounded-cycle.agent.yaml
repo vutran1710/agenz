@@ -1,0 +1,15 @@
+# expect: UnboundedCycle @ steps.a
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  R: { ok: yes/no }
+steps:
+  a:
+    prompt: hi
+  b:
+    prompt: check
+    returns: R
+    match: $b.ok
+    next:
+      yes: end
+      no: a

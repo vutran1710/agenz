@@ -1,0 +1,8 @@
+# expect: TypeMismatch @ steps.a.check.$input
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+    check:
+      $input: number > 0

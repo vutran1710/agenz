@@ -47,26 +47,15 @@ impl<'s> Diags<'s> {
     /// Report an expression diagnostic found in the text of `node`. `text` is the text
     /// the expression was compiled from (offsets in the diagnostic refer to it).
     pub fn expr(&mut self, path: &str, node: &Node, text: &str, e: &ExprDiag) {
-        let code = match e.kind {
-            DiagKind::Syntax => DiagCode::Parse,
-            DiagKind::UnknownField => DiagCode::UnknownField,
-            DiagKind::UnknownStep => DiagCode::UnknownStep,
-            DiagKind::TypeMismatch => DiagCode::TypeMismatch,
-        };
         let span = self.expr_span(node, text, e.start, e.end);
-        self.push(code, path, Some(span), e.message.clone());
+        self.push(code_of(e), path, Some(span), e.message.clone());
     }
 
     /// An expression error in text read from another file (a `prompts:` file): reported
     /// at `node`, with the file's line and column in the message when the error has a
     /// narrower position than the whole text.
     pub fn expr_in_file(&mut self, path: &str, node: &Node, file: &str, text: &str, e: &ExprDiag) {
-        let code = match e.kind {
-            DiagKind::Syntax => DiagCode::Parse,
-            DiagKind::UnknownField => DiagCode::UnknownField,
-            DiagKind::UnknownStep => DiagCode::UnknownStep,
-            DiagKind::TypeMismatch => DiagCode::TypeMismatch,
-        };
+        let code = code_of(e);
         let at = if e.start == 0 && e.end >= text.len() {
             file.to_string()
         } else {
@@ -93,6 +82,16 @@ impl<'s> Diags<'s> {
             return node.span;
         };
         self.span_at(body + start, end - start)
+    }
+}
+
+/// The diagnostic code of an expression problem.
+pub(crate) fn code_of(e: &ExprDiag) -> DiagCode {
+    match e.kind {
+        DiagKind::Syntax => DiagCode::Parse,
+        DiagKind::UnknownField => DiagCode::UnknownName,
+        DiagKind::UnknownStep => DiagCode::UnknownStep,
+        DiagKind::TypeMismatch => DiagCode::TypeMismatch,
     }
 }
 

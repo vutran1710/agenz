@@ -93,7 +93,7 @@ fn render(ty: &Ty, mode: SchemaMode) -> Value {
         Ty::Named(n) => json!({"$ref": format!("#/$defs/{n}")}),
         Ty::OrCustom(t) => json!({"anyOf": [
             render(t, mode),
-            {"type": "object", "properties": {"custom": {"type": "string"}}, "required": ["custom"], "additionalProperties": false}
+            {"type": "object", "properties": {"other": {"type": "string"}}, "required": ["other"], "additionalProperties": false}
         ]}),
         Ty::Result(t) => json!({"oneOf": [
             {"type": "object", "properties": {"Ok": render(t, mode)}, "required": ["Ok"], "additionalProperties": false},

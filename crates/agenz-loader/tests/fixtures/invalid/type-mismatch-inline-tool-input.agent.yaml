@@ -1,0 +1,9 @@
+# expect: TypeMismatch @ tools.t.input
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  t:
+    input: { id: text }
+steps:
+  a:
+    tool: t

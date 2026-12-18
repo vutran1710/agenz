@@ -1,0 +1,8 @@
+# expect: Parse @ models
+name: t
+model: x
+models:
+  fast: { use: y }
+steps:
+  a:
+    prompt: hi

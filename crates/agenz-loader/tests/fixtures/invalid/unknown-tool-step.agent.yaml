@@ -1,0 +1,8 @@
+# expect: UnknownTool @ steps.a.tool
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup: {}
+steps:
+  a:
+    tool: lookpu

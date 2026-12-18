@@ -1,0 +1,10 @@
+# expect: UnknownPerson @ steps.a.ask
+name: t
+model: anthropic/claude-haiku-5-5
+ask:
+  admin: {}
+steps:
+  a:
+    ask: amdin
+    question: Ok?
+    choices: yes/no

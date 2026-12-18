@@ -1,0 +1,20 @@
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Label: one of [bug, feature, question]
+ask:
+  a: pause
+  b: pause
+steps:
+  labels:
+    ask: [a, b]
+    need: all
+    question: "Labels for {{ $input }}?"
+    choices: Label
+    pick: many
+    min: 1
+    max: 2
+    allow_other: true
+    default: [question]
+  done:
+    return: $labels

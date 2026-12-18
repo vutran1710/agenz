@@ -1,0 +1,5 @@
+# expect: Parse @ model
+name: t
+steps:
+  a:
+    prompt: hi

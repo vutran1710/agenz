@@ -1,0 +1,30 @@
+name: t
+gateways:
+  cf:
+    type: cloudflare
+    account_id: $env.CF_ACCOUNT_ID
+    gateway_id: support-prod
+    provider: anthropic
+    api_key: "{{ $env.OPENROUTER_API_KEY }}"
+  local:
+    type: openai
+    url: http://localhost:8000/v1
+  internal:
+    type: custom
+models:
+  smart: { use: claude-sonnet-5-5, via: cf }
+  local: { use: llama, via: local }
+  own: { use: mine, via: internal }
+ask:
+  ops:
+    slack: { channel: "#ops", token: $env.SLACK_BOT_TOKEN }
+  app_person: {}
+steps:
+  a:
+    prompt: hi
+  b:
+    run: log_it
+    with: { text: $a }
+  c:
+    prompt: bye
+    model: own

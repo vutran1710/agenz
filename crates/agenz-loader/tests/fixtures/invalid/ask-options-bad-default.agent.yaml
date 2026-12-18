@@ -1,0 +1,11 @@
+# expect: AskOptions @ steps.a.default
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  L: one of [a, b]
+steps:
+  a:
+    ask: user
+    question: Which?
+    choices: L
+    default: c

@@ -1,0 +1,11 @@
+# expect: UnknownName @ tools.t.http.headers.Authorization
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  t:
+    http:
+      url: https://example.com
+      headers: { Authorization: $env.AGENZ_TEST_UNSET }
+steps:
+  a:
+    tool: t

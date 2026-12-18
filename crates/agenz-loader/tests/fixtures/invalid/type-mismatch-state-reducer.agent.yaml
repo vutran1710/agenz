@@ -1,0 +1,11 @@
+# expect: TypeMismatch @ steps.research
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Finding: { q: text }
+state:
+  findings: list of Finding
+steps:
+  research:
+    prompt: hi
+    save: findings

@@ -1,0 +1,14 @@
+# expect: UnknownPerson @ tools.t.confirm
+name: t
+model: anthropic/claude-haiku-5-5
+ask:
+  admin: {}
+tools:
+  t:
+    confirm: boss
+steps:
+  a:
+    tool: t
+    next: b
+  b:
+    prompt: done

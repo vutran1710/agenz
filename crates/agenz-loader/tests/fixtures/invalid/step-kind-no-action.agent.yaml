@@ -1,0 +1,8 @@
+# expect: StepKind @ steps.b
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  a:
+    prompt: hi
+  b:
+    returns: text

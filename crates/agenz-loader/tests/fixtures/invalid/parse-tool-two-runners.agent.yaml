@@ -1,0 +1,10 @@
+# expect: Parse @ tools.t
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  t:
+    command: [./x]
+    http: https://example.com
+steps:
+  a:
+    tool: t
