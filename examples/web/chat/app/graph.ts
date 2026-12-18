@@ -7,9 +7,11 @@ export type GraphNode = { id: string; kind: string; x: number; y: number };
 export type GraphEdge = { from: string; to: string; label?: string; dashed?: boolean; d: string; lx: number; ly: number };
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; width: number; height: number };
 
-export const NODE_W = 132;
-export const NODE_H = 42;
-const ROW = 84;
+export const NODE_W = 132; // room for a step's name beside its dot
+const NODE_H = 42;
+/** A step's dot: edges start and end on it. */
+export const DOT = 7;
+const ROW = 58;
 const GAP = 40;
 const SIDE = 76; // room for cycles on the left and long edges on the right
 
@@ -68,11 +70,11 @@ export function graphOf(yaml: string): Graph {
     const [a, b] = [at[e.from], at[e.to]];
     if (back(e)) {
       // A cycle: out of the left side, up, and into the left side of the earlier step.
-      const [x1, x2] = [a.x - NODE_W / 2, b.x - NODE_W / 2];
+      const [x1, x2] = [a.x - DOT, b.x - DOT];
       const bx = Math.min(x1, x2) - SIDE / 2 - 8;
       return { ...e, d: `M${x1},${a.y} C${bx},${a.y} ${bx},${b.y} ${x2},${b.y}`, lx: bx + 4, ly: (a.y + b.y) / 2 };
     }
-    const [y1, y2] = [a.y + NODE_H / 2, b.y - NODE_H / 2];
+    const [y1, y2] = [a.y + DOT, b.y - DOT - 2];
     if (b.y - a.y > ROW) {
       // Skips a row: bow out to the side, past the steps in between.
       const side = a.x < centre ? -1 : 1;

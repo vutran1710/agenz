@@ -43,26 +43,31 @@
   --font-mono: var(--mono), monospace;
 }
 
-/* The graph: idle steps white, the running step red, a step waiting for a person pale red. */
-.flow .node rect { fill: var(--color-base-100); transition: fill 0.35s; }
-.flow .node .name { font: 600 13px var(--font-mono); fill: var(--color-base-content); }
-.flow .node .kind { font: 10.5px var(--font-mono); fill: #6b6b6b; }
-.flow .node.done rect { fill: var(--color-base-content); }
-.flow .node.done text { fill: var(--color-base-100); }
-.flow .node.active rect { fill: var(--color-primary); animation: beat 1s infinite; }
-.flow .node.active text { fill: var(--color-primary-content); }
-.flow .node.waiting rect { fill: var(--color-accent); animation: beat 1.6s infinite; }
-.flow .node.waiting text { fill: var(--color-primary); }
-.flow .node.failed rect { fill: var(--color-secondary); }
-.flow .node.failed text { fill: #fff; }
-.flow .edge path { fill: none; stroke: #c4c4c4; stroke-width: 1.5; transition: stroke 0.35s; }
+/* The graph, on black: a dot per step. Not reached: a grey ring; done: white; running:
+   red, pulsing; waiting for a person: pale red, pulsing slower. Edges taken turn white,
+   the one being taken runs red. */
+.flow .dot { fill: var(--color-neutral); stroke: #5a5a5a; stroke-width: 1.5; transition: fill 0.35s, stroke 0.35s; }
+.flow .node.end .dot { stroke-width: 3; }
+.flow .node .name { font: 600 12.5px var(--font-mono); fill: #9a9a9a; transition: fill 0.35s; }
+.flow .node .kind { font: 10px var(--font-mono); fill: #6b6b6b; }
+.flow .node.done .dot { fill: #fff; stroke: #fff; }
+.flow .node.done .name { fill: #fff; }
+.flow .node.active .dot { fill: var(--color-primary); stroke: #fff; }
+.flow .node.active .name { fill: #fff; }
+.flow .node.waiting .dot { fill: var(--color-accent); stroke: var(--color-accent); }
+.flow .node.waiting .name { fill: var(--color-accent); }
+.flow .node.failed .dot { fill: var(--color-secondary); stroke: #fff; }
+.flow .node.failed .name { fill: #fff; }
+.flow .pulse { fill: none; stroke: var(--color-primary); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: ping 1.2s ease-out infinite; }
+.flow .node.waiting .pulse { stroke: var(--color-accent); animation-duration: 2s; }
+.flow .edge path { fill: none; stroke: #333; stroke-width: 1.5; transition: stroke 0.35s; }
 .flow .edge.dashed path { stroke-dasharray: 4 4; }
-.flow .edge.taken path { stroke: var(--color-base-content); stroke-width: 2; }
+.flow .edge.taken path { stroke: #fff; stroke-width: 1.75; }
 .flow .edge.flowing path { stroke: var(--color-primary); stroke-width: 2.5; stroke-dasharray: 7 5; animation: flow 0.6s linear infinite; }
-.flow .edge text { font: 10.5px var(--font-mono); fill: #6b6b6b; paint-order: stroke; stroke: var(--color-base-200); stroke-width: 5px; }
-.flow .edge.taken text, .flow .edge.flowing text { fill: var(--color-base-content); }
-.flow .arrow.idle { fill: #c4c4c4; }
-.flow .arrow.taken { fill: var(--color-base-content); }
+.flow .edge text { font: 10px var(--font-mono); fill: #fff; paint-order: stroke; stroke: var(--color-neutral); stroke-width: 5px; opacity: 0; transition: opacity 0.35s; }
+.flow .edge.taken text, .flow .edge.flowing text { opacity: 1; } /* an edge's cases show once the run takes it */
+.flow .arrow.idle { fill: #333; }
+.flow .arrow.taken { fill: #fff; }
 .flow .arrow.flowing { fill: var(--color-primary); }
 
 /* The agent file: the lines of each step, in the step's state. */
@@ -76,5 +81,6 @@
 .event.run_ended { font-weight: 600; }
 
 @keyframes beat { 50% { opacity: 0.6; } }
+@keyframes ping { from { transform: scale(1); opacity: 0.9; } to { transform: scale(3.2); opacity: 0; } }
 @keyframes flow { to { stroke-dashoffset: -12; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

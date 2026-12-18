@@ -3,7 +3,7 @@
 import type { RunEvent } from "agenz";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { NODE_H, NODE_W, type Graph } from "./graph";
+import { DOT, type Graph } from "./graph";
 
 const short = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
@@ -38,6 +38,7 @@ function progress(events: RunEvent[]) {
 /** The agent's graph, with the step the run is on lit up. */
 function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }) {
   return (
+    <div className="rounded-box bg-neutral px-2 py-3">
     <svg viewBox={`0 0 ${graph.width} ${graph.height}`} className="flow mx-auto max-h-[48vh] w-full" role="img" aria-label="The agent's steps">
       <defs>
         {["idle", "taken", "flowing"].map((m) => (
@@ -62,14 +63,19 @@ function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }
           </g>
         );
       })}
-      {graph.nodes.map((n) => (
-        <g key={n.id} className={`node ${run.state[n.id] ?? ""}`} transform={`translate(${n.x - NODE_W / 2},${n.y - NODE_H / 2})`}>
-          <rect width={NODE_W} height={NODE_H} rx={n.id === "end" ? NODE_H / 2 : 10} />
-          <text x={NODE_W / 2} y={n.kind ? 17 : NODE_H / 2} textAnchor="middle" dominantBaseline="middle" className="name">{n.id}</text>
-          {n.kind && <text x={NODE_W / 2} y={31} textAnchor="middle" dominantBaseline="middle" className="kind">{n.kind}</text>}
-        </g>
-      ))}
+      {graph.nodes.map((n) => {
+        const state = run.state[n.id] ?? "";
+        return (
+          <g key={n.id} className={`node ${state} ${n.id === "end" ? "end" : ""}`} transform={`translate(${n.x},${n.y})`}>
+            {(state === "active" || state === "waiting") && <circle r={DOT} className="pulse" />}
+            <circle r={DOT} className="dot" />
+            <text x={DOT + 7} y={n.kind ? -5 : 0} dominantBaseline="middle" className="name">{n.id}</text>
+            {n.kind && <text x={DOT + 7} y={9} dominantBaseline="middle" className="kind">{n.kind}</text>}
+          </g>
+        );
+      })}
     </svg>
+    </div>
   );
 }
 
