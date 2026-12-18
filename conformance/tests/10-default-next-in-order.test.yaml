@@ -1,0 +1,13 @@
+agent: ../agents/10-default-next.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Where is my parcel?
+mock:
+  steps:
+    draft: "Thanks for writing. Your parcel left our warehouse on Monday and should arrive soon."
+    shorten: "Your parcel left on Monday and should arrive soon."
+    sign: "Your parcel left on Monday and should arrive soon. Best, the Support Team"
+expect:
+  status: completed
+  ran: [draft, shorten, sign]
+  steps: 3
+  output: "Your parcel left on Monday and should arrive soon. Best, the Support Team"

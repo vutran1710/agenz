@@ -1,0 +1,17 @@
+# expect: UnknownPerson @ steps.send.with.body
+name: bad-inline-person
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+checkpoints: sqlite
+tools:
+  send_email: {}
+steps:
+  drafts:
+    prompt: "Write two replies to {{ $input }}"
+    returns: list of text
+  send:
+    tool: send_email
+    with:
+      to: $context.email
+      body: ask.custmer("Which reply should we send?", $drafts)

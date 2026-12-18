@@ -1,0 +1,10 @@
+agent: ../agents/16-match-choice.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I bought this lamp two years ago.
+mock:
+  steps:
+    decide: { reject: { reason: outside the 30-day window } }
+expect:
+  status: completed
+  ran: [decide, deny]
+  output: { outcome: denied, reason: outside the 30-day window }

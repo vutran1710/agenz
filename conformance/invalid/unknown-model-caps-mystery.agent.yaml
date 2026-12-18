@@ -1,0 +1,9 @@
+# expect: UnknownModelCaps @ models.mystery
+# A warning only: an unknown model is assumed capable.
+name: mystery-model
+models:
+  mystery:
+    use: acme/mystery-model-9
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

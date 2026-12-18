@@ -1,0 +1,23 @@
+# expect: UnjoinedBranches @ steps.topic.next.billing
+# The `invoice` branch of the billing fork can end the run.
+name: unjoined-case-fork
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup_invoice: {}
+  search_docs: {}
+steps:
+  topic:
+    classify: $input
+    next:
+      billing: { to: [invoice, history], description: Charges and refunds }
+      other: reply
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    next: end
+  history:
+    tool: search_docs
+    with: { query: $input }
+    next: reply
+  reply:
+    prompt: "Answer {{ $input }}"

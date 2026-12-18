@@ -1,0 +1,12 @@
+# Without `next:`, each step goes to the next one written. After the last step the run
+# ends, and its result is the output.
+name: reply-polisher
+model: anthropic/claude-haiku-5-5
+
+steps:
+  draft:
+    prompt: "Draft a reply to: {{ $input }}"
+  shorten:
+    prompt: "Shorten this reply: {{ $draft }}"
+  sign:
+    prompt: "Add a friendly sign-off: {{ $shorten }}"

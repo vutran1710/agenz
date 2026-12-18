@@ -1,0 +1,8 @@
+# expect: Parse @ descripton
+# An unknown top-level key; the message suggests `description`.
+name: typo-top
+descripton: Answers questions
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

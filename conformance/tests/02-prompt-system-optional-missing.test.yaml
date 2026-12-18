@@ -1,0 +1,10 @@
+# `phone` is `text?`, so a result without it is valid.
+agent: ../agents/02-prompt-system.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: "Ada Lovelace | ada@example.com"
+mock:
+  steps:
+    extract: { name: Ada Lovelace, email: ada@example.com }
+expect:
+  status: completed
+  output: { name: Ada Lovelace, email: ada@example.com }

@@ -1,0 +1,11 @@
+# expect: UnknownStep @ steps.topic.next.billing
+name: bad-case-target
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    classify: $input
+    next:
+      billing: billing_reply
+      other: reply
+  reply:
+    prompt: "Answer: {{ $input }}"

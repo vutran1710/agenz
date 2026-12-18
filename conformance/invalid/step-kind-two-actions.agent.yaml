@@ -1,0 +1,11 @@
+# expect: StepKind @ steps.lookup
+# A step does one thing: here both `prompt` and `tool`.
+name: two-actions
+model: anthropic/claude-haiku-5-5
+tools:
+  search: {}
+steps:
+  lookup:
+    prompt: "Find {{ $input }}"
+    tool: search
+    with: { q: $input }

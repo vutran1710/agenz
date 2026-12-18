@@ -1,0 +1,11 @@
+# Context keys the app did not pass read as empty.
+agent: ../agents/13-context-env.agent.yaml
+env: { OPENROUTER_API_KEY: test, REGION: us }
+context: {}
+expect:
+  status: completed
+  output:
+    region: us
+    plan: free
+    has_email: false
+    greeting: Hello from us

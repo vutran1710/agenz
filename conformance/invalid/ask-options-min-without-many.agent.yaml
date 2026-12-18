@@ -1,0 +1,14 @@
+# expect: AskOptions @ steps.decide.min
+name: min-without-many
+model: anthropic/claude-haiku-5-5
+types:
+  Verdict: one of [publish, hold]
+ask:
+  editor: pause
+checkpoints: sqlite
+steps:
+  decide:
+    ask: editor
+    question: "Publish {{ $input }}?"
+    choices: Verdict
+    min: 1

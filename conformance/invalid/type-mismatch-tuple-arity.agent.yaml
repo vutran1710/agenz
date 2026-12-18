@@ -1,0 +1,28 @@
+# expect: TypeMismatch @ steps.review.next.yes
+# `match:` is a list of two values; the `yes` pattern has one.
+name: wrong-arity
+model: anthropic/claude-haiku-5-5
+types:
+  FactCheck: { ok: yes/no, gaps: list of text }
+  StyleCheck: { ok: yes/no, notes: text }
+steps:
+  draft:
+    prompt: "Draft a post about {{ $input }}"
+    next: [facts, style]
+  facts:
+    prompt: "Check the facts: {{ $draft }}"
+    returns: FactCheck
+    next: review
+  style:
+    prompt: "Check the style: {{ $draft }}"
+    returns: StyleCheck
+    next: review
+  review:
+    match: [$facts.ok, $style.ok]
+    next:
+      "yes": publish
+      _: reject
+  publish:
+    return: { published: true }
+  reject:
+    return: { published: false }

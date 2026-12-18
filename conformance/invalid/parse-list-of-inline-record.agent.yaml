@@ -1,0 +1,8 @@
+# expect: Parse @ steps.research.returns
+# `list of` takes a type word or a type name, never `{ … }`.
+name: inline-list
+model: anthropic/claude-haiku-5-5
+steps:
+  research:
+    prompt: "Research {{ $input }}"
+    returns: "list of { question: text, answer: text }"

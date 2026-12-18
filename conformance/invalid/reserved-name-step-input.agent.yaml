@@ -1,0 +1,8 @@
+# expect: ReservedName @ steps.input
+name: step-input
+model: anthropic/claude-haiku-5-5
+steps:
+  input:
+    prompt: "Clean up this text: {{ $context.raw }}"
+  answer:
+    prompt: "Answer the question."

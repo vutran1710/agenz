@@ -1,0 +1,25 @@
+agent: ../agents/46-events.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: INV-7
+mock:
+  tools:
+    lookup_invoice: { status: paid }
+  steps:
+    message: Invoice INV-7 is paid.
+  handlers:
+    record_notice: { recorded: true }
+expect:
+  status: completed
+  events:
+    - run_started
+    - step_started      # invoice
+    - tool_called
+    - state_updated     # invoice
+    - step_ended
+    - step_started      # message
+    - state_updated     # message
+    - step_ended
+    - step_started      # log
+    - state_updated     # log
+    - step_ended
+    - run_ended

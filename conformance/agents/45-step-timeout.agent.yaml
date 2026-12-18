@@ -1,0 +1,26 @@
+# A step's time limit is its own `timeout`, else limits.step_timeout. A timeout is a
+# step error, so on_error decides; failing the run sets stopped_by timeout:<step>.
+name: timed-lookup
+model: anthropic/claude-haiku-5-5
+
+limits:
+  step_timeout: 200ms
+
+tools:
+  primary_api: {}
+  backup_api: {}
+
+steps:
+  primary:
+    tool: primary_api
+    with: { q: $input }
+    on_error: backup
+    next: done
+  backup:
+    tool: backup_api
+    with: { q: $input }
+    timeout: 1s
+  done:
+    return:
+      primary_ok: has($primary)
+      used_backup: has($backup)

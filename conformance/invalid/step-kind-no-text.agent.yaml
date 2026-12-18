@@ -1,0 +1,9 @@
+# expect: StepKind @ steps.summarize
+# No action, no `match:`, and no prompt for it in a prompts folder or map.
+name: no-text
+model: anthropic/claude-haiku-5-5
+steps:
+  draft:
+    prompt: "Draft a reply to {{ $input }}"
+  summarize:
+    returns: text

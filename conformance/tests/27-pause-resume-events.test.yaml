@@ -1,0 +1,10 @@
+# A paused run's events: the pending ask is announced with ask_pending.
+agent: ../agents/27-pause-resume.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: twelve people, two days
+mock:
+  steps:
+    plan: Two days in Lisbon with a cooking class.
+expect:
+  status: paused
+  events: [run_started, step_started, state_updated, step_ended, step_started, ask_pending]

@@ -1,0 +1,14 @@
+agent: ../agents/08-on-error.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: reset password
+mock:
+  tools:
+    audit_log: { logged: true }
+    primary_search: { hits: [kb-12] }
+  steps:
+    answer: "Use the reset link on the sign-in page."
+expect:
+  status: completed
+  ran: [audit, primary, answer]
+  not_ran: [backup]
+  output: "Use the reset link on the sign-in page."

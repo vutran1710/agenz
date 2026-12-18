@@ -1,0 +1,16 @@
+# The audit log fails; on_error: skip goes on to the next step with an empty result.
+agent: ../agents/08-on-error.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: reset password
+mock:
+  tool_errors:
+    audit_log: audit store is full
+  tools:
+    primary_search: { hits: [kb-12] }
+  steps:
+    answer: "Use the reset link on the sign-in page."
+expect:
+  status: completed
+  ran: [primary, answer]
+  not_ran: [backup]
+  runs: { audit: 1 }

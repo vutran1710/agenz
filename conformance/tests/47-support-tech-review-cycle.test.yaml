@@ -1,0 +1,26 @@
+# Tech: tags, then tips, then a reply that the review sends back once.
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: The app logs me out every few minutes.
+context: { customer_id: c2 }
+mock:
+  steps:
+    topic: tech
+    tags: [account, login]
+    tips: ["Clear the app's cache.", "Set your phone's clock automatically."]
+  sequences:
+    reply: [A long reply., A short reply.]
+    review: [{ ok: false, notes: too long }, { ok: true, notes: good }]
+  handlers:
+    log_conversation: { logged: true }
+expect:
+  status: completed
+  ran: [topic, tags, tips, reply, review, reply, review, log, done]
+  not_ran: [invoice, history, refund, send]
+  runs: { reply: 2, review: 2 }
+  output:
+    reply: A short reply.
+    topic: tech
+  state:
+    tags: [account, login]
+    tips: ["Clear the app's cache.", "Set your phone's clock automatically."]

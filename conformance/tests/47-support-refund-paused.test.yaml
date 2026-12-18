@@ -1,0 +1,30 @@
+# Nobody answers the refund question yet: the run pauses at `refund`.
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for my last order.
+context: { customer_id: c1 }
+mock:
+  steps:
+    topic: billing
+    reply: We will call you about the refund.
+    review: { ok: true, notes: fine }
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40, status: paid }
+    search_docs: { results: [] }
+  handlers:
+    log_conversation: { logged: true }
+expect:
+  status: paused
+  pending: [refund]
+  ran: [topic, invoice]
+  not_ran: [reply]
+then:
+  - people:
+      refund: { other: Call the customer before refunding. }
+    expect:
+      status: completed
+      ran: [reply, review, log, done]
+      not_ran: [full_refund, partial_refund]
+      output:
+        reply: We will call you about the refund.
+        topic: billing

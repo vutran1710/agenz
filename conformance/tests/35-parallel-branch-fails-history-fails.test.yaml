@@ -1,0 +1,17 @@
+# `reply` reads the failed branch's result, so it fails with that branch's error.
+agent: ../agents/35-parallel-branch-fails.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Why was I charged twice?
+context: { customer_id: c1 }
+mock:
+  steps:
+    question: Why was the customer charged twice?
+    reply: unused
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40 }
+  tool_errors:
+    search_docs: search index offline
+expect:
+  status: failed
+  ran: [question, invoice]
+  error: { kind: host }

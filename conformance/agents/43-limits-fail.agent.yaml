@@ -1,0 +1,16 @@
+# on_limit defaults to fail: past max_steps the run fails with kind `limit`.
+name: strict-pipeline
+model: anthropic/claude-haiku-5-5
+
+limits:
+  max_steps: 3
+
+steps:
+  outline:
+    prompt: "Outline a post about {{ $input }}"
+  draft:
+    prompt: "Draft the post from this outline: {{ $outline }}"
+  edit:
+    prompt: "Edit this draft: {{ $draft }}"
+  publish:
+    prompt: "Write the final version of: {{ $edit }}"

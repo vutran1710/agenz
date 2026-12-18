@@ -1,0 +1,53 @@
+# Every reducer, through `save:` into declared fields, over three rounds of a loop:
+# `list of` appends, `unique list of` ignores duplicates, `total` adds, `highest` and
+# `lowest` keep the max and min, and an undeclared field keeps the latest value.
+# Saving a list into a list field adds each item.
+name: score-rounds
+model: anthropic/claude-haiku-5-5
+
+state:
+  notes: list of text
+  links: list of text
+  tags: unique list of text
+  cost: total
+  best: highest
+  worst: lowest
+
+steps:
+  note:
+    prompt: "Write a one-line note on attempt {{ $run.runs.note }} at: {{ $input }}"
+    save: notes
+    max_runs: 3
+    on_max: done
+  link:
+    prompt: "List the links this attempt used."
+    returns: list of text
+    save: links
+  tag:
+    prompt: "List tags for this attempt."
+    returns: list of text
+    save: tags
+  price:
+    prompt: "What did this attempt cost?"
+    returns: number
+    save: cost
+  high:
+    prompt: "Score this attempt from 0 to 10."
+    returns: number
+    save: best
+  low:
+    prompt: "Score this attempt from 0 to 10 once more."
+    returns: number
+    save: worst
+  latest:
+    prompt: "Sum up this attempt in three words."
+    next: note
+  done:
+    return:
+      notes: $notes
+      links: $links
+      tags: $tags
+      cost: $cost
+      best: $best
+      worst: $worst
+      latest: $latest

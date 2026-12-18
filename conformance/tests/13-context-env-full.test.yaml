@@ -1,0 +1,10 @@
+agent: ../agents/13-context-env.agent.yaml
+env: { OPENROUTER_API_KEY: test, REGION: eu }
+context: { plan: pro, email: ada@example.com }
+expect:
+  status: completed
+  output:
+    region: eu
+    plan: pro
+    has_email: true
+    greeting: Hello from eu

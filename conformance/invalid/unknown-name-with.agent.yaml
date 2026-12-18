@@ -1,0 +1,13 @@
+# expect: UnknownName @ steps.refund.with.amount
+name: bad-with-ref
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup_invoice: {}
+  issue_refund: {}
+steps:
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+  refund:
+    tool: issue_refund
+    with: { invoice_id: $invoice.id, amount: $invoce.amount }

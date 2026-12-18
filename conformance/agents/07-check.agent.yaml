@@ -1,0 +1,23 @@
+# `check:` validates values before a step runs: a type, then an optional condition.
+# A failing check is a step error of kind `check`, and the tool is not called.
+name: refund-guard
+model: anthropic/claude-haiku-5-5
+
+types:
+  RefundRequest: { invoice_id: text, amount: number }
+
+tools:
+  lookup_invoice: {}
+  issue_refund:
+    input: RefundRequest
+
+steps:
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+  refund:
+    tool: issue_refund
+    with: { invoice_id: $invoice.id, amount: $invoice.amount }
+    check:
+      $invoice.id: text
+      $invoice.amount: number > 0

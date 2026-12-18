@@ -1,0 +1,16 @@
+agent: ../agents/31-parallel-all.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: How do I rotate an API key?
+mock:
+  steps:
+    query: rotate api key
+    web: ["https://example.com/rotate", "https://example.com/keys"]
+    docs: [wiki/api-keys]
+    answer: "Create a new key, deploy it, then revoke the old one."
+  delays:
+    docs: 300ms
+expect:
+  status: completed
+  ran: [query, docs, answer]
+  state:
+    sources: ["https://example.com/rotate", "https://example.com/keys", wiki/api-keys]

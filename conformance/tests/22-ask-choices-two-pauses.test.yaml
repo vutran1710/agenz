@@ -1,0 +1,17 @@
+# Two asks in a row, each answered by its own resume.
+agent: ../agents/22-ask-choices.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+expect:
+  status: paused
+  pending: [gift]
+then:
+  - people:
+      gift: true
+    expect:
+      status: paused
+      pending: [size]
+  - people:
+      size: medium
+    expect:
+      status: completed
+      output: { gift: true, size: medium, packaging: box }

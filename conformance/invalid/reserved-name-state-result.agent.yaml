@@ -1,0 +1,9 @@
+# expect: ReservedName @ state.result
+name: state-result
+model: anthropic/claude-haiku-5-5
+state:
+  result: list of text
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+    save: result

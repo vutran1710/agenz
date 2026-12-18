@@ -1,0 +1,19 @@
+agent: ../agents/03-prompts-folder
+env: { OPENROUTER_API_KEY: test }
+input: Rust lifetimes
+mock:
+  steps:
+    outline:
+      title: Lifetimes without fear
+      points: [what a lifetime is, why the compiler needs them, common errors]
+    write: "Lifetimes tell the compiler how long a refrence is valid."
+    polish: "Lifetimes tell the compiler how long a reference is valid."
+expect:
+  status: completed
+  ran: [outline, write, polish]
+  output: "Lifetimes tell the compiler how long a reference is valid."
+  state:
+    outline:
+      title: Lifetimes without fear
+      points: [what a lifetime is, why the compiler needs them, common errors]
+    write: "Lifetimes tell the compiler how long a refrence is valid."

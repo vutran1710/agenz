@@ -1,0 +1,10 @@
+# expect: UnreachableStep @ steps.orphan
+# A warning only: the agent loads.
+name: orphan-step
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+    next: end
+  orphan:
+    prompt: "Nobody gets here."

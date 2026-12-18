@@ -1,0 +1,9 @@
+# expect: UnknownPerson @ steps.approve.ask
+# Without an `ask:` block the only person is the implicit `user`.
+name: no-ask-block
+model: anthropic/claude-haiku-5-5
+steps:
+  approve:
+    ask: admin
+    question: "Approve {{ $input }}?"
+    choices: yes/no

@@ -1,0 +1,24 @@
+# limits.max_steps caps all step runs. With on_limit: stop the run ends as stopped
+# and returns the current result as `partial`. A routing step has no result, so the
+# current result stays the last tool result.
+name: bounded-poller
+model: anthropic/claude-haiku-5-5
+
+limits:
+  max_steps: 5
+  on_limit: stop
+
+tools:
+  poll_job: {}
+
+steps:
+  poll:
+    tool: poll_job
+    with: { job: $input }
+    max_runs: 10
+    on_max: fail
+  check:
+    match: $poll.done == true
+    next:
+      yes: end
+      no: poll

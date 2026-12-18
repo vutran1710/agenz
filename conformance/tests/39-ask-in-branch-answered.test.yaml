@@ -1,0 +1,15 @@
+agent: ../agents/39-ask-in-branch.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: the v2 release
+mock:
+  steps:
+    plan: Ship v2 on Tuesday with a blog post.
+  tools:
+    build_assets: { bundle: launch.zip }
+  people:
+    signoff: hold
+expect:
+  status: completed
+  ran: [plan, launch, postpone]
+  not_ran: [announce]
+  output: { launched: false }

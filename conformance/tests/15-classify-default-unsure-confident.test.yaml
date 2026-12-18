@@ -1,0 +1,14 @@
+agent: ../agents/15-classify-default-unsure.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Hola, necesito ayuda.
+mock:
+  steps:
+    language: spanish
+    reply_es: "¡Hola! ¿En qué podemos ayudarte?"
+  confidence:
+    language: 0.9
+expect:
+  status: completed
+  ran: [language, reply_es]
+  not_ran: [reply_en]
+  output: "¡Hola! ¿En qué podemos ayudarte?"

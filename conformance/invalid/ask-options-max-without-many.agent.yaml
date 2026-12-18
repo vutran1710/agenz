@@ -1,0 +1,15 @@
+# expect: AskOptions @ steps.decide.max
+name: max-without-many
+model: anthropic/claude-haiku-5-5
+types:
+  Verdict: one of [publish, hold]
+ask:
+  editor: pause
+checkpoints: sqlite
+steps:
+  decide:
+    ask: editor
+    question: "Publish {{ $input }}?"
+    choices: Verdict
+    pick: one
+    max: 2

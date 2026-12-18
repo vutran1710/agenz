@@ -1,0 +1,17 @@
+agent: ../agents/32-parallel-wait-first.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: how do i rotate a key
+mock:
+  steps:
+    question: How do I rotate an API key?
+    fast_answer: Create a new key, then revoke the old one.
+    smart_answer: Create a new key, roll it out, verify traffic, then revoke the old one.
+  delays:
+    fast_answer: 500ms
+expect:
+  status: completed
+  ran: [question, smart_answer, reply]
+  output:
+    answer: Create a new key, roll it out, verify traffic, then revoke the old one.
+    fast: false
+    smart: true

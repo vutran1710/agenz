@@ -1,0 +1,10 @@
+# expect: Parse @ steps.plan.set
+# `set:` is not a step key: steps change state only through `save:`.
+name: set-fields
+model: anthropic/claude-haiku-5-5
+steps:
+  plan:
+    prompt: "Plan an answer to {{ $input }}"
+    set: { stage: planned }
+  answer:
+    prompt: "Answer using {{ $plan }}"

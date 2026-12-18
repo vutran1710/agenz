@@ -1,8 +1,0 @@
-# `low` is not listed: the `_` case takes it.
-agent: ../agents/08-match-wildcard.agenz.yaml
-input: { priority: low }
-expect:
-  status: completed
-  visited: [triage, backlog]
-  not_visited: [page_oncall]
-  output: { queue: backlog }

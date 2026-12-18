@@ -1,0 +1,9 @@
+# expect: Parse @ models.smart.temprature
+name: typo-model
+models:
+  smart:
+    use: anthropic/claude-haiku-5-5
+    temprature: 0.2
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

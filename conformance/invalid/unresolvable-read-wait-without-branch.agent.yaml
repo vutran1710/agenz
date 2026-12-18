@@ -1,0 +1,12 @@
+# expect: UnresolvableRead @ steps.reply.wait
+# No parallel branch runs `review` before `reply`: it runs only after it.
+name: wait-without-branch
+model: anthropic/claude-haiku-5-5
+steps:
+  draft:
+    prompt: "Draft a reply to {{ $input }}"
+  reply:
+    wait: [review]
+    prompt: "Polish: {{ $draft }}"
+  review:
+    prompt: "Review: {{ $reply }}"

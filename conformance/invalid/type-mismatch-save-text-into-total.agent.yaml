@@ -1,0 +1,10 @@
+# expect: TypeMismatch @ steps.quote.save
+# `cost` is a `total` (adds numbers); `quote` returns text.
+name: wrong-save
+model: anthropic/claude-haiku-5-5
+state:
+  cost: total
+steps:
+  quote:
+    prompt: "Quote a price for {{ $input }}"
+    save: cost

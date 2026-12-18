@@ -1,0 +1,13 @@
+# expect: UnknownName @ models.smart.via
+name: bad-gateway-ref
+gateways:
+  local:
+    type: openai
+    url: http://localhost:8000/v1
+models:
+  smart:
+    use: claude-sonnet-5-5
+    via: locl
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

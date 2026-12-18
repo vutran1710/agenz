@@ -1,0 +1,24 @@
+# classify picks one category; the `next:` cases are the categories, and a case may
+# describe its category to the model. Below `min_confidence` the result is `unsure:`.
+name: ticket-router
+model: anthropic/claude-haiku-5-5
+
+steps:
+  topic:
+    classify: $input
+    min_confidence: 0.7
+    unsure: human
+    next:
+      billing:
+        to: billing_reply
+        description: Charges, refunds, invoices
+      tech: { to: tech_reply, description: "Bugs, errors, how-to" }
+      human: handoff
+  billing_reply:
+    prompt: "Answer this billing question: {{ $input }}"
+    next: end
+  tech_reply:
+    prompt: "Answer this technical question: {{ $input }}"
+    next: end
+  handoff:
+    return: { handed_off: true, topic: $topic }

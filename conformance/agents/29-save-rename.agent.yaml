@@ -1,0 +1,20 @@
+# `save:` puts a step's result under another field. Into a list field, each run of
+# the step appends.
+name: tagline-variants
+model: anthropic/claude-haiku-5-5
+
+state:
+  drafts: list of text
+
+steps:
+  write:
+    prompt: "Write tagline variant {{ $run.runs.write }} for {{ $input }}"
+    save: drafts
+    max_runs: 3
+    on_max: pick
+    next: write
+  pick:
+    prompt: "Pick the best tagline from: {{ $drafts }}"
+    save: choice
+  done:
+    return: { drafts: $drafts, choice: $choice }

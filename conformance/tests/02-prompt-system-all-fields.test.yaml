@@ -1,0 +1,9 @@
+agent: ../agents/02-prompt-system.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: "Ada Lovelace | ada@example.com | +44 20 7946 0000"
+mock:
+  steps:
+    extract: { name: Ada Lovelace, email: ada@example.com, phone: "+44 20 7946 0000" }
+expect:
+  status: completed
+  output: { name: Ada Lovelace, email: ada@example.com, phone: "+44 20 7946 0000" }

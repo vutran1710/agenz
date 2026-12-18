@@ -1,0 +1,8 @@
+# No `plan` in the context: it reads as empty and only `_` matches. Then size(...) is 0.
+agent: ../agents/19-match-literal.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { orders: [] }
+expect:
+  status: completed
+  ran: [plan, basic, welcome]
+  output: { perks: [welcome_discount] }

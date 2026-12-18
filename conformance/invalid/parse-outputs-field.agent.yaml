@@ -1,0 +1,9 @@
+# expect: Parse @ outputs
+# There is no `outputs` field: end with `return:` to shape the output.
+name: with-outputs
+model: anthropic/claude-haiku-5-5
+outputs:
+  answer: text
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

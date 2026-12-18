@@ -1,0 +1,45 @@
+# A list `match:` with "a, b" patterns. Cases are tried top to bottom and the first
+# match wins. The draft and its two parallel reviews form a cycle that `max_runs`
+# bounds; both fix steps save into one list field.
+name: dual-review
+model: anthropic/claude-haiku-5-5
+
+types:
+  FactCheck: { ok: yes/no, gaps: list of text }
+  StyleCheck: { ok: yes/no, notes: text }
+
+state:
+  todo: list of text
+
+steps:
+  draft:
+    prompt: |
+      Write a product description for {{ $input }}.
+      {% if $todo %}Also do this: {{ $todo }}{% endif %}
+    max_runs: 3
+    on_max: publish
+    next: [facts, style]
+  facts:
+    prompt: "Check the facts in: {{ $draft }}"
+    returns: FactCheck
+    next: review
+  style:
+    prompt: "Check the style of: {{ $draft }}"
+    returns: StyleCheck
+    next: review
+  review:
+    match: [$facts.ok, $style.ok]
+    next:
+      "yes, yes": publish
+      "no, _": fix_facts
+      "_, no": fix_style
+  fix_facts:
+    prompt: "Turn these gaps into one instruction: {{ $facts.gaps }}"
+    save: todo
+    next: draft
+  fix_style:
+    prompt: "Turn these notes into one instruction: {{ $style.notes }}"
+    save: todo
+    next: draft
+  publish:
+    return: { text: $draft, rounds: $run.runs.draft }

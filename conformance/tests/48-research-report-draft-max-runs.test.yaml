@@ -1,0 +1,21 @@
+# The style check never passes. After four drafts a fifth would pass max_runs, so the
+# run goes to on_max (`editor`).
+agent: ../agents/48-research-report
+env: { OPENROUTER_API_KEY: test, ANTHROPIC_API_KEY: test, SLACK_BOT_TOKEN: xoxb-test }
+input: Heat pumps in cold climates
+mock:
+  steps:
+    plan: { questions: ["How efficient are they in deep cold?"] }
+    research: [{ question: "How efficient are they in deep cold?", answer: Above 2 at -20 C., urls: ["https://a.example/cop"] }]
+    draft: Report
+    fact_check: { ok: true, gaps: [] }
+    style_check: { ok: false, notes: Still too long. }
+  tools:
+    publish: { url: "https://cms.example/reports/4" }
+  people:
+    editor: approve
+expect:
+  status: completed
+  stopped_by: null
+  runs: { research: 1, draft: 4, review: 4, editor: 1 }
+  output: { status: published, url: "https://cms.example/reports/4" }

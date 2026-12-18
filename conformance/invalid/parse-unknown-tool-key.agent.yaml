@@ -1,0 +1,12 @@
+# expect: Parse @ tools.lookup.timout
+# An unknown tool key; the message suggests `timeout`.
+name: typo-tool
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup:
+    command: [./bin/lookup]
+    timout: 10s
+steps:
+  find:
+    tool: lookup
+    with: { q: $input }

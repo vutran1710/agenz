@@ -1,0 +1,9 @@
+# expect: DuplicateStep @ steps.reply
+# Two steps with the same name are an error, never merged.
+name: duplicate
+model: anthropic/claude-haiku-5-5
+steps:
+  reply:
+    prompt: "Answer briefly: {{ $input }}"
+  reply:
+    prompt: "Answer in detail: {{ $input }}"

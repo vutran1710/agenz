@@ -1,0 +1,15 @@
+# The third `draft` would pass max_runs; on_max: stop ends the run as stopped. The
+# partial result is the last step's result, the judge's verdict.
+agent: ../agents/40-cycle-stop.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: autumn rain
+mock:
+  steps:
+    draft: Not quite a haiku
+    judge: { ok: false, reason: not 5-7-5 }
+expect:
+  status: stopped
+  stopped_by: max_runs:draft
+  runs: { draft: 2, judge: 2 }
+  not_ran: [done]
+  partial: { ok: false, reason: not 5-7-5 }

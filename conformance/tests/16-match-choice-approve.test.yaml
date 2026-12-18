@@ -1,0 +1,10 @@
+agent: ../agents/16-match-choice.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: The lamp arrived broken.
+mock:
+  steps:
+    decide: approve
+expect:
+  status: completed
+  ran: [decide, full]
+  output: { outcome: full }

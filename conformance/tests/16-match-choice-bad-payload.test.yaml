@@ -1,0 +1,10 @@
+# `amount` must be a number.
+agent: ../agents/16-match-choice.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: One of the two lamps arrived broken.
+mock:
+  steps:
+    decide: { partial: { amount: fifteen } }
+expect:
+  status: failed
+  error: { kind: invalid_output, step: decide }

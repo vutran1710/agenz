@@ -1,0 +1,33 @@
+# An ask with `choices:` from a one-of type, `allow_other` and the `other` case.
+name: refund-approval
+model: anthropic/claude-haiku-5-5
+
+types:
+  Refund:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
+
+ask:
+  billing_lead: pause
+
+steps:
+  refund:
+    ask: billing_lead
+    question: "Refund order {{ $context.order }} for {{ $input }}?"
+    choices: Refund
+    allow_other: true
+    next:
+      approve: full
+      partial: part
+      reject: deny
+      other: escalate
+  full:
+    return: { outcome: full }
+  part:
+    return: { outcome: partial, amount: $refund.partial.amount }
+  deny:
+    return: { outcome: denied, reason: $refund.reject.reason }
+  escalate:
+    return: { outcome: escalated, note: $refund.other }

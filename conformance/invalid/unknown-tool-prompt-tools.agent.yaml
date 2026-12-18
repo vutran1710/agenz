@@ -1,0 +1,9 @@
+# expect: UnknownTool @ steps.research.tools
+name: bad-prompt-tools
+model: anthropic/claude-haiku-5-5
+tools:
+  web_search: {}
+steps:
+  research:
+    prompt: "Research {{ $input }}"
+    tools: [search_web]

@@ -1,0 +1,18 @@
+# expect: ParallelOverwrite @ steps.query.next
+# Both branches save into `sources`, which keeps only the latest value.
+name: overwrite-save
+model: anthropic/claude-haiku-5-5
+steps:
+  query:
+    prompt: "Rewrite as a search query: {{ $input }}"
+    next: [web, docs]
+  web:
+    prompt: "Search the web for {{ $query }}"
+    save: sources
+    next: answer
+  docs:
+    prompt: "Search the docs for {{ $query }}"
+    save: sources
+    next: answer
+  answer:
+    prompt: "Answer using {{ $sources }}"

@@ -1,0 +1,19 @@
+# Prompt texts come from prompts/ beside this file, the default folder:
+#   _system.md        system prompt for every prompt step
+#   outline.md        the text of `outline`, a step with no action
+#   write.md          the text of `write`; it includes partials/audience.md
+#   write.system.md   the system prompt of `write` only
+# `polish` has its own inline prompt; _system.md still applies to it.
+name: blog-writer
+model: anthropic/claude-haiku-5-5
+
+types:
+  Outline: { title: text, points: list of text }
+
+steps:
+  outline:
+    returns: Outline
+  write:
+    next: polish
+  polish:
+    prompt: "Fix typos only and change nothing else: {{ $write }}"

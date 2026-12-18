@@ -1,0 +1,10 @@
+agent: ../agents/46-events.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: INV-7
+mock:
+  tool_errors:
+    lookup_invoice: billing API returned 503
+expect:
+  status: failed
+  error: { kind: host, step: invoice }
+  events: [run_started, step_started, run_ended]

@@ -1,7 +1,0 @@
-agent: ../agents/08-match-wildcard.agenz.yaml
-input: { priority: urgent }
-expect:
-  status: completed
-  visited: [triage, page_oncall]
-  not_visited: [backlog]
-  output: { queue: oncall }

@@ -1,0 +1,22 @@
+# expect: NonExhaustiveMatch @ steps.refund.next
+# With `allow_other: true` the `other` case is required.
+name: missing-other
+model: anthropic/claude-haiku-5-5
+types:
+  Refund: one of [approve, reject]
+ask:
+  lead: pause
+checkpoints: sqlite
+steps:
+  refund:
+    ask: lead
+    question: "Refund {{ $input }}?"
+    choices: Refund
+    allow_other: true
+    next:
+      approve: yes_reply
+      reject: no_reply
+  yes_reply:
+    return: { refunded: true }
+  no_reply:
+    return: { refunded: false }

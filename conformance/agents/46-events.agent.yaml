@@ -1,0 +1,17 @@
+# The event stream: step_started and step_ended around every step, tool_called for a
+# tool call, and state_updated for every write.
+name: invoice-notice
+model: anthropic/claude-haiku-5-5
+
+tools:
+  lookup_invoice: {}
+
+steps:
+  invoice:
+    tool: lookup_invoice
+    with: { id: $input }
+  message:
+    prompt: "Tell the customer invoice {{ $input }} is {{ $invoice.status }}"
+  log:
+    run: record_notice
+    with: { message: $message }

@@ -1,0 +1,20 @@
+# expect: ParallelOverwrite @ steps.question.next
+# A field declared `text` keeps the latest value, so two branches cannot write it.
+name: overwrite-declared
+model: anthropic/claude-haiku-5-5
+state:
+  answer: text
+steps:
+  question:
+    prompt: "Restate: {{ $input }}"
+    next: [fast, smart]
+  fast:
+    prompt: "Answer briefly: {{ $question }}"
+    save: answer
+    next: reply
+  smart:
+    prompt: "Answer carefully: {{ $question }}"
+    save: answer
+    next: reply
+  reply:
+    prompt: "Polish: {{ $answer }}"

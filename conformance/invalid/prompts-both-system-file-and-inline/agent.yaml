@@ -1,0 +1,8 @@
+# expect: PromptsBoth @ steps.answer.system
+# prompts/answer.system.md exists and the step also has an inline `system:`.
+name: system-file-and-inline
+model: anthropic/claude-haiku-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+    system: Be brief.

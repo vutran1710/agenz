@@ -1,0 +1,9 @@
+# expect: PromptsBoth @ steps.answer.prompt
+# The `prompts:` map has a text for `answer`, and the step has its own `prompt:`.
+name: map-and-inline
+model: anthropic/claude-haiku-5-5
+prompts:
+  answer: "Answer this question in two sentences: {{ $input }}"
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"

@@ -1,0 +1,11 @@
+# expect: Parse @ steps.lookup.timeout
+# Durations are written 500ms, 30s, 5m, 2h or 7d.
+name: bad-duration
+model: anthropic/claude-haiku-5-5
+tools:
+  search: {}
+steps:
+  lookup:
+    tool: search
+    with: { q: $input }
+    timeout: 10 seconds

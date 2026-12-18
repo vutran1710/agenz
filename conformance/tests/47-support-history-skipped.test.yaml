@@ -1,0 +1,22 @@
+# The history lookup fails; on_error: skip lets `refund` run with an empty history.
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for my last order.
+context: { customer_id: c1 }
+mock:
+  steps:
+    topic: billing
+    reply: This was a duplicate request, so no refund is due.
+    review: { ok: true, notes: fine }
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40, status: paid }
+  tool_errors:
+    search_docs: docs index offline
+  handlers:
+    log_conversation: { logged: true }
+  people:
+    refund: { reject: { reason: duplicate request } }
+expect:
+  status: completed
+  ran: [topic, invoice, refund, reply, review, log, done]
+  not_ran: [full_refund, partial_refund]

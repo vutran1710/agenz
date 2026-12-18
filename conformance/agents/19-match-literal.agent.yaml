@@ -1,0 +1,25 @@
+# Matching exact values: text literals on a $context value, a number literal on
+# size(...), and `_` as the fallback. A missing context key reads as empty.
+name: plan-perks
+model: anthropic/claude-haiku-5-5
+
+steps:
+  plan:
+    match: $context.plan
+    next:
+      "gold": gold_perks
+      "silver": silver_perks
+      _: basic
+  gold_perks:
+    return: { perks: [lounge, priority] }
+  silver_perks:
+    return: { perks: [priority] }
+  basic:
+    match: size($context.orders)
+    next:
+      0: welcome
+      _: regular
+  welcome:
+    return: { perks: [welcome_discount] }
+  regular:
+    return: { perks: [] }

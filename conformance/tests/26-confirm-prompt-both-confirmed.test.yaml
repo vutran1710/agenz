@@ -1,0 +1,19 @@
+# The model calls a confirmed tool twice; each call is asked under its own key.
+agent: ../agents/26-confirm-prompt.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Please cancel orders A-1 and A-2.
+mock:
+  calls:
+    assist:
+      - { tool: cancel_order, input: { order: A-1 } }
+      - { tool: cancel_order, input: { order: A-2 } }
+  tools:
+    cancel_order: { cancelled: true }
+  people:
+    assist.confirm.1: yes
+    assist.confirm.2: yes
+  steps:
+    assist: Both orders are cancelled.
+expect:
+  status: completed
+  output: Both orders are cancelled.

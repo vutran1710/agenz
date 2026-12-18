@@ -1,8 +1,0 @@
-agent: ../agents/43-unset-coalesce.agenz.yaml
-input: {}
-mock:
-  handlers:
-    score_candidates: { best: 7.5, worst: 1 }
-expect:
-  status: completed
-  output: { best: 7.5, worst: 1 }

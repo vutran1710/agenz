@@ -1,0 +1,26 @@
+agent: ../agents/48-research-report
+env: { OPENROUTER_API_KEY: test, ANTHROPIC_API_KEY: test, SLACK_BOT_TOKEN: xoxb-test }
+input: Heat pumps in cold climates
+mock:
+  steps:
+    plan: { questions: ["How efficient are they in deep cold?", "What does installation cost?"] }
+    research:
+      - { question: "How efficient are they in deep cold?", answer: They stay above 2 down to -20 C., urls: ["https://a.example/cop"] }
+      - { question: "What does installation cost?", answer: Between 8 and 15 thousand euros., urls: ["https://b.example/cost"] }
+    draft: Report v1
+    fact_check: { ok: true, gaps: [] }
+    style_check: { ok: true, notes: "" }
+  tools:
+    publish: { url: "https://cms.example/reports/1" }
+  people:
+    editor: approve
+expect:
+  status: completed
+  ran: [plan, research, draft, fact_check, review, editor, publish, published]
+  not_ran: [rejected]
+  runs: { research: 1, draft: 1, review: 1, editor: 1 }
+  output: { status: published, url: "https://cms.example/reports/1" }
+  state:
+    findings:
+      - { question: "How efficient are they in deep cold?", answer: They stay above 2 down to -20 C., urls: ["https://a.example/cop"] }
+      - { question: "What does installation cost?", answer: Between 8 and 15 thousand euros., urls: ["https://b.example/cost"] }

@@ -1,0 +1,10 @@
+# `email` is required by the Contact type.
+agent: ../agents/02-prompt-system.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Ada Lovelace
+mock:
+  steps:
+    extract: { name: Ada Lovelace }
+expect:
+  status: failed
+  error: { kind: invalid_output, step: extract }

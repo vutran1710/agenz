@@ -1,8 +1,0 @@
-# An empty list completes immediately with [].
-agent: ../agents/32-map-order.agenz.yaml
-input: { docs: [] }
-expect:
-  status: completed
-  output: { summaries: [] }
-  not_visited: [size_up, long_summary, short_summary]
-  steps: 1

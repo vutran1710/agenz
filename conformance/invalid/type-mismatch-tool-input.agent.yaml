@@ -1,0 +1,17 @@
+# expect: TypeMismatch @ steps.refund.with.amount
+# `amount` is a number in RefundRequest; $claim.customer is text.
+name: wrong-input
+model: anthropic/claude-haiku-5-5
+types:
+  Claim: { customer: text, amount: number }
+  RefundRequest: { customer: text, amount: number }
+tools:
+  issue_refund:
+    input: RefundRequest
+steps:
+  claim:
+    prompt: "Extract the claim from {{ $input }}"
+    returns: Claim
+  refund:
+    tool: issue_refund
+    with: { customer: $claim.customer, amount: $claim.customer }

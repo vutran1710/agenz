@@ -1,0 +1,12 @@
+# allow_other: a free-text answer is { other: text } and matches the `other` case.
+agent: ../agents/20-ask-pick-one.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Ada
+context: { order: A-1 }
+mock:
+  people:
+    refund: { other: Ask for photos of the damage first }
+expect:
+  status: completed
+  ran: [refund, escalate]
+  output: { outcome: escalated, note: Ask for photos of the damage first }

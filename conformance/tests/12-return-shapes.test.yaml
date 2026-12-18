@@ -1,0 +1,17 @@
+agent: ../agents/12-return.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: "Ada wants 40 EUR back for a lamp and a cable."
+mock:
+  steps:
+    claim: { customer: Ada, amount: 40, items: [lamp, cable] }
+expect:
+  status: completed
+  ran: [claim, done]
+  output:
+    customer: Ada
+    amount: 40
+    item_count: 2
+    label: Refund for Ada
+    channel: email
+    flags: [Ada, manual]
+    first: { item: lamp }

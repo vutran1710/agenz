@@ -1,0 +1,14 @@
+# The invoice has no `id`, so `$invoice.id: text` cannot hold. Only the step is pinned,
+# not the error kind: the spec calls reading a missing path a step error, while
+# 07-execution.md reads it as null (which then fails the check).
+agent: ../agents/07-check.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Refund my last invoice
+context: { customer_id: c1 }
+mock:
+  tools:
+    lookup_invoice: { amount: 40 }
+    issue_refund: { refund_id: R-1 }
+expect:
+  status: failed
+  error: { step: refund }

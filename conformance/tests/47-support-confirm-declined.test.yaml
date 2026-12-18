@@ -1,0 +1,24 @@
+# The admin declines the refund call: it is skipped, and the run goes on.
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for my last order.
+context: { customer_id: c1 }
+mock:
+  steps:
+    topic: billing
+    reply: We are looking into the double charge.
+    review: { ok: true, notes: fine }
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40, status: paid }
+    search_docs: { results: [] }
+    issue_refund: { refund_id: R-1 }
+  handlers:
+    log_conversation: { logged: true }
+  people:
+    refund: approve
+    full_refund.confirm: no
+expect:
+  status: completed
+  ran: [refund, full_refund, reply]
+  state:
+    full_refund: { declined: true, by: admin }

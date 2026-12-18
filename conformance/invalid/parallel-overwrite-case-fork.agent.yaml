@@ -1,0 +1,25 @@
+# expect: ParallelOverwrite @ steps.topic.next.billing
+# The fork is a case target list; both branches save into `lookup`.
+name: overwrite-case-fork
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup_invoice: {}
+  search_docs: {}
+steps:
+  topic:
+    classify: $input
+    next:
+      billing: { to: [invoice, history], description: Charges and refunds }
+      other: reply
+  invoice:
+    tool: lookup_invoice
+    with: { customer_id: $context.customer_id }
+    save: lookup
+    next: reply
+  history:
+    tool: search_docs
+    with: { query: $input }
+    save: lookup
+    next: reply
+  reply:
+    prompt: "Answer {{ $input }} using {{ $lookup }}"

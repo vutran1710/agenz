@@ -1,0 +1,14 @@
+# Every item of a `list of text` must be text.
+agent: ../agents/05-returns-shapes.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: "Order A-1 arrived broken."
+mock:
+  steps:
+    summary: Broken item
+    words: 4
+    urgent: true
+    labels: [damaged, 3]
+expect:
+  status: failed
+  error: { kind: invalid_output, step: labels }
+  not_ran: [priority]

@@ -1,0 +1,19 @@
+# limits.timeout bounds the run's working time. With on_limit: stop the run ends as
+# stopped, stopped_by `timeout`.
+name: slow-export
+model: anthropic/claude-haiku-5-5
+
+limits:
+  timeout: 300ms
+  on_limit: stop
+
+tools:
+  export_data: {}
+
+steps:
+  export:
+    tool: export_data
+    with: { what: $input }
+    timeout: 5s
+  summary:
+    prompt: "Summarize this export: {{ $export }}"

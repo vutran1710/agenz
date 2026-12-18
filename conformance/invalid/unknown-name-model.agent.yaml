@@ -1,0 +1,11 @@
+# expect: UnknownName @ steps.answer.model
+name: bad-model-ref
+models:
+  fast:
+    use: anthropic/claude-haiku-5-5
+  smart:
+    use: anthropic/claude-sonnet-5-5
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+    model: smrt

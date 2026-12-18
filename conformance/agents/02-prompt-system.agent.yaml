@@ -1,0 +1,17 @@
+# A prompt step with its own system prompt and a structured result: `returns:` names
+# a type defined under `types:`, with an optional field (a record type may be
+# written in block style too).
+name: extract-contact
+model: anthropic/claude-haiku-5-5
+
+types:
+  Contact:
+    name: text
+    email: text
+    phone: text?
+
+steps:
+  extract:
+    prompt: "Extract the contact details from this e-mail signature: {{ $input }}"
+    system: Reply with JSON only. Leave out a field the text does not contain.
+    returns: Contact

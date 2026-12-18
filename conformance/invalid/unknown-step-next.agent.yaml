@@ -1,0 +1,9 @@
+# expect: UnknownStep @ steps.draft.next
+name: bad-next
+model: anthropic/claude-haiku-5-5
+steps:
+  draft:
+    prompt: "Draft a reply to {{ $input }}"
+    next: replay
+  reply:
+    prompt: "Polish: {{ $draft }}"

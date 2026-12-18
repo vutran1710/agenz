@@ -1,0 +1,23 @@
+# $run.runs.<step> counts one step's runs and $run.steps all step runs so far,
+# including the step running now. `poll` bounds the poll/check cycle with max_runs.
+name: job-poller
+model: anthropic/claude-haiku-5-5
+
+tools:
+  poll_job: {}
+
+steps:
+  poll:
+    tool: poll_job
+    with: { job: $input }
+    max_runs: 5
+    on_max: gave_up
+  check:
+    match: $poll.done == true
+    next:
+      yes: finished
+      no: poll
+  finished:
+    return: { done: true, polls: $run.runs.poll, steps: $run.steps, run_id: $run.id }
+  gave_up:
+    return: { done: false, polls: $run.runs.poll, steps: $run.steps, run_id: $run.id }

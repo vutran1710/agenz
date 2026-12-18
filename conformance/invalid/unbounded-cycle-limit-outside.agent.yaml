@@ -1,0 +1,22 @@
+# expect: UnboundedCycle @ steps.attempt
+# `start` has max_runs, but it is not in the attempt/judge cycle.
+name: limit-outside
+model: anthropic/claude-haiku-5-5
+types:
+  Verdict: { ok: yes/no, reason: text }
+steps:
+  start:
+    prompt: "Restate the task: {{ $input }}"
+    max_runs: 3
+    on_max: done
+  attempt:
+    prompt: "Try the task: {{ $start }}"
+  judge:
+    prompt: "Did this work? {{ $attempt }}"
+    returns: Verdict
+    match: $judge.ok
+    next:
+      yes: done
+      no: attempt
+  done:
+    return: { result: $attempt }

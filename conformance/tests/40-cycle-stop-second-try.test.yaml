@@ -1,0 +1,11 @@
+agent: ../agents/40-cycle-stop.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: autumn rain
+mock:
+  sequences:
+    draft: [First try, Second try]
+    judge: [{ ok: false, reason: line two has eight syllables }, { ok: true, reason: "5-7-5" }]
+expect:
+  status: completed
+  runs: { draft: 2, judge: 2, done: 1 }
+  output: { haiku: Second try, tries: 2 }

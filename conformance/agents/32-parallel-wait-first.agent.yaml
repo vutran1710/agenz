@@ -1,0 +1,40 @@
+# wait: first runs the step as soon as one of the branches it reads has delivered;
+# the other reads as empty (has() tells which arrived). Also: named models, a
+# gateway, and a step without `model:` using the first model listed.
+name: fastest-answer
+
+gateways:
+  local:
+    type: openai
+    url: http://localhost:8000/v1
+
+models:
+  fast:
+    use: anthropic/claude-haiku-5-5
+  smart:
+    use: claude-sonnet-5-5
+    via: local
+    temperature: 0.2
+    max_tokens: 2048
+    timeout: 45s
+    retries: 2
+    fallback: [fast]
+
+steps:
+  question:
+    prompt: "Restate the question clearly: {{ $input }}"
+    next: [fast_answer, smart_answer]
+  fast_answer:
+    prompt: "Answer briefly: {{ $question }}"
+    model: fast
+    next: reply
+  smart_answer:
+    prompt: "Answer carefully: {{ $question }}"
+    model: smart
+    next: reply
+  reply:
+    wait: first
+    return:
+      answer: first_of($fast_answer, $smart_answer)
+      fast: has($fast_answer)
+      smart: has($smart_answer)

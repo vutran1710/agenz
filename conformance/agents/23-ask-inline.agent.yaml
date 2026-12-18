@@ -1,0 +1,21 @@
+# An inline ask inside a value: ask.<person>("question", $list) offers the list's
+# items. Its key is the step name plus the value's path: send.with.body. The value is
+# written in block style: inside a flow mapping the comma would split it.
+name: reply-picker
+model: anthropic/claude-haiku-5-5
+
+tools:
+  send_email: {}
+
+ask:
+  customer: pause
+
+steps:
+  drafts:
+    prompt: "Write two short replies to: {{ $input }}"
+    returns: list of text
+  send:
+    tool: send_email
+    with:
+      to: $context.email
+      body: ask.customer("Which reply should we send?", $drafts)

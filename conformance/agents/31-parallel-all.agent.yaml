@@ -1,0 +1,25 @@
+# next: [a, b] runs two branches in parallel. `answer` reads what both write, so it
+# waits for both (wait: all, the default). Both save into one list field; their
+# writes merge in branch order, whichever branch finishes first.
+name: two-source-answer
+model: anthropic/claude-haiku-5-5
+
+state:
+  sources: list of text
+
+steps:
+  query:
+    prompt: "Rewrite as a search query: {{ $input }}"
+    next: [web, docs]
+  web:
+    prompt: "List web pages about: {{ $query }}"
+    returns: list of text
+    save: sources
+    next: answer
+  docs:
+    prompt: "List internal documents about: {{ $query }}"
+    returns: list of text
+    save: sources
+    next: answer
+  answer:
+    prompt: "Answer {{ $input }} using: {{ $sources }}"

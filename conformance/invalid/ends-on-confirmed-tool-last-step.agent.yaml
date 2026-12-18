@@ -1,0 +1,20 @@
+# expect: EndsOnConfirmedTool @ steps.refund
+# A warning only: if the admin says no, the run ends on a declined call.
+name: ends-on-confirm
+model: anthropic/claude-haiku-5-5
+types:
+  RefundRequest: { order: text, amount: number }
+tools:
+  issue_refund:
+    input: RefundRequest
+    confirm: admin
+ask:
+  admin: pause
+checkpoints: sqlite
+steps:
+  amount:
+    prompt: "How much should we refund for {{ $input }}?"
+    returns: number
+  refund:
+    tool: issue_refund
+    with: { order: $input, amount: $amount }

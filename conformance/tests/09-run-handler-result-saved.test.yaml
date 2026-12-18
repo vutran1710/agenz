@@ -1,0 +1,15 @@
+agent: ../agents/09-run-handler.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: How do I export my data?
+context: { user_id: u1 }
+mock:
+  handlers:
+    load_account: { name: Ada, plan: pro }
+  steps:
+    greet: "Hi Ada! As a pro customer you can export from Settings."
+expect:
+  status: completed
+  ran: [account, greet]
+  output: "Hi Ada! As a pro customer you can export from Settings."
+  state:
+    account: { name: Ada, plan: pro }

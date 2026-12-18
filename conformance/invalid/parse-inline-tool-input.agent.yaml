@@ -1,0 +1,11 @@
+# expect: Parse @ tools.cancel_order.input
+# A tool's `input:` is a type name, not an inline record.
+name: inline-input
+model: anthropic/claude-haiku-5-5
+tools:
+  cancel_order:
+    input: { order: text }
+steps:
+  cancel:
+    tool: cancel_order
+    with: { order: $input }

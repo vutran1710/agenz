@@ -1,0 +1,16 @@
+agent: ../agents/35-parallel-branch-fails.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Why was I charged twice?
+context: { customer_id: c1 }
+mock:
+  steps:
+    question: Why was the customer charged twice?
+    reply: The second charge was a temporary hold and has been released.
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40 }
+    search_docs: { results: [] }
+expect:
+  status: completed
+  ran: [question, invoice, reply]
+  runs: { invoice: 1, history: 1, reply: 1 }
+  output: The second charge was a temporary hold and has been released.

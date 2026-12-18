@@ -1,0 +1,22 @@
+# `customer` leaves out `vip`, which is optional.
+agent: ../agents/05-returns-shapes.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: "Order A-1 arrived broken and I need a replacement before Friday."
+mock:
+  steps:
+    summary: "Broken item, replacement needed by Friday"
+    words: 11
+    urgent: true
+    labels: [damaged, replacement]
+    priority: high
+    customer: { name: Ada, orders: [{ id: A-1, total: 30 }] }
+expect:
+  status: completed
+  ran: [summary, words, urgent, labels, priority, customer, done]
+  output:
+    summary: "Broken item, replacement needed by Friday"
+    words: 11
+    urgent: true
+    labels: [damaged, replacement]
+    priority: high
+    customer: { name: Ada, orders: [{ id: A-1, total: 30 }] }

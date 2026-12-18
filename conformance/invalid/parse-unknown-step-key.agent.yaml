@@ -1,0 +1,10 @@
+# expect: Parse @ steps.review.retuns
+# An unknown step key; the message suggests `returns`.
+name: typo-step
+model: anthropic/claude-haiku-5-5
+types:
+  Review: { ok: yes/no, notes: text }
+steps:
+  review:
+    prompt: "Review: {{ $input }}"
+    retuns: Review

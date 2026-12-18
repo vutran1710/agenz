@@ -1,0 +1,13 @@
+agent: ../agents/11-next-end.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Why did the Bronze Age end?
+mock:
+  steps:
+    size: complex
+    research: "Drought, invasions, broken trade routes."
+    report: "Several shocks hit at once: drought, invasions and broken trade."
+expect:
+  status: completed
+  ran: [size, research, report]
+  not_ran: [answer]
+  output: "Several shocks hit at once: drought, invasions and broken trade."

@@ -1,0 +1,12 @@
+# "40" is text, not a number.
+agent: ../agents/07-check.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Refund my last invoice
+context: { customer_id: c1 }
+mock:
+  tools:
+    lookup_invoice: { id: inv_1, amount: "40" }
+    issue_refund: { refund_id: R-1 }
+expect:
+  status: failed
+  error: { kind: check, step: refund }

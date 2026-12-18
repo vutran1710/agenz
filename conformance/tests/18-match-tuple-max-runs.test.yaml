@@ -1,0 +1,20 @@
+# The facts never pass. After three drafts a fourth would pass max_runs, so the run
+# goes to on_max (`publish`) instead. Each fix appends to the `todo` list.
+agent: ../agents/18-match-tuple.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: a steel water bottle
+mock:
+  sequences:
+    draft: [D1, D2, D3]
+  steps:
+    facts: { ok: false, gaps: [capacity] }
+    style: { ok: true, notes: "" }
+    fix_facts: State the capacity.
+expect:
+  status: completed
+  stopped_by: null
+  runs: { draft: 3, review: 3, fix_facts: 3, publish: 1 }
+  not_ran: [fix_style]
+  output: { text: D3, rounds: 3 }
+  state:
+    todo: [State the capacity., State the capacity., State the capacity.]

@@ -1,0 +1,9 @@
+# expect: UnknownTool @ steps.invoice.tool
+name: bad-tool
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup_invoice: {}
+steps:
+  invoice:
+    tool: lookup_invoce
+    with: { customer_id: $context.customer_id }

@@ -1,6 +1,0 @@
-agent: ../agents/42-env.agenz.yaml
-input: {}
-env: { AGENZ_TEST_REGION: eu }
-expect:
-  status: completed
-  output: { region: eu, tier: standard, is_eu: true }

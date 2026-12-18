@@ -1,0 +1,15 @@
+# The job never finishes: after five polls, a sixth would pass max_runs, so the run
+# goes to on_max (`gave_up`). Reaching on_max this way is not a limit stop.
+agent: ../agents/30-run-meta.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: job-7
+mock:
+  tools:
+    poll_job: { done: false }
+expect:
+  status: completed
+  stopped_by: null
+  runs: { poll: 5, check: 5, gave_up: 1 }
+  steps: 11
+  not_ran: [finished]
+  output: { done: false, polls: 5, steps: 11 }

@@ -1,0 +1,9 @@
+# expect: UnknownName @ steps.reply.prompt
+# $custmer is neither a step, a saved field nor declared state.
+name: bad-prompt-ref
+model: anthropic/claude-haiku-5-5
+steps:
+  customer:
+    prompt: "Who wrote this? {{ $input }}"
+  reply:
+    prompt: "Greet {{ $custmer }}"

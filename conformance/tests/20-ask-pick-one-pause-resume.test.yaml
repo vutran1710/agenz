@@ -1,0 +1,16 @@
+# Not answered: the run pauses with the ask pending under its key, the step name.
+agent: ../agents/20-ask-pick-one.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Ada
+context: { order: A-1 }
+expect:
+  status: paused
+  pending: [refund]
+  not_ran: [full, part, deny, escalate]
+then:
+  - people:
+      refund: { partial: { amount: 10 } }
+    expect:
+      status: completed
+      ran: [part]
+      output: { outcome: partial, amount: 10 }

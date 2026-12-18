@@ -1,0 +1,12 @@
+# expect: ReservedName @ steps.lookup.save
+name: save-context
+model: anthropic/claude-haiku-5-5
+tools:
+  load_profile: {}
+steps:
+  lookup:
+    tool: load_profile
+    with: { user: $input }
+    save: context
+  answer:
+    prompt: "Greet the user."

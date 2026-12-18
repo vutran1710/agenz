@@ -1,0 +1,30 @@
+# Billing: both lookups run in parallel, the billing lead approves, the admin confirms
+# the refund call, the review passes and the reply is e-mailed.
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for my last order.
+context: { customer_id: c1, email: ada@example.com }
+mock:
+  steps:
+    topic: billing
+    reply: Sorry about the double charge. We refunded 40 EUR.
+    review: { ok: true, notes: clear and polite }
+  tools:
+    lookup_invoice: { id: inv_1, amount: 40, status: paid }
+    search_docs: { results: [] }
+    issue_refund: { refund_id: R-1 }
+    send_email: { sent: true }
+  handlers:
+    log_conversation: { logged: true }
+  people:
+    refund: approve
+    full_refund.confirm: yes
+expect:
+  status: completed
+  ran: [topic, invoice, refund, full_refund, reply, review, log, send, done]
+  not_ran: [partial_refund, tags, tips]
+  output:
+    reply: Sorry about the double charge. We refunded 40 EUR.
+    topic: billing
+  state:
+    full_refund: { refund_id: R-1 }

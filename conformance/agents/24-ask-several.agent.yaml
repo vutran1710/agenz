@@ -1,0 +1,25 @@
+# Asking several people: `need: any` (the default) takes the first answer;
+# `need: all` waits for everyone and gives a record keyed by person. Each person's
+# request has its own key, <step>@<person>.
+name: publish-approval
+model: anthropic/claude-haiku-5-5
+
+types:
+  Verdict: one of [publish, hold]
+
+ask:
+  admin: pause
+  mod: pause
+
+steps:
+  quick:
+    ask: [admin, mod]
+    question: "Publish {{ $input }} now?"
+    choices: Verdict
+  everyone:
+    ask: [admin, mod]
+    need: all
+    question: "Publish {{ $input }} in every region?"
+    choices: Verdict
+  done:
+    return: { quick: $quick, everyone: $everyone }

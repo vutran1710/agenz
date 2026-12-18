@@ -1,0 +1,16 @@
+# expect: AskOptions @ steps.decide.default
+# `maybe` is not one of the choices.
+name: bad-default
+model: anthropic/claude-haiku-5-5
+types:
+  Verdict: one of [publish, hold]
+ask:
+  editor: pause
+checkpoints: sqlite
+steps:
+  decide:
+    ask: editor
+    question: "Publish {{ $input }}?"
+    choices: Verdict
+    timeout: 24h
+    default: maybe

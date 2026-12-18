@@ -1,0 +1,27 @@
+# on_error: `skip` goes on to `next` with an empty result; a step name goes there
+# instead. Without on_error, a failed step fails the run.
+name: resilient-search
+model: anthropic/claude-haiku-5-5
+
+tools:
+  audit_log: {}
+  primary_search: {}
+  backup_search: {}
+
+steps:
+  audit:
+    tool: audit_log
+    with: { query: $input }
+    on_error: skip
+  primary:
+    tool: primary_search
+    with: { query: $input }
+    on_error: backup
+    next: answer
+  backup:
+    tool: backup_search
+    with: { query: $input }
+  answer:
+    prompt: |
+      Answer {{ $input }} using these results:
+      {% if $primary %}{{ $primary }}{% else %}{{ $backup }}{% endif %}

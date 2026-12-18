@@ -1,0 +1,21 @@
+# A confirmed tool called by the model inside a prompt step: the n-th confirmed call
+# is asked under the key <step>.confirm.<n>, counting from 1.
+name: order-assistant
+model: anthropic/claude-haiku-5-5
+
+types:
+  OrderRef: { order: text }
+
+tools:
+  cancel_order:
+    description: Cancel an order by its number
+    input: OrderRef
+    confirm: support_lead
+
+ask:
+  support_lead: pause
+
+steps:
+  assist:
+    prompt: "Help the customer with: {{ $input }}"
+    tools: [cancel_order]

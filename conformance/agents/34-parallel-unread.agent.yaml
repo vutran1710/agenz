@@ -1,0 +1,24 @@
+# A step waits only for branches whose results it reads: `reply` does not read
+# `notify`. The run still waits for that branch before it ends, merges its result, and
+# fails if the branch failed.
+name: notify-and-answer
+model: anthropic/claude-haiku-5-5
+
+tools:
+  notify_team: {}
+  lookup_order: {}
+
+steps:
+  intake:
+    prompt: "Extract the order number from: {{ $input }}"
+    next: [notify, order]
+  notify:
+    tool: notify_team
+    with: { text: $input }
+    next: reply
+  order:
+    tool: lookup_order
+    with: { order: $intake }
+    next: reply
+  reply:
+    prompt: "Tell the customer their order is {{ $order.status }}"

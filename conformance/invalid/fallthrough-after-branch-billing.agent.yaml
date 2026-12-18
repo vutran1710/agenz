@@ -1,0 +1,15 @@
+# expect: FallthroughAfterBranch @ steps.billing_reply
+# A warning only: `billing_reply` is reached from a case and falls through to
+# `tech_reply`, the next step written.
+name: fallthrough
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    classify: $input
+    next:
+      billing: billing_reply
+      tech: tech_reply
+  billing_reply:
+    prompt: "Answer this billing question: {{ $input }}"
+  tech_reply:
+    prompt: "Answer this technical question: {{ $input }}"

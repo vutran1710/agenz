@@ -1,0 +1,15 @@
+# expect: Parse @ steps.summarize.for_each
+# expect: Parse @ steps.summarize.as
+# `for_each` and `as` are not step keys.
+name: per-question
+model: anthropic/claude-haiku-5-5
+types:
+  Plan: { questions: list of text }
+steps:
+  plan:
+    prompt: "List the questions to answer about {{ $input }}"
+    returns: Plan
+  summarize:
+    for_each: $plan.questions
+    as: q
+    prompt: "Answer: {{ $q }}"

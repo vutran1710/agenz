@@ -1,0 +1,14 @@
+# `backup` has no on_error, so its failure fails the run.
+agent: ../agents/08-on-error.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: reset password
+mock:
+  tools:
+    audit_log: { logged: true }
+  tool_errors:
+    primary_search: search cluster down
+    backup_search: backup index missing
+expect:
+  status: failed
+  error: { kind: host, step: backup }
+  not_ran: [answer]

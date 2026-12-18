@@ -1,0 +1,16 @@
+# expect: UnjoinedBranches @ steps.start.next
+# `docs` is the last step written: after it the run ends, so the branches never meet.
+name: unjoined-fall-off
+model: anthropic/claude-haiku-5-5
+steps:
+  start:
+    prompt: "Rewrite as a search query: {{ $input }}"
+    next: [web, docs]
+  web:
+    prompt: "Search the web for {{ $start }}"
+    next: answer
+  answer:
+    prompt: "Answer using {{ $web }}"
+    next: end
+  docs:
+    prompt: "Search the docs for {{ $start }}"

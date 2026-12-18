@@ -1,0 +1,9 @@
+# expect: UnknownName @ steps.review.returns
+name: bad-returns-type
+model: anthropic/claude-haiku-5-5
+types:
+  Review: { ok: yes/no, notes: text }
+steps:
+  review:
+    prompt: "Review: {{ $input }}"
+    returns: Reveiw

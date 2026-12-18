@@ -1,0 +1,19 @@
+agent: ../agents/27-pause-resume.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: twelve people, two days
+mock:
+  steps:
+    plan: Two days in Lisbon with a cooking class.
+  people:
+    budget: low
+expect:
+  status: paused
+  pending: [approval]
+then:
+  - people:
+      approval: false
+    expect:
+      status: completed
+      ran: [cancelled]
+      not_ran: [book]
+      output: { status: cancelled, budget: low }

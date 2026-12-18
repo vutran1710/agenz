@@ -1,0 +1,16 @@
+# expect: UnknownStep @ steps.answer.wait
+name: bad-wait
+model: anthropic/claude-haiku-5-5
+steps:
+  query:
+    prompt: "Rewrite as a search query: {{ $input }}"
+    next: [web, docs]
+  web:
+    prompt: "Search the web for {{ $query }}"
+    next: answer
+  docs:
+    prompt: "Search the docs for {{ $query }}"
+    next: answer
+  answer:
+    wait: [web, dcos]
+    prompt: "Answer using {{ $web }} and {{ $docs }}"

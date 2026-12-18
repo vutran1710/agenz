@@ -1,0 +1,12 @@
+# `large` has no case of its own; `_` covers it.
+agent: ../agents/22-ask-choices.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+mock:
+  people:
+    gift: false
+    size: large
+expect:
+  status: completed
+  ran: [gift, size, box]
+  not_ran: [envelope]
+  output: { gift: false, size: large, packaging: box }

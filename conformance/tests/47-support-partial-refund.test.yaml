@@ -1,0 +1,27 @@
+agent: ../agents/47-support
+env: { OPENROUTER_API_KEY: test }
+input: One of the two items arrived broken.
+context: { customer_id: c1 }
+mock:
+  steps:
+    topic: billing
+    reply: We refunded 15 EUR for the broken item.
+    review: { ok: true, notes: good }
+  tools:
+    lookup_invoice: { id: inv_2, amount: 30, status: paid }
+    search_docs: { results: [] }
+    issue_refund: { refund_id: R-2 }
+  handlers:
+    log_conversation: { logged: true }
+  people:
+    refund: { partial: { amount: 15 } }
+    partial_refund.confirm: yes
+expect:
+  status: completed
+  ran: [topic, refund, partial_refund, reply, review, log, done]
+  not_ran: [full_refund, send]
+  output:
+    reply: We refunded 15 EUR for the broken item.
+    topic: billing
+  state:
+    partial_refund: { refund_id: R-2 }

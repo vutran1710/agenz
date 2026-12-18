@@ -1,0 +1,18 @@
+# `primary` passes limits.step_timeout (200ms) and goes to on_error. `backup` takes
+# 400ms, within its own timeout of 1s.
+agent: ../agents/45-step-timeout.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: status of job 7
+mock:
+  tools:
+    primary_api: { status: done }
+    backup_api: { status: done }
+  delays:
+    primary_api: 1s
+    backup_api: 400ms
+expect:
+  status: completed
+  stopped_by: null
+  ran: [backup, done]
+  runs: { primary: 1, backup: 1, done: 1 }
+  output: { primary_ok: false, used_backup: true }
