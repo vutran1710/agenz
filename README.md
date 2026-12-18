@@ -95,14 +95,12 @@ these apps runs the same agent, and CI runs its smoke test:
 
 - [`examples/web/fastapi`](examples/web/fastapi): FastAPI with several uvicorn workers and
   runs started in separate processes
-- [`examples/web/nextjs`](examples/web/nextjs): Next.js route handlers, with the agent in a
-  worker process next to the server
 - [`examples/web/axum`](examples/web/axum): axum, with several server processes on one
   database
 
-To try an agent in a browser, [`examples/web/chat`](examples/web/chat) is a chat on a
-five-step agent with a cycle and two people, with its graph drawn live as it runs. It
-needs an OpenRouter key.
+To try an agent in a browser, [`examples/web/chat`](examples/web/chat) is a Next.js chat on
+a refund agent with a guard, a classify step and two people, with its graph drawn live
+as it runs. It needs an OpenRouter key.
 
 ## Repository layout
 

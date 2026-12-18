@@ -176,7 +176,7 @@ let result = desk.run(RunInput::new("I was charged twice").with_context(context)
 // the reviewer has answered: {"decide": "approve"}
 let done = desk.resume(result.run_id, answers).await?;</code></pre>
       </div>
-      <p class="aside">Runs are kept in memory unless you choose a store. Pass <code>checkpoints="sqlite"</code> and any number of processes share runs, and when two resume the same pause, exactly one does. Working apps: <a href="docs/web-fastapi.html">FastAPI</a> with several workers, <a href="docs/web-nextjs.html">Next.js</a> with a worker process, and <a href="docs/web-axum.html">axum</a>.</p>
+      <p class="aside">Runs are kept in memory unless you choose a store. Pass <code>checkpoints="sqlite"</code> and any number of processes share runs, and when two resume the same pause, exactly one does. Working apps: <a href="docs/web-fastapi.html">FastAPI</a> with several workers, and <a href="docs/web-axum.html">axum</a> with several server processes.</p>
     </section>
 
     <nav class="next" aria-labelledby="next-h">

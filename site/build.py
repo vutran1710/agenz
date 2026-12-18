@@ -32,7 +32,6 @@ DOCS = [
     ("python", "Python", "bindings/python/README.md", "Use it"),
     ("node", "Node.js", "bindings/node/README.md", "Use it"),
     ("web-fastapi", "FastAPI app", "examples/web/fastapi/README.md", "Use it"),
-    ("web-nextjs", "Next.js app", "examples/web/nextjs/README.md", "Use it"),
     ("web-axum", "axum app", "examples/web/axum/README.md", "Use it"),
     ("web-chat", "Chat demo", "examples/web/chat/README.md", "Use it"),
     ("protocols", "Server and protocols", "docs/design/04-protocols.md", "Use it"),

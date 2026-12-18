@@ -1,8 +1,0 @@
-/node_modules/
-/.next/
-next-env.d.ts
-*.tsbuildinfo
-
-# The sqlite run store, its WAL files and the refund ledger next to it.
-*.db
-*.db-*
