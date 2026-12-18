@@ -42,7 +42,7 @@ use agenz_model::{
     Checkpoint, EventEnvelope, Next, OnError, OnMax, Program, RunId, RunInput, RunMeta, RunResult, RunStatus, StepId,
     StoreError, Target,
 };
-use agenz_ports::{CheckpointStore, Clock, Host, LlmAdapter, SystemClock};
+use agenz_ports::{CheckpointStore, Clock, Host, LlmAdapter, Registry, SystemClock};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -162,6 +162,9 @@ pub(crate) struct Inner {
     /// Adapters by gateway name.
     pub adapters: HashMap<String, Arc<dyn LlmAdapter>>,
     pub host: Arc<dyn Host>,
+    /// What the host provides, read once: its tools' descriptions and input schemas
+    /// fill in what the agent file leaves out.
+    pub registry: Registry,
     pub store: Arc<dyn CheckpointStore>,
     pub opts: EngineOptions,
     /// Steps a branch can run, by (first step, join).
@@ -234,7 +237,10 @@ impl Engine {
         store: Arc<dyn CheckpointStore>,
         opts: EngineOptions,
     ) -> Self {
-        Engine { inner: Arc::new(Inner { program, compiled, adapters, host, store, opts, reach: Mutex::default() }) }
+        let registry = host.registry();
+        Engine {
+            inner: Arc::new(Inner { program, compiled, adapters, host, registry, store, opts, reach: Mutex::default() }),
+        }
     }
 
     pub fn program(&self) -> &Arc<Program> {

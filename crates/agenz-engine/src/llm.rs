@@ -6,7 +6,7 @@ use agenz_model::schema::{SchemaMode, schema_for};
 use agenz_model::{
     ChatRequest, ChatResponse, ErrorKind, GatewayError, GatewayKind, Program, ResponseFormat, RunError, ToolSpec, Ty,
 };
-use agenz_ports::{Cx, TokenSink};
+use agenz_ports::{Cx, Registry, TokenSink};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
@@ -114,18 +114,23 @@ pub(crate) fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(base + jitter)
 }
 
-/// What the model sees of the tools it may call.
-pub(crate) fn tool_specs(p: &Program, tools: &[String]) -> Vec<ToolSpec> {
+/// What the model sees of the tools it may call. The agent file's `description` and
+/// `input` come first; what the app said when registering the tool fills in the rest.
+pub(crate) fn tool_specs(p: &Program, tools: &[String], registry: &Registry) -> Vec<ToolSpec> {
     tools
         .iter()
         .filter_map(|t| p.tools.get(t))
-        .map(|t| ToolSpec {
-            name: t.name.clone(),
-            description: t.description.clone(),
-            input_schema: match &t.input {
-                Some(ty) => schema_for(&p.types, ty, SchemaMode::Standard),
-                None => json!({"type": "object"}),
-            },
+        .map(|t| {
+            let app = registry.tool(&t.name);
+            ToolSpec {
+                name: t.name.clone(),
+                description: t.description.clone().or_else(|| app.and_then(|a| a.description.clone())),
+                input_schema: match (&t.input, app.and_then(|a| a.input_schema.clone())) {
+                    (Some(ty), _) => schema_for(&p.types, ty, SchemaMode::Standard),
+                    (None, Some(schema)) => schema,
+                    (None, None) => json!({"type": "object"}),
+                },
+            }
         })
         .collect()
 }

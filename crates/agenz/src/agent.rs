@@ -16,7 +16,7 @@ use agenz_engine::{Engine, EngineError, EngineOptions, EnvFn, RunOptions, StepMo
 use agenz_loader::LoadOptions;
 use agenz_model::{
     Caps, ChatRequest, ChatResponse, Diagnostic, EventEnvelope, GatewayDecl, GatewayError, GatewayKind, LoadErrors,
-    Program, RunId, RunInput, RunResult, StoreKind, USER, channel_kind,
+    Program, RunId, RunInput, RunResult, StoreKind, channel_kind,
 };
 use agenz_ports::{
     CheckpointStore, Clock, Cx, Host, HumanChannel, LlmAdapter, StateView, SystemClock, TokenSink, ToolSignature,
@@ -69,8 +69,8 @@ pub struct RegistrationError {
     /// People whose channel kind has no registered plugin, as `name (kind)`, when
     /// nothing else answers them.
     pub missing_channels: Vec<String>,
-    /// People the app answers for that the agent's `ask:` block does not declare (and
-    /// that are not `user`): most likely a typo.
+    /// People the app answers for that the agent does not have (its `ask:` block, or
+    /// the implicit `user` when it has none): most likely a typo.
     pub unknown_people: Vec<String>,
 }
 
@@ -435,10 +435,8 @@ impl AgentBuilder {
                     req.people.iter().filter(|p| !answered.contains(p)).cloned().collect()
                 },
                 missing_channels,
-                unknown_people: answered
-                    .into_iter()
-                    .filter(|n| n != USER && !program.people.contains_key(n))
-                    .collect(),
+                // Without an `ask:` block the people are the implicit `user`.
+                unknown_people: answered.into_iter().filter(|n| !program.people.contains_key(n)).collect(),
             };
             if !reg.is_empty() {
                 return Err(AgentError::Registration(Box::new(reg)));

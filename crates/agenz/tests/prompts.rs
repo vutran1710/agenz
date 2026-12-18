@@ -1,5 +1,6 @@
-//! `prompts: <dir>`: an `llm` step's prompt can live in `<dir>/<step>.md` (and its system
-//! prompt in `<dir>/<step>.system.md`) instead of the agent file. The directory is
+//! The prompts folder (spec "Prompts"): a step's prompt can live in `<folder>/<step>.md`,
+//! its system prompt in `<step>.system.md`, every step's in `_system.md`, and shared text
+//! in `partials/`. The folder is `prompts:` (default `./prompts` when it exists),
 //! relative to the agent file, and the text reaches the model as written.
 
 use std::path::Path;
@@ -10,28 +11,16 @@ use agenz::{AgentBuilder, AgentError, RunStatus};
 use rstest::rstest;
 use serde_json::json;
 
-/// `PROMPTS` is the `prompts:` line; `INLINE` holds inline `prompt`/`system` lines.
+/// `PROMPTS` is the `prompts:` line; `GREET` the body of the `greet` step.
 const AGENT: &str = r#"
-agenz: 1
 name: greeter
-inputs: { name: string }
-outputs: { reply: string }
-state: { reply: string }
 gateways:
-  local: { adapter: custom, handler: echo }
+  local: { type: custom }
 models:
-  default: { gateway: local, model: echo-1 }
+  echo: { use: echo-1, via: local }
 PROMPTS
-entry: greet
 steps:
-  greet:
-    type: llm
-INLINE
-    output: $reply
-    next: done
-  done:
-    type: end
-    output: { reply: $reply }
+  greet:GREET
 "#;
 
 fn write(root: &Path, rel: &str, text: &str) {
@@ -46,7 +35,8 @@ type Seen = Arc<Mutex<Vec<(Role, String)>>>;
 fn build(file: &Path, seen: &Seen) -> Result<agenz::Agent, AgentError> {
     let seen = seen.clone();
     AgentBuilder::from_file(file)
-        .llm("echo", move |req, _cx| {
+        .env_map(std::iter::empty())
+        .llm("local", move |req, _cx| {
             let seen = seen.clone();
             async move {
                 *seen.lock().unwrap() = req.messages.iter().map(|m| (m.role, m.joined_text())).collect();
@@ -56,79 +46,77 @@ fn build(file: &Path, seen: &Seen) -> Result<agenz::Agent, AgentError> {
         .build()
 }
 
+fn source(prompts: &str, greet: &str) -> String {
+    let greet = if greet.is_empty() { " {}".to_string() } else { format!("\n{greet}") };
+    AGENT.replace("PROMPTS", prompts).replace("GREET", &greet)
+}
+
 #[rstest]
-#[case::prompt_file(
-    "prompts: prompts", "", &[("prompts/greet.md", "Greet {{ $input.name }}.")],
-    &[(Role::User, "Greet Ada.")]
-)]
+#[case::prompt_file("prompts: ./prompts", "", &[("prompts/greet.md", "Greet {{ $input }}.")], &[(Role::User, "Greet Ada.")])]
+#[case::the_default_folder("", "", &[("prompts/greet.md", "Greet {{ $input }}.")], &[(Role::User, "Greet Ada.")])]
 #[case::prompt_and_system_files(
-    "prompts: prompts",
+    "prompts: ./prompts",
     "",
-    &[("prompts/greet.md", "Greet {{ $input.name }}."), ("prompts/greet.system.md", "Be brief.")],
+    &[("prompts/greet.md", "Greet {{ $input }}."), ("prompts/greet.system.md", "Be brief.")],
     &[(Role::System, "Be brief."), (Role::User, "Greet Ada.")]
 )]
+#[case::a_system_prompt_for_every_step(
+    "",
+    "",
+    &[("prompts/greet.md", "Greet {{ $input }}."), ("prompts/_system.md", "You are polite.")],
+    &[(Role::System, "You are polite."), (Role::User, "Greet Ada.")]
+)]
 #[case::inline_prompt_with_system_file(
-    "prompts: prompts",
-    "    prompt: \"Wave at {{ $input.name }}.\"",
+    "",
+    "    prompt: \"Wave at {{ $input }}.\"",
     &[("prompts/greet.system.md", "Be brief.")],
     &[(Role::System, "Be brief."), (Role::User, "Wave at Ada.")]
 )]
-#[case::nested_directory(
-    "prompts: ./text/en",
+#[case::a_partial(
     "",
-    &[("text/en/greet.md", "Greet {{ $input.name }}.")],
-    &[(Role::User, "Greet Ada.")]
-)]
-#[case::without_prompts_directory(
     "",
-    "    prompt: \"Greet {{ $input.name }}.\"",
-    &[],
-    &[(Role::User, "Greet Ada.")]
+    &[("prompts/greet.md", "Greet {{ $input }}. {% include \"partials/tone.md\" %}"), ("prompts/partials/tone.md", "Warmly.")],
+    &[(Role::User, "Greet Ada. Warmly.")]
 )]
+#[case::nested_folder("prompts: ./text/en", "", &[("text/en/greet.md", "Greet {{ $input }}.")], &[(Role::User, "Greet Ada.")])]
+#[case::no_folder("", "    prompt: \"Greet {{ $input }}.\"", &[], &[(Role::User, "Greet Ada.")])]
 #[tokio::test]
 async fn the_model_gets_the_file_text(
     #[case] prompts: &str,
-    #[case] inline: &str,
+    #[case] greet: &str,
     #[case] files: &[(&str, &str)],
     #[case] want: &[(Role, &str)],
 ) {
     let dir = tempfile::tempdir().unwrap();
-    // The agent lives in a subdirectory: `prompts:` is relative to it, not to the
+    // The agent lives in a subfolder: `prompts:` is relative to it, not to the
     // working directory.
-    let src = AGENT.replace("PROMPTS", prompts).replace("INLINE\n", &format!("{inline}\n"));
-    write(dir.path(), "agents/greeter.agenz.yaml", &src);
+    write(dir.path(), "agents/greeter.agent.yaml", &source(prompts, greet));
     for (rel, text) in files {
         write(&dir.path().join("agents"), rel, text);
     }
     let seen = Seen::default();
-    let agent = build(&dir.path().join("agents/greeter.agenz.yaml"), &seen).unwrap();
-    let r = agent.run(json!({"name": "Ada"})).await.unwrap();
+    let agent = build(&dir.path().join("agents/greeter.agent.yaml"), &seen).unwrap();
+    let r = agent.run("Ada").await.unwrap();
     assert_eq!(r.status, RunStatus::Completed, "{:?}", r.error);
-    assert_eq!(r.output.unwrap()["reply"], "hi");
+    assert_eq!(r.output, Some(json!("hi")));
     let got = seen.lock().unwrap().clone();
     let want: Vec<(Role, String)> = want.iter().map(|(r, t)| (*r, t.to_string())).collect();
     assert_eq!(got, want);
 }
 
 #[rstest]
-#[case::inline_and_file(
-    "    prompt: \"Hi\"",
-    &[("prompts/greet.md", "Hi")],
-    "PromptConflict"
-)]
-#[case::missing_directory("", &[], "cannot read the prompts directory")]
-#[case::no_prompt_anywhere("", &[("prompts/other.md", "Hi")], "needs `prompt` (inline, or in `prompts/greet.md`)")]
+#[case::inline_and_file("    prompt: \"Hi\"", &[("prompts/greet.md", "Hi")], "PromptsBoth")]
+#[case::no_prompt_anywhere("", &[("prompts/other.md", "Hi")], "greet")]
 #[tokio::test]
-async fn the_agent_does_not_load(#[case] inline: &str, #[case] files: &[(&str, &str)], #[case] needle: &str) {
+async fn the_agent_does_not_load(#[case] greet: &str, #[case] files: &[(&str, &str)], #[case] needle: &str) {
     let dir = tempfile::tempdir().unwrap();
-    let src = AGENT.replace("PROMPTS", "prompts: prompts").replace("INLINE\n", &format!("{inline}\n"));
-    write(dir.path(), "greeter.agenz.yaml", &src);
+    write(dir.path(), "greeter.agent.yaml", &source("", greet));
     for (rel, text) in files {
         write(dir.path(), rel, text);
     }
-    let Err(AgentError::Load(e)) = build(&dir.path().join("greeter.agenz.yaml"), &Seen::default()) else {
+    let Err(AgentError::Load(e)) = build(&dir.path().join("greeter.agent.yaml"), &Seen::default()) else {
         panic!("expected a load error");
     };
-    let all = e.diagnostics.iter().map(|d| format!("{} {}", d.code, d.message)).collect::<Vec<_>>().join("\n");
+    let all = e.diagnostics.iter().map(|d| format!("{} {} {}", d.code, d.path, d.message)).collect::<Vec<_>>().join("\n");
     assert!(all.contains(needle), "{all}");
 }

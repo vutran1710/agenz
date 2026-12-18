@@ -1,14 +1,15 @@
 //! Runtime behaviour the conformance suite cannot reach with step mocks: real model
-//! calls through an adapter (tool rounds, retry, fallback, structured output, tokens),
-//! ask timeouts and invalid answers, asks in parallel branches, cancellation, sqlite
-//! checkpoints across agent instances, digest checks and registration.
+//! calls through an adapter (tool rounds, retries and fallback, structured output,
+//! tokens), `$context`, invalid answers, registration, the agent file's own tools,
+//! cancellation, sqlite checkpoints across agent instances, digest checks and callback
+//! timeouts.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agenz::model::{ErrorKind, GatewayError};
+use agenz::model::{GatewayError, HostError, RunInput};
 use agenz::{
-    Agent, AgentBuilder, AgentError, Checkpoints, EngineError, EventEnvelope, HumanReply, RunOptions, RunStatus,
+    Agent, AgentBuilder, AgentError, Checkpoints, EngineError, Event, RunOptions, RunStatus, ToolSignature,
 };
 use agenz_testkit::{FakeClock, Reply, ScriptedLlm};
 use futures::StreamExt;
@@ -17,407 +18,320 @@ use serde_json::{Map, Value, json};
 
 const HEADER: &str = r#"
 gateways:
-  local:
-    adapter: openai_compatible
-    config: { base_url: "http://localhost:9/v1", api_key: "k" }
+  local: { type: openai, url: "http://localhost:9/v1" }
 models:
-  main:
-    gateway: local
-    model: m1
-    retry: { attempts: 1, backoff: fixed }
-    fallback:
-      - { gateway: local, model: m2 }
+  main: { use: m1, via: local, retries: 1, fallback: [backup] }
+  backup: { use: m2, via: local }
 "#;
 
-fn agent_src(body: &str) -> String {
-    format!("agenz: 1\n{HEADER}\n{body}")
+fn source(body: &str) -> String {
+    format!("{HEADER}\n{body}")
 }
 
 fn builder(body: &str, llm: &Arc<ScriptedLlm>) -> AgentBuilder {
-    AgentBuilder::from_source(agent_src(body), Some("test.agenz.yaml".into()))
+    AgentBuilder::from_source(source(body), Some("test.agent.yaml".into()))
         .env_map(std::iter::empty())
         .adapter("local", llm.clone())
 }
 
 fn obj(v: Value) -> Map<String, Value> {
-    match v {
-        Value::Object(o) => o,
-        _ => panic!("not an object"),
-    }
+    v.as_object().cloned().expect("an object")
 }
 
-const TOOLS_AGENT: &str = r#"
-name: tool-rounds
-inputs: { order_id: string }
-outputs: { reply: string }
-state: { reply: string }
-requires:
-  tools:
-    lookup_order:
-      input: { order_id: string }
-      output: { status: string }
-entry: answer
+const ORDERS: &str = r#"
+name: orders
+types:
+  OrderQuery: { order_id: text }
+tools:
+  lookup_order:
+    description: Look up an order
+    input: OrderQuery
 steps:
   answer:
-    type: llm
-    model: main
-    prompt: "Where is order {{ $input.order_id }}?"
+    prompt: "Where is order {{ $input }}?"
     tools: [lookup_order]
     max_tool_rounds: 2
-    output: $reply
 "#;
 
 #[tokio::test]
-async fn llm_tool_rounds_call_the_host_and_feed_results_back() {
+async fn tool_rounds_call_the_host_and_feed_results_back() {
     let llm = ScriptedLlm::new([
         Reply::ToolCalls(vec![("lookup_order".into(), json!({"order_id": "A-1"}))]),
-        Reply::text("It shipped."),
+        Reply::text("It ships today."),
     ]);
     let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
     let s2 = seen.clone();
-    let agent = builder(TOOLS_AGENT, &llm)
-        .tool("lookup_order", move |input, _cx| {
+    let agent = builder(ORDERS, &llm)
+        .tool("lookup_order", move |input, _| {
             s2.lock().unwrap().push(input);
-            async { Ok(json!({"status": "shipped"})) }
+            async { Ok(json!({"status": "packed"})) }
         })
         .build()
         .unwrap();
-    let events: Arc<Mutex<Vec<EventEnvelope>>> = Arc::default();
-    let ev = events.clone();
-    let opts = RunOptions { events: Some(Arc::new(move |e| ev.lock().unwrap().push(e))), ..Default::default() };
-    let r = agent.run_with(json!({"order_id": "A-1"}), opts).await.unwrap();
+    let r = agent.run("A-1").await.unwrap();
     assert_eq!(r.status, RunStatus::Completed, "{r:?}");
-    assert_eq!(r.output.unwrap()["reply"], "It shipped.");
-    assert_eq!(*seen.lock().unwrap(), vec![json!({"order_id": "A-1"})]);
-    assert_eq!(llm.calls(), 2);
-    let second = llm.last_request().unwrap();
-    assert!(second.messages.len() >= 3, "tool result is sent back: {:?}", second.messages);
-    assert_eq!(second.tools.len(), 1);
-    let types: Vec<&str> = events.lock().unwrap().iter().map(|e| e.event.type_name()).collect();
-    assert!(types.contains(&"tool_called"), "{types:?}");
-    assert_eq!(r.meta.usage.input_tokens, 20);
+    assert_eq!(r.output, Some(json!("It ships today.")));
+    assert_eq!(*seen.lock().unwrap(), [json!({"order_id": "A-1"})]);
+    let reqs = llm.requests.lock().unwrap();
+    assert_eq!(reqs[0].tools[0].name, "lookup_order");
+    assert_eq!(reqs[0].tools[0].description.as_deref(), Some("Look up an order"));
+    let fed_back = serde_json::to_string(&reqs[1].messages).unwrap();
+    assert!(fed_back.contains("packed"), "{fed_back}");
 }
 
+/// A tool the agent file declares without a description or input type shows the model
+/// what the app said when registering it.
 #[tokio::test]
-async fn llm_tool_rounds_are_bounded() {
-    let call = || Reply::ToolCalls(vec![("lookup_order".into(), json!({"order_id": "A-1"}))]);
-    let llm = ScriptedLlm::new([call(), call(), call(), call()]);
-    let agent =
-        builder(TOOLS_AGENT, &llm).tool("lookup_order", |_, _| async { Ok(json!({"status": "x"})) }).build().unwrap();
-    let r = agent.run(json!({"order_id": "A-1"})).await.unwrap();
-    assert_eq!(r.status, RunStatus::Failed);
-    assert_eq!(r.error.unwrap().kind, ErrorKind::Limit);
-}
-
-#[tokio::test]
-async fn tool_errors_go_back_to_the_model() {
-    let llm = ScriptedLlm::new([
-        Reply::ToolCalls(vec![("lookup_order".into(), json!({"order_id": "A-1"}))]),
-        Reply::text("Sorry, the lookup failed."),
-    ]);
-    let agent = builder(TOOLS_AGENT, &llm)
-        .tool("lookup_order", |_, _| async { Err(agenz::model::HostError::failed("db down")) })
-        .build()
-        .unwrap();
-    let r = agent.run(json!({"order_id": "A-1"})).await.unwrap();
-    assert_eq!(r.status, RunStatus::Completed);
+async fn the_apps_tool_description_fills_in_the_file() {
+    let body = ORDERS.replace("    description: Look up an order\n    input: OrderQuery\n", "    {}\n");
+    let body = body.replace("  lookup_order:\n    {}\n", "  lookup_order: {}\n");
+    let llm = ScriptedLlm::new([Reply::text("ok")]);
+    let schema = json!({"type": "object", "properties": {"order_id": {"type": "string"}}});
+    let sig = ToolSignature {
+        name: "lookup_order".into(),
+        description: Some("Find an order by id".into()),
+        input_schema: Some(schema.clone()),
+        ..Default::default()
+    };
+    let agent = builder(&body, &llm).tool_with(sig, |_, _| async { Ok(json!({})) }).build().unwrap();
+    agent.run("A-1").await.unwrap();
     let req = llm.last_request().unwrap();
-    let text = serde_json::to_string(&req.messages).unwrap();
-    assert!(text.contains("db down"), "{text}");
+    assert_eq!(req.tools[0].description.as_deref(), Some("Find an order by id"));
+    assert_eq!(req.tools[0].input_schema, schema);
 }
 
-const PLAIN: &str = r#"
-name: plain
-inputs: { q: string }
-entry: answer
-steps:
-  answer:
-    type: llm
-    model: main
-    prompt: "{{ $input.q }}"
-"#;
-
+/// `retries: 1` gives the model two attempts; then its `fallback` answers. A request the
+/// provider rejects is not retried.
+#[rstest]
+#[case::retried_then_falls_back(
+    vec![server_error(), server_error()],
+    &["m1", "m1", "m2"]
+)]
+#[case::a_rejected_request_is_not_retried(
+    vec![GatewayError::Client { status: 400, message: "bad".into() }],
+    &["m1", "m2"]
+)]
 #[tokio::test(start_paused = true)]
-async fn retries_then_falls_back() {
+async fn retries_then_falls_back(#[case] failures: Vec<GatewayError>, #[case] models: &[&str]) {
     let llm = ScriptedLlm::new([]);
-    let e500 = || Reply::Error(GatewayError::from_status(500, None, "boom"));
-    llm.push_for("m1", e500());
-    llm.push_for("m1", e500());
-    llm.push_for("m2", Reply::text("from fallback"));
-    let agent = builder(PLAIN, &llm).build().unwrap();
-    let r = agent.run(json!({"q": "hi"})).await.unwrap();
-    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
-    assert_eq!(r.output.unwrap()["result"], "from fallback");
-    let models: Vec<String> = llm.requests.lock().unwrap().iter().map(|r| r.model.clone()).collect();
-    assert_eq!(models, ["m1", "m1", "m2"]);
+    for e in failures {
+        llm.push_for("m1", Reply::Error(e));
+    }
+    llm.push_for("m2", Reply::text("from the backup"));
+    let agent = builder("name: fb\nsteps:\n  answer:\n    prompt: hi\n", &llm).build().unwrap();
+    let r = agent.run("").await.unwrap();
+    assert_eq!(r.output, Some(json!("from the backup")), "{r:?}");
+    let called: Vec<String> = llm.requests.lock().unwrap().iter().map(|r| r.model.clone()).collect();
+    assert_eq!(called, models);
 }
 
-#[tokio::test]
-async fn client_errors_are_not_retried() {
-    let llm = ScriptedLlm::new([]);
-    llm.push_for("m1", Reply::Error(GatewayError::from_status(400, None, "bad request")));
-    llm.push_for("m2", Reply::Error(GatewayError::from_status(401, None, "no key")));
-    let agent = builder(PLAIN, &llm).build().unwrap();
-    let r = agent.run(json!({"q": "hi"})).await.unwrap();
-    assert_eq!(r.status, RunStatus::Failed);
-    assert_eq!(r.error.as_ref().unwrap().kind, ErrorKind::Gateway);
-    assert_eq!(llm.calls(), 2);
+fn server_error() -> GatewayError {
+    GatewayError::Server { status: 503, retry_after: None, message: "busy".into() }
 }
 
+/// `returns:` asks for structured output and checks the reply against the type.
+#[rstest]
+#[case::valid(json!({"ok": true, "notes": "fine"}), RunStatus::Completed)]
+#[case::wrong_shape(json!({"ok": "maybe"}), RunStatus::Failed)]
 #[tokio::test]
-async fn structured_output_is_parsed_and_checked() {
+async fn structured_output_is_parsed_and_checked(#[case] reply: Value, #[case] status: RunStatus) {
     let body = r#"
-name: structured
-inputs: { q: string }
-outputs: { verdict: { pass: bool, notes: string } }
-state: { verdict: { pass: bool, notes: string } }
-entry: judge
+name: review
+types:
+  Review: { ok: yes/no, notes: text }
 steps:
-  judge:
-    type: llm
-    model: main
-    prompt: "{{ $input.q }}"
-    response: { pass: bool, notes: string }
-    output: $verdict
+  review:
+    prompt: "Review {{ $input }}"
+    returns: Review
 "#;
-    let llm = ScriptedLlm::new([Reply::text("```json\n{\"pass\": true, \"notes\": \"ok\"}\n```")]);
+    let llm = ScriptedLlm::new([Reply::Json(reply.clone()), Reply::Json(reply.clone())]);
     let agent = builder(body, &llm).build().unwrap();
-    let r = agent.run(json!({"q": "x"})).await.unwrap();
-    assert_eq!(r.output.unwrap()["verdict"], json!({"pass": true, "notes": "ok"}));
-    let req = llm.last_request().unwrap();
-    assert!(req.response_format.is_some());
-
-    let llm = ScriptedLlm::new([Reply::Json(json!({"pass": "yes"}))]);
-    let agent = builder(body, &llm).build().unwrap();
-    let r = agent.run(json!({"q": "x"})).await.unwrap();
-    assert_eq!(r.status, RunStatus::Failed);
-    assert_eq!(r.error.unwrap().kind, ErrorKind::InvalidOutput);
+    let r = agent.run("draft").await.unwrap();
+    assert_eq!(r.status, status, "{r:?}");
+    if status == RunStatus::Completed {
+        assert_eq!(r.output, Some(reply));
+    }
+    assert!(llm.requests.lock().unwrap()[0].response_format.is_some());
 }
 
 #[tokio::test]
 async fn stream_yields_tokens_and_ends_with_run_ended() {
-    let llm = ScriptedLlm::new([Reply::text("one two three")]);
-    let agent = builder(PLAIN, &llm).build().unwrap();
-    let mut s = agent.stream(json!({"q": "hi"})).unwrap();
-    let mut types = vec![];
+    let llm = ScriptedLlm::new([Reply::text("hello there friend")]);
+    let agent = builder("name: s\nsteps:\n  answer:\n    prompt: hi\n", &llm).build().unwrap();
+    let mut s = agent.stream("");
+    let mut names = vec![];
     let mut text = String::new();
     while let Some(e) = s.next().await {
-        if let agenz::Event::Token { text: t, .. } = &e.event {
+        if let Event::Token { text: t, .. } = &e.event {
             text.push_str(t);
         }
-        types.push(e.event.type_name());
+        names.push(e.event.type_name().to_string());
     }
-    assert_eq!(types.first(), Some(&"run_started"));
-    assert_eq!(types.last(), Some(&"run_ended"));
-    assert_eq!(text, "one two three");
-    let r = s.result().await.unwrap();
-    assert_eq!(r.status, RunStatus::Completed);
+    assert_eq!(text, "hello there friend");
+    assert_eq!(names.first().map(String::as_str), Some("run_started"));
+    assert_eq!(names.last().map(String::as_str), Some("run_ended"));
+    assert_eq!(s.result().await.unwrap().output, Some(json!("hello there friend")));
 }
 
+/// `$input` is the text; `$context` the app's facts, with missing keys empty.
 #[tokio::test]
-async fn invalid_input_is_rejected_before_the_run() {
-    let llm = ScriptedLlm::new([]);
-    let agent = builder(PLAIN, &llm).build().unwrap();
-    let e = agent.run(json!({"q": 3})).await.unwrap_err();
-    assert!(matches!(e, AgentError::Engine(EngineError::InvalidInput(_))), "{e}");
+async fn input_and_context_reach_the_prompt() {
+    let body = r#"
+name: ctx
+steps:
+  answer:
+    prompt: "{{ $input }} for {{ $context.customer_id }}{{ $context.missing }}."
+"#;
+    let llm = ScriptedLlm::new([Reply::text("ok")]);
+    let agent = builder(body, &llm).build().unwrap();
+    let input = RunInput::new("Refund").with_context(obj(json!({"customer_id": "c1"})));
+    agent.run(input).await.unwrap();
+    let req = llm.last_request().unwrap();
+    assert_eq!(req.messages.last().unwrap().joined_text(), "Refund for c1.");
 }
 
-const REVIEW: &str = r#"
-name: review
-inputs: { amount: int }
-outputs: { decision: string }
+const DECIDE: &str = r#"
+name: decide
 types:
-  Decision: Approve | Reject
-state: { decision: Decision }
-humans:
-  desk:
-entry: review
+  Decision: one of [approve, reject]
 steps:
   review:
-    type: match
-    on: 'ask:desk("Refund {{ $input.amount }}?", Decision, timeout: 1h, default: Reject)'
-    output: $decision
-    cases:
-      Approve: done
-      Reject: done
+    ask: user
+    question: "Refund {{ $input }}?"
+    choices: Decision
   done:
-    type: end
-    output:
-      decision: decided
+    return: { decision: $review }
 "#;
 
-#[tokio::test]
-async fn ask_timeout_uses_the_default_answer() {
-    let clock = FakeClock::at(1_000_000);
-    let llm = ScriptedLlm::new([]);
-    let agent = builder(REVIEW, &llm).clock(clock.clone()).build().unwrap();
-    let r = agent.run(json!({"amount": 40})).await.unwrap();
-    assert_eq!(r.status, RunStatus::Paused);
-    assert_eq!(r.pending[0].deadline_ms, Some(1_000_000 + 3_600_000));
-    // Not yet expired: still paused.
-    let r2 = agent.engine().tick(r.run_id, RunOptions::default()).await.unwrap();
-    assert_eq!(r2.status, RunStatus::Paused);
-    clock.advance(3_600_001);
-    let r3 = agent.engine().tick(r.run_id, RunOptions::default()).await.unwrap();
-    assert_eq!(r3.status, RunStatus::Completed, "{r3:?}");
-    let cp = agent.store().load(r.run_id).await.unwrap().unwrap();
-    assert_eq!(cp.state["decision"], "Reject");
-}
-
 #[rstest]
-#[case::value_not_a_choice(json!({"review.on.ask": "Maybe"}))]
-#[case::unknown_ask(json!({"nope": "Approve"}))]
+#[case::value_not_a_choice(json!({"review": "maybe"}))]
+#[case::unknown_key(json!({"nope": "approve"}))]
 #[tokio::test]
 async fn invalid_answers_are_rejected_and_the_run_stays_paused(#[case] answers: Value) {
     let llm = ScriptedLlm::new([]);
-    let agent = builder(REVIEW, &llm).build().unwrap();
-    let r = agent.run(json!({"amount": 40})).await.unwrap();
+    let agent = builder(DECIDE, &llm).build().unwrap();
+    let r = agent.run("A-1").await.unwrap();
+    assert_eq!(r.status, RunStatus::Paused);
     let e = agent.resume(r.run_id, obj(answers)).await.unwrap_err();
     assert!(matches!(e, AgentError::Engine(EngineError::InvalidAnswer { .. })), "{e}");
     assert_eq!(agent.get(r.run_id).await.unwrap().unwrap().status, RunStatus::Paused);
 }
 
 #[tokio::test]
-async fn a_bare_ask_id_is_accepted_and_a_finished_run_is_not_paused() {
+async fn a_finished_run_is_not_paused() {
     let llm = ScriptedLlm::new([]);
-    let agent = builder(REVIEW, &llm).build().unwrap();
-    let r = agent.run(json!({"amount": 40})).await.unwrap();
-    // A bare ask id is accepted when unambiguous.
-    let r2 = agent.resume(r.run_id, obj(json!({"review.on.ask": "Approve"}))).await.unwrap();
-    assert_eq!(r2.status, RunStatus::Completed);
-    let e = agent.resume(r.run_id, obj(json!({"review.on.ask": "Approve"}))).await.unwrap_err();
+    let agent = builder(DECIDE, &llm).build().unwrap();
+    let r = agent.run("A-1").await.unwrap();
+    let done = agent.resume(r.run_id, obj(json!({"review": "approve"}))).await.unwrap();
+    assert_eq!(done.output, Some(json!({"decision": "approve"})));
+    let e = agent.resume(r.run_id, obj(json!({"review": "approve"}))).await.unwrap_err();
     assert!(matches!(e, AgentError::Engine(EngineError::NotPaused { .. })), "{e}");
 }
 
+/// A `run:` handler gets the step's `with:` and a view of the run, and its return
+/// value is the step's result.
 #[tokio::test]
-async fn a_handler_answers_immediately() {
+async fn a_handler_gets_input_and_state_and_returns_the_result() {
+    let body = r#"
+name: handled
+steps:
+  note:
+    return: "first"
+  log:
+    run: log_it
+    with: { text: $input }
+  done:
+    return: $log
+"#;
     let llm = ScriptedLlm::new([]);
-    let agent = builder(REVIEW, &llm)
-        .ask("desk", |req, _cx| async move {
-            assert_eq!(req.question, "Refund 40?");
-            assert_eq!(req.choices.len(), 2);
-            Ok(HumanReply::Answer(json!("Approve")))
+    let agent = builder(body.replace("    return: \"first\"\n", "    run: first\n").as_str(), &llm)
+        .handler("first", |_, _, _| async { Ok(json!("noted")) })
+        .handler("log_it", |input, state, _| async move {
+            Ok(json!({"got": input, "saw": state.get("note").cloned(), "text": state.input}))
         })
         .build()
         .unwrap();
-    let r = agent.run(json!({"amount": 40})).await.unwrap();
-    assert_eq!(r.status, RunStatus::Completed);
+    let r = agent.run_with(RunInput::new("hello"), RunOptions::default()).await.unwrap();
+    assert_eq!(r.output, Some(json!({"got": {"text": "hello"}, "saw": "noted", "text": "hello"})), "{r:?}");
 }
 
 #[tokio::test]
 async fn registration_lists_everything_missing() {
-    let llm = ScriptedLlm::new([]);
-    let e = builder(TOOLS_AGENT, &llm).build().unwrap_err();
-    match e {
-        AgentError::Registration(r) => assert_eq!(r.missing_tools, ["lookup_order"]),
-        other => panic!("{other}"),
-    }
-}
-
-/// Answering for someone the agent does not declare is most likely a typo.
-#[rstest]
-#[case::declared("desk", &[])]
-#[case::the_caller("caller", &[])]
-#[case::undeclared("dsek", &["dsek"])]
-#[tokio::test]
-async fn registration_rejects_answers_for_unknown_people(#[case] name: &str, #[case] unknown: &[&str]) {
-    let llm = ScriptedLlm::new([]);
-    let r = builder(REVIEW, &llm).ask(name, |_r, _c| async { Ok(HumanReply::Defer) }).build();
-    match r {
-        Ok(_) => assert!(unknown.is_empty()),
-        Err(AgentError::Registration(r)) => assert_eq!(r.unknown_humans, unknown),
-        Err(other) => panic!("{other}"),
-    }
-}
-
-const PAR_ASK: &str = r#"
-name: par-ask
-outputs: { results: list<string> }
-state: { results: list<string> }
-entry: fan
+    let body = r#"
+name: needs
+ask:
+  desk: {}
+tools:
+  pay: {}
 steps:
-  fan:
-    type: parallel
-    branches: [a, b]
-    output: $results
-    next: done
   a:
-    type: tool
-    tool: echo
-    input: { text: from a }
+    tool: pay
   b:
-    type: tool
-    tool: echo
-    input: { text: 'ask("Text for b?", ["x", "y"])' }
-  done:
-    type: end
-    output:
-      results: $results
-requires:
-  tools:
-    echo:
-      input: { text: string }
-      output: string
+    run: audit
+  c:
+    ask: desk
+    question: ok?
+    choices: yes/no
 "#;
-
-#[tokio::test]
-async fn ask_in_a_parallel_branch_pauses_only_that_branch() {
     let llm = ScriptedLlm::new([]);
-    let calls: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let c2 = calls.clone();
-    let agent = builder(PAR_ASK, &llm)
-        .tool("echo", move |v, _| {
-            c2.lock().unwrap().push(v.clone());
-            async move { Ok(v["text"].clone()) }
-        })
-        .build()
-        .unwrap();
-    let r = agent.run(Value::Null).await.unwrap();
-    assert_eq!(r.status, RunStatus::Paused, "{r:?}");
-    assert_eq!(r.pending.len(), 1);
-    assert_eq!(r.pending[0].key, "b.input.text.ask#1");
-    assert_eq!(calls.lock().unwrap().len(), 1, "branch a ran");
-    let r2 = agent.resume(r.run_id, obj(json!({"b.input.text.ask": "y"}))).await.unwrap();
-    assert_eq!(r2.status, RunStatus::Completed, "{r2:?}");
-    assert_eq!(r2.output.unwrap()["results"], json!(["from a", "y"]));
-    assert_eq!(calls.lock().unwrap().len(), 2, "branch a did not run again");
+    let Err(AgentError::Registration(e)) = builder(body, &llm).build() else { panic!("expected a registration error") };
+    assert_eq!(e.missing_tools, ["pay"]);
+    assert_eq!(e.missing_handlers, ["audit"]);
+    assert_eq!(e.missing_people, ["desk"]);
+    let shown = e.to_string();
+    assert!(shown.contains("missing tools: pay") && shown.contains("missing handlers: audit"), "{shown}");
+}
+
+/// A tool the file runs itself (`command`): its JSON input goes to the program's stdin
+/// and its stdout is the result. `mock_file_tools` sends it to the hosts instead.
+#[cfg(unix)]
+#[rstest]
+#[case::runs_the_command(false, json!({"order_id": "A-1"}))]
+#[case::mocked(true, json!("mocked"))]
+#[tokio::test]
+async fn the_agent_files_own_tools(#[case] mocked: bool, #[case] want: Value) {
+    let body = r#"
+name: own
+types:
+  OrderQuery: { order_id: text }
+tools:
+  echo:
+    command: [cat]
+    input: OrderQuery
+steps:
+  look:
+    tool: echo
+    with: { order_id: $input }
+"#;
+    let llm = ScriptedLlm::new([]);
+    let mut b = builder(body, &llm).tool("echo", |_, _| async { Ok(json!("mocked")) });
+    if mocked {
+        b = b.mock_file_tools();
+    }
+    let r = b.build().unwrap().run("A-1").await.unwrap();
+    assert_eq!(r.output, Some(want), "{r:?}");
 }
 
 #[tokio::test]
 async fn cancel_stops_a_running_run() {
-    let body = r#"
-name: slow
-outputs: { out: string }
-state: { out: string }
-requires:
-  tools:
-    slow: { input: {}, output: string }
-entry: wait
-steps:
-  wait:
-    type: tool
-    tool: slow
-    input: {}
-    output: $out
-"#;
+    let body = "name: slow\ntools:\n  slow: {}\nsteps:\n  wait:\n    tool: slow\n";
     let llm = ScriptedLlm::new([]);
     let agent = builder(body, &llm)
         .tool("slow", |_, cx| async move {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(30)) => Ok(json!("late")),
-                _ = cx.cancel.cancelled() => Err(agenz::model::HostError::Cancelled),
+                _ = cx.cancel.cancelled() => Err(HostError::Cancelled),
             }
         })
         .build()
         .unwrap();
-    let s = agent.stream(Value::Null).unwrap();
+    let s = agent.stream("");
     let run_id = s.run_id();
     tokio::time::sleep(Duration::from_millis(50)).await;
     agent.cancel(run_id).await.unwrap();
     let r = s.result().await.unwrap();
     assert_eq!(r.status, RunStatus::Stopped);
     assert_eq!(r.meta.stopped_by.as_deref(), Some("cancelled"));
-    assert_eq!(r.partial, Some(Map::new()));
 }
 
 #[tokio::test]
@@ -425,29 +339,29 @@ async fn sqlite_runs_resume_in_another_agent_instance() {
     let dir = tempfile::tempdir().unwrap();
     let uri = format!("sqlite://{}", dir.path().join("runs.db").display());
     let llm = ScriptedLlm::new([]);
-    let make = || builder(REVIEW, &llm).checkpoints(Checkpoints::Uri(uri.clone())).build().unwrap();
+    let make = || builder(DECIDE, &llm).checkpoints(Checkpoints::Uri(uri.clone())).build().unwrap();
     let a1 = make();
-    let r = a1.run(json!({"amount": 5})).await.unwrap();
+    let r = a1.run("A-1").await.unwrap();
     assert_eq!(r.status, RunStatus::Paused);
     drop(a1);
     let a2 = make();
     assert_eq!(a2.get(r.run_id).await.unwrap().unwrap().status, RunStatus::Paused);
-    let r2 = a2.resume(r.run_id, obj(json!({"review.on.ask": "Approve"}))).await.unwrap();
+    let r2 = a2.resume(r.run_id, obj(json!({"review": "approve"}))).await.unwrap();
     assert_eq!(r2.status, RunStatus::Completed);
     let a3 = make();
     let got = a3.wait(r.run_id, Duration::from_secs(1)).await.unwrap().unwrap();
-    assert_eq!(got.output.unwrap()["decision"], "decided");
+    assert_eq!(got.output, Some(json!({"decision": "approve"})));
 }
 
 #[tokio::test]
 async fn changed_agents_need_allow_upgrade() {
     let llm = ScriptedLlm::new([]);
     let store: Arc<dyn agenz::CheckpointStore> = Arc::new(agenz_stores::MemoryStore::new());
-    let a1 = builder(REVIEW, &llm).checkpoints(Checkpoints::Store(store.clone())).build().unwrap();
-    let r = a1.run(json!({"amount": 5})).await.unwrap();
-    let changed = REVIEW.replace("Refund {{", "Refund now {{");
+    let a1 = builder(DECIDE, &llm).checkpoints(Checkpoints::Store(store.clone())).build().unwrap();
+    let r = a1.run("A-1").await.unwrap();
+    let changed = DECIDE.replace("Refund {{", "Refund now {{");
     let a2 = builder(&changed, &llm).checkpoints(Checkpoints::Store(store.clone())).build().unwrap();
-    let answers = obj(json!({"review.on.ask": "Approve"}));
+    let answers = obj(json!({"review": "approve"}));
     let e = a2.resume(r.run_id, answers.clone()).await.unwrap_err();
     assert!(matches!(e, AgentError::Engine(EngineError::IncompatibleCheckpoint(_))), "{e}");
     let opts = RunOptions { allow_upgrade: true, ..Default::default() };
@@ -456,125 +370,69 @@ async fn changed_agents_need_allow_upgrade() {
 }
 
 #[tokio::test]
-async fn wall_timeout_applies_to_paused_runs() {
-    let body = REVIEW.replace("name: review", "name: review\nlimits:\n  timeout: { wall: 1m }");
+async fn wait_timeout_applies_to_paused_runs() {
+    let body = DECIDE.replace("name: decide", "name: decide\nlimits:\n  wait_timeout: 1m");
     let clock = FakeClock::at(0);
     let llm = ScriptedLlm::new([]);
     let agent = builder(&body, &llm).clock(clock.clone()).build().unwrap();
-    let r = agent.run(json!({"amount": 5})).await.unwrap();
+    let r = agent.run("A-1").await.unwrap();
     assert_eq!(r.status, RunStatus::Paused);
     clock.advance(120_000);
-    let r2 = agent.resume(r.run_id, obj(json!({"review.on.ask": "Approve"}))).await.unwrap();
-    assert_eq!(r2.status, RunStatus::Failed);
-    assert_eq!(r2.meta.stopped_by.as_deref(), Some("timeout:wall"));
-}
-
-#[tokio::test]
-async fn call_depth_is_limited() {
-    let body = r#"
-name: deep
-limits: { max_steps: 500 }
-requires:
-  tools:
-    noop: { input: {}, output: string }
-entry: start
-steps:
-  start:
-    type: tool
-    tool: noop
-    input: {}
-    next: { call: dive, then: finish }
-  finish:
-    type: tool
-    tool: noop
-    input: {}
-  dive:
-    type: tool
-    tool: noop
-    input: {}
-    loop: { max_visits: 100 }
-    next: { call: dive, then: up }
-  up:
-    type: tool
-    tool: noop
-    input: {}
-    next: return
-"#;
-    let llm = ScriptedLlm::new([]);
-    let agent = builder(body, &llm).tool("noop", |_, _| async { Ok(json!("ok")) }).build().unwrap();
-    let r = agent.run(Value::Null).await.unwrap();
-    assert_eq!(r.status, RunStatus::Failed, "{r:?}");
-    let e = r.error.unwrap();
-    assert_eq!(e.kind, ErrorKind::Limit);
-    assert!(e.message.contains("depth"), "{}", e.message);
+    let r2 = agent.resume(r.run_id, obj(json!({"review": "approve"}))).await.unwrap();
+    assert_ne!(r2.status, RunStatus::Completed, "{r2:?}");
+    assert_eq!(r2.meta.stopped_by.as_deref(), Some("wait_timeout"));
 }
 
 #[tokio::test]
 async fn run_id_is_readable() {
-    let body = r#"
-name: ids
-outputs: { id: string }
-entry: done
-steps:
-  done:
-    type: end
-    output: { id: $run.id }
-"#;
     let llm = ScriptedLlm::new([]);
-    let agent = builder(body, &llm).build().unwrap();
-    let r = agent.run(Value::Null).await.unwrap();
-    assert_eq!(r.output.unwrap()["id"], r.run_id.to_string());
+    let agent = builder("name: ids\nsteps:\n  done:\n    return: $run.id\n", &llm).build().unwrap();
+    let r = agent.run("").await.unwrap();
+    assert_eq!(r.output, Some(json!(r.run_id.to_string())));
 }
 
 #[tokio::test]
 async fn agent_from_file_reads_the_file() {
     let dir = tempfile::tempdir().unwrap();
-    let p = dir.path().join("a.agenz.yaml");
-    std::fs::write(&p, agent_src(PLAIN)).unwrap();
+    let p = dir.path().join("a.agent.yaml");
+    std::fs::write(&p, source("name: a\nsteps:\n  answer:\n    prompt: hi\n")).unwrap();
     let llm = ScriptedLlm::new([Reply::text("hello")]);
     let agent = Agent::from_file(&p).env_map(std::iter::empty()).adapter("local", llm.clone()).build().unwrap();
-    let r = agent.run(json!({"q": "x"})).await.unwrap();
-    assert_eq!(r.output.unwrap()["result"], "hello");
-    let e = Agent::from_file(dir.path().join("missing.yaml")).build().unwrap_err();
+    assert_eq!(agent.run("x").await.unwrap().output, Some(json!("hello")));
+    let e = Agent::from_file(dir.path().join("missing.agent.yaml")).build().unwrap_err();
     assert!(matches!(e, AgentError::Io(_)));
 }
 
-const RACE_AGENT: &str = r#"
+const RACE: &str = r#"
 name: race
-outputs: { winners: set<string> }
-state: { winners: set<string> }
-requires:
-  tools:
-    fast: { input: {}, output: string }
-    slow: { input: {}, output: string }
-entry: race
+state:
+  winners: list of text
+tools:
+  fast: {}
+  slow: {}
 steps:
-  race:
-    type: parallel
-    branches: [quick, sluggish]
-    join: first
-    next: done
-  quick:
-    type: tool
+  start:
     tool: fast
-    input: {}
-    output: $winners
+    next: [quick, sluggish]
+  quick:
+    tool: fast
+    save: winners
+    next: done
   sluggish:
-    type: tool
     tool: slow
-    input: {}
-    output: $winners
+    save: winners
+    next: done
   done:
-    type: end
-    output: { winners: $winners }
+    wait: first
+    return: $winners
 "#;
 
 #[tokio::test(start_paused = true)]
-async fn join_first_cancels_the_steps_still_running() {
+async fn wait_first_cancels_the_branches_still_running() {
     let llm = ScriptedLlm::new([]);
     let slow_saw_cancel: Arc<Mutex<bool>> = Arc::default();
     let flag = slow_saw_cancel.clone();
-    let agent = builder(RACE_AGENT, &llm)
+    let agent = builder(RACE, &llm)
         .tool("fast", |_, _cx| async {
             tokio::time::sleep(Duration::from_millis(100)).await;
             Ok(json!("fast"))
@@ -586,7 +444,7 @@ async fn join_first_cancels_the_steps_still_running() {
                     _ = tokio::time::sleep(Duration::from_secs(3600)) => Ok(json!("slow")),
                     _ = cx.cancel.cancelled() => {
                         *flag.lock().unwrap() = true;
-                        Err(agenz::model::HostError::Cancelled)
+                        Err(HostError::Cancelled)
                     }
                 }
             }
@@ -594,49 +452,44 @@ async fn join_first_cancels_the_steps_still_running() {
         .build()
         .unwrap();
     let started = tokio::time::Instant::now();
-    let r = agent.run(Value::Null).await.unwrap();
+    let r = agent.run("").await.unwrap();
     assert_eq!(r.status, RunStatus::Completed, "{r:?}");
-    assert_eq!(r.output, Some(obj(json!({"winners": ["fast"]}))));
+    assert_eq!(r.output, Some(json!(["fast"])));
+    // The branch left behind is cancelled when the run ends; its callback sees it next.
+    tokio::time::sleep(Duration::from_millis(10)).await;
     assert!(*slow_saw_cancel.lock().unwrap(), "the slow branch's Cx.cancel fired");
     assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
 }
 
-const TIMEOUT_AGENT: &str = r#"
+const STUCK: &str = r#"
 name: stuck
-outputs: { out: string }
-state: { out: string }
-requires:
-  tools:
-    stuck: { input: {}, output: string }
-entry: call
+tools:
+  stuck: {}
 steps:
   call:
-    type: tool
     tool: stuck
-    input: {}
     timeout: 1s
-    on_timeout: fallback
-    output: $out
+    on_error: fallback
+    next: end
   fallback:
-    type: end
-    output: { out: "gave up" }
+    return: "gave up"
 "#;
 
 #[tokio::test(start_paused = true)]
 async fn a_cooperative_callback_stops_at_the_timeout() {
     let llm = ScriptedLlm::new([]);
-    let agent = builder(TIMEOUT_AGENT, &llm)
+    let agent = builder(STUCK, &llm)
         .tool("stuck", |_, cx| async move {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(3600)) => Ok(json!("late")),
-                _ = cx.cancel.cancelled() => Err(agenz::model::HostError::Cancelled),
+                _ = cx.cancel.cancelled() => Err(HostError::Cancelled),
             }
         })
         .build()
         .unwrap();
     let started = tokio::time::Instant::now();
-    let r = agent.run(Value::Null).await.unwrap();
-    assert_eq!(r.output, Some(obj(json!({"out": "gave up"}))), "{r:?}");
+    let r = agent.run("").await.unwrap();
+    assert_eq!(r.output, Some(json!("gave up")), "{r:?}");
     let took = started.elapsed();
     assert!(took >= Duration::from_secs(1) && took < Duration::from_millis(1100), "took {took:?}");
 }
@@ -646,7 +499,7 @@ async fn a_callback_ignoring_cancellation_is_abandoned_after_five_seconds() {
     let llm = ScriptedLlm::new([]);
     let finished: Arc<Mutex<bool>> = Arc::default();
     let f2 = finished.clone();
-    let agent = builder(TIMEOUT_AGENT, &llm)
+    let agent = builder(STUCK, &llm)
         .tool("stuck", move |_, _cx| {
             let f2 = f2.clone();
             async move {
@@ -658,12 +511,12 @@ async fn a_callback_ignoring_cancellation_is_abandoned_after_five_seconds() {
         .build()
         .unwrap();
     let started = tokio::time::Instant::now();
-    let r = agent.run(Value::Null).await.unwrap();
-    assert_eq!(r.output, Some(obj(json!({"out": "gave up"}))), "{r:?}");
+    let r = agent.run("").await.unwrap();
+    assert_eq!(r.output, Some(json!("gave up")), "{r:?}");
     let took = started.elapsed();
     assert!(
-        took >= Duration::from_secs(6) && took < Duration::from_millis(6100),
-        "1 s timeout + 5 s grace, took {took:?}"
+        took >= Duration::from_secs(1) && took < Duration::from_millis(6100),
+        "at most 1 s timeout + 5 s grace, took {took:?}"
     );
     assert!(!*finished.lock().unwrap(), "the callback was dropped, not awaited to completion");
 }

@@ -47,28 +47,22 @@ impl CheckpointStore for LoadTogether {
 }
 
 const REFUND: &str = r#"
-agenz: 1
 name: refund
-outputs: { refunded: bool }
-state: { ok: bool }
-requires:
-  tools:
-    pay: { input: {}, output: bool, side_effects: true }
-entry: confirm
+tools:
+  pay: {}
 steps:
   confirm:
-    type: match
-    on: 'ask("Refund?", [true, false])'
-    output: $ok
-    cases: { true: pay, false: done }
+    ask: user
+    question: "Refund?"
+    choices: yes/no
+    next:
+      yes: pay
+      no: done
   pay:
-    type: tool
     tool: pay
-    input: {}
     next: done
   done:
-    type: end
-    output: { refunded: $ok }
+    return: { refunded: $confirm }
 "#;
 
 /// One "process": its own agent instance and host, on the shared store.
@@ -89,7 +83,7 @@ fn worker(store: Checkpoints, paid: Arc<AtomicUsize>) -> agenz::Agent {
 }
 
 fn answer(v: bool) -> Map<String, Value> {
-    json!({ "confirm.on.ask": v }).as_object().unwrap().clone()
+    json!({ "confirm": v }).as_object().unwrap().clone()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -115,7 +109,7 @@ async fn only_one_worker_resumes_a_pause(
     let paid = Arc::new(AtomicUsize::new(0));
     let agents: Vec<_> = (0..workers).map(|_| worker(Checkpoints::Store(store.clone()), paid.clone())).collect();
 
-    let paused = agents[0].run(Value::Null).await.unwrap();
+    let paused = agents[0].run("").await.unwrap();
     assert_eq!(paused.status, RunStatus::Paused);
 
     *store.held.lock().unwrap() = workers;
@@ -152,7 +146,7 @@ async fn resume_and_cancel_of_one_pause_exclude_each_other(#[case] resume_first:
     let store = agenz::stores::open_uri("memory").unwrap();
     let a = worker(Checkpoints::Store(store.clone()), paid.clone());
     let b = worker(Checkpoints::Store(store), paid.clone());
-    let paused = a.run(Value::Null).await.unwrap();
+    let paused = a.run("").await.unwrap();
     if resume_first {
         assert_eq!(a.resume(paused.run_id, answer(false)).await.unwrap().status, RunStatus::Completed);
         let r = b.cancel(paused.run_id).await.unwrap().unwrap();
@@ -184,7 +178,7 @@ async fn a_duplicate_resume_in_one_process_leaves_the_run_cancellable() {
         })
         .build()
         .unwrap();
-    let paused = agent.run(Value::Null).await.unwrap();
+    let paused = agent.run("").await.unwrap();
     let first = tokio::spawn({
         let agent = agent.clone();
         async move { agent.resume(paused.run_id, answer(true)).await }

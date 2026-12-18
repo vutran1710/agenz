@@ -724,7 +724,7 @@ impl StepRun {
         let req = ChatRequest {
             model: String::new(),
             messages: pp.messages.clone(),
-            tools: llm::tool_specs(p, &pa.tools),
+            tools: llm::tool_specs(p, &pa.tools, &self.sh.inner.registry),
             response_format: pa.returns.as_ref().map(|t| llm::response_format(p, t)),
             params: Default::default(),
             stream: false,

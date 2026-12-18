@@ -875,8 +875,18 @@ impl Driver {
         for (_, (_, tok)) in self.executing.drain(..) {
             tok.cancel();
         }
-        if !matches!(end, End::Completed) && !self.tasks.is_empty() {
-            let grace = self.sh.inner.opts.abandon_after;
+        let grace = self.sh.inner.opts.abandon_after;
+        if matches!(end, End::Completed) {
+            // Branches left behind (`wait: first`, a list): the run ends now; their
+            // callbacks get the same grace to see the cancellation, in the background.
+            let mut left = std::mem::take(&mut self.tasks);
+            if !left.is_empty() {
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(grace, async { while left.join_next().await.is_some() {} }).await;
+                    left.abort_all();
+                });
+            }
+        } else if !self.tasks.is_empty() {
             let _ = tokio::time::timeout(grace, async { while self.tasks.join_next().await.is_some() {} }).await;
         }
         self.tasks.abort_all();

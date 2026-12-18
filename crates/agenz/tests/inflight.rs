@@ -5,25 +5,17 @@ use std::time::Duration;
 
 use agenz::model::HostError;
 use agenz::{AgentBuilder, RunStatus};
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// One slow tool step on the memory store: nothing is checkpointed until it ends.
 const SLOW: &str = r#"
-agenz: 1
 name: slow
-outputs: { out: string }
-state: { out: string }
 checkpoints: { store: memory }
-requires:
-  tools:
-    slow: { input: {}, output: string }
-entry: wait
+tools:
+  slow: {}
 steps:
   wait:
-    type: tool
     tool: slow
-    input: {}
-    output: $out
 "#;
 
 fn slow_agent(sleep: Duration) -> agenz::Agent {
@@ -42,20 +34,20 @@ fn slow_agent(sleep: Duration) -> agenz::Agent {
 #[tokio::test(start_paused = true)]
 async fn wait_sees_a_run_before_its_first_checkpoint() {
     let agent = slow_agent(Duration::from_secs(2));
-    let s = agent.stream(Value::Null).unwrap();
+    let s = agent.stream("");
     let run_id = s.run_id();
     tokio::task::yield_now().await;
     assert_eq!(agent.get(run_id).await.unwrap(), None, "nothing stored yet");
     let r = agent.wait(run_id, Duration::from_secs(10)).await.unwrap().expect("a result");
     assert_eq!(r.status, RunStatus::Completed);
-    assert_eq!(r.output, Some(json!({"out": "done"}).as_object().unwrap().clone()));
+    assert_eq!(r.output, Some(json!("done")));
     let _ = s.result().await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn wait_times_out_on_a_run_still_running() {
     let agent = slow_agent(Duration::from_secs(60));
-    let s = agent.stream(Value::Null).unwrap();
+    let s = agent.stream("");
     let run_id = s.run_id();
     tokio::task::yield_now().await;
     let started = tokio::time::Instant::now();
@@ -69,7 +61,7 @@ async fn wait_times_out_on_a_run_still_running() {
 #[tokio::test(start_paused = true)]
 async fn cancel_returns_the_final_result_of_a_run_in_flight() {
     let agent = slow_agent(Duration::from_secs(3600));
-    let s = agent.stream(Value::Null).unwrap();
+    let s = agent.stream("");
     let run_id = s.run_id();
     tokio::task::yield_now().await;
     let r = agent.cancel(run_id).await.unwrap().expect("the final result");
@@ -84,7 +76,7 @@ fn agent_futures_are_send() {
     fn send<T: Send>(_: &T) {}
     let agent = slow_agent(Duration::from_millis(1));
     let id = agenz::model::RunId::new();
-    send(&agent.run(Value::Null));
+    send(&agent.run(""));
     send(&agent.resume(id, Default::default()));
     send(&agent.wait(id, Duration::from_millis(1)));
     send(&agent.cancel(id));
