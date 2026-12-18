@@ -1,0 +1,10 @@
+# expect: Parse @ steps.screen.ask
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  screen:
+    type: guard
+    ask: user
+    next:
+      safe: end
+      unsafe: end

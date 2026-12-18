@@ -19,7 +19,7 @@ pub mod yaml;
 use agenz_expr::{Compiled, Compiler, TypeEnv};
 use agenz_model::{
     Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, ModelDecl, Program,
-    Requirements, Step, StepId, ToolRunner, Ty, channel_kind,
+    ReadyKind, Requirements, Step, StepId, ToolRunner, Ty, channel_kind,
 };
 use indexmap::{IndexMap, IndexSet};
 
@@ -282,8 +282,10 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
     if models.is_empty()
         && root.get("model").is_none()
         && root.get("models").is_none()
-        && let Some((s, _)) =
-            srcs.iter().zip(&shapes).find(|(_, sh)| matches!(sh.act, Act::Prompt | Act::PromptFromFile | Act::Classify))
+        && let Some((s, _)) = srcs
+            .iter()
+            .zip(&shapes)
+            .find(|(_, sh)| matches!(sh.act, Act::Prompt | Act::PromptFromFile | Act::Classify | Act::Ready(_)))
     {
         d.at(
             DiagCode::Parse,
@@ -357,6 +359,12 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
                     (&p.model, needs)
                 }
                 Action::Classify(c) => (&c.model, vec![("classify", CapNeed::Json)]),
+                Action::Ready(r) => match r.kind.kind() {
+                    ReadyKind::Classify | ReadyKind::Guard | ReadyKind::Extract => {
+                        (&r.model, vec![("type", CapNeed::Json)])
+                    }
+                    ReadyKind::Reply | ReadyKind::Summarize => continue,
+                },
                 _ => continue,
             };
             for (key, need) in needs {

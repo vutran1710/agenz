@@ -1,0 +1,14 @@
+# expect: StepKind @ steps.topic.tool
+name: t
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup: {}
+steps:
+  topic:
+    type: classify
+    tool: lookup
+    next:
+      billing: a
+      other: a
+  a:
+    return: $topic

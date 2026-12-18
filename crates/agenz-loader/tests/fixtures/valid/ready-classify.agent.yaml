@@ -1,0 +1,16 @@
+name: t
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+steps:
+  topic:
+    type: classify
+    from: $input
+    ask: customer
+    next:
+      charged_twice: a
+      never_arrived: a
+      damaged: { to: a }
+      off_topic: end
+  a:
+    return: $topic

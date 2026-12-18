@@ -1,0 +1,12 @@
+# expect: Parse @ steps.topic.system
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    type: classify
+    system: You are strict
+    next:
+      billing: a
+      other: a
+  a:
+    return: $topic

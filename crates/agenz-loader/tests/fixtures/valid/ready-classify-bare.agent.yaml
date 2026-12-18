@@ -1,0 +1,10 @@
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    type: classify
+    next:
+      billing: a
+      other: a
+  a:
+    return: $topic

@@ -1,0 +1,11 @@
+# expect: MissingCapability @ steps.topic.type
+name: t
+model: text-only-1
+steps:
+  topic:
+    type: classify
+    next:
+      billing: a
+      other: a
+  a:
+    return: $topic

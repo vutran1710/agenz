@@ -1,0 +1,10 @@
+# expect: Parse @ steps.screen.language
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  screen:
+    type: guard
+    language: vi
+    next:
+      safe: end
+      unsafe: end

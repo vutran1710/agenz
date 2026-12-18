@@ -1,0 +1,11 @@
+# expect: Parse @ steps.topic.next.billing.description
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    type: classify
+    next:
+      billing: { to: a, description: Charges }
+      other: a
+  a:
+    return: $topic

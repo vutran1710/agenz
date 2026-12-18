@@ -9,8 +9,8 @@ use agenz_expr::{Compiler, TypeEnv};
 use agenz_model::{
     Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, ClassifyAction, DEFAULT_MAX_TOOL_ROUNDS,
     DiagCode, Dur, ExprRef, FieldType, MatchOn, MaxRuns, ModelDecl, Need, Next, OnError, OnMax, Pattern, PersonDecl,
-    Pick, PromptAction, RecordTy, RunAction, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction, ToolDecl, Ty,
-    TypeDef, TypeTable, ValueExpr, Wait,
+    Pick, PromptAction, ReadyKind, RecordTy, RunAction, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction,
+    ToolDecl, Ty, TypeDef, TypeTable, ValueExpr, Wait,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
@@ -20,6 +20,8 @@ use crate::prompts::{Prompts, SYSTEM};
 use crate::types::type_word;
 use crate::util::{did_you_mean, dur, expect_map, get_f64, get_str, get_u32, names, word, yes_no};
 use crate::yaml::{Node, NodeKind};
+
+mod ready;
 
 /// One entry of `steps:`.
 pub(crate) struct StepSrc<'n> {
@@ -42,6 +44,8 @@ pub(crate) enum Act {
     Run,
     Return,
     Route,
+    /// `type: <kind>`: a ready-made step.
+    Ready(ReadyKind),
     /// Reported; the step is skipped.
     Invalid,
 }
@@ -52,10 +56,11 @@ const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "r
 const CLASSIFY_KEYS: &[&str] = &["min_confidence", "unsure", "model"];
 const ASK_KEYS: &[&str] = &["question", "choices", "pick", "min", "max", "allow_other", "default", "need"];
 const VALUE_KEYS: &[&str] = &["with"];
+const READY_KEYS: &[&str] = &["type", "from", "using", "language", "length"];
 
 fn all_step_keys() -> Vec<&'static str> {
     let mut v: Vec<&str> = vec![];
-    for group in [ACTIONS, COMMON, PROMPT_KEYS, CLASSIFY_KEYS, ASK_KEYS, VALUE_KEYS] {
+    for group in [ACTIONS, COMMON, PROMPT_KEYS, CLASSIFY_KEYS, ASK_KEYS, VALUE_KEYS, READY_KEYS] {
         for k in group {
             if !v.contains(k) {
                 v.push(k);
@@ -72,6 +77,10 @@ fn keys_for(act: Act) -> Vec<&'static str> {
         Act::Tool | Act::Run => v.extend(VALUE_KEYS),
         Act::Classify => v.extend(CLASSIFY_KEYS),
         Act::Ask => v.extend(ASK_KEYS),
+        Act::Ready(k) => {
+            v.retain(|c| *c != "match" || k != ReadyKind::Classify);
+            v.extend(ready::keys(k));
+        }
         Act::Return | Act::Route | Act::Invalid => {}
     }
     v
@@ -86,6 +95,7 @@ fn act_name(act: Act) -> &'static str {
         Act::Run => "run",
         Act::Return => "return",
         Act::Route => "routing",
+        Act::Ready(k) => k.as_str(),
         Act::Invalid => "invalid",
     }
 }
@@ -154,50 +164,60 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
                     " (a step runs once: return a list to work on many items, e.g. `returns: list of Finding`)"
                         .to_string()
                 }
-                "type" => " (a step's action is its key: `prompt:`, `tool:`, `classify:`, `ask:`, `run:` or `return:`)"
-                    .to_string(),
                 _ => did_you_mean(k, &all),
             };
             d.push(DiagCode::Parse, &join(&s.path, k), Some(*span), format!("unknown key `{k}`{hint}"));
         }
     }
     let actions: Vec<&str> = ACTIONS.iter().copied().filter(|a| n.get(a).is_some()).collect();
-    let act = match actions.as_slice() {
-        [] => {
-            if dc.prompts.has(&s.id) {
-                Act::PromptFromFile
-            } else if n.get("match").is_some() {
-                Act::Route
-            } else {
-                d.push(DiagCode::StepKind, &s.path, Some(s.span), no_action_msg(&s.id, dc.prompts));
+    let act = if let Some(t) = n.get("type") {
+        let Some(kind) = ready::kind_of(s, t, d) else { return invalid };
+        if !ready::check_keys(s, kind, &all, d) {
+            return invalid;
+        }
+        Act::Ready(kind)
+    } else {
+        match actions.as_slice() {
+            [] => {
+                if dc.prompts.has(&s.id) {
+                    Act::PromptFromFile
+                } else if n.get("match").is_some() {
+                    Act::Route
+                } else {
+                    d.push(DiagCode::StepKind, &s.path, Some(s.span), no_action_msg(&s.id, dc.prompts));
+                    return invalid;
+                }
+            }
+            [one] => match *one {
+                "prompt" => Act::Prompt,
+                "tool" => Act::Tool,
+                "classify" => Act::Classify,
+                "ask" => Act::Ask,
+                "run" => Act::Run,
+                _ => Act::Return,
+            },
+            [a, b, ..] => {
+                d.at(
+                    DiagCode::StepKind,
+                    &s.path,
+                    n.get(b).unwrap_or(n),
+                    format!(
+                        "step `{}` has two actions, `{a}` and `{b}`; a step does one thing, so split it into two steps",
+                        s.id
+                    ),
+                );
                 return invalid;
             }
         }
-        [one] => match *one {
-            "prompt" => Act::Prompt,
-            "tool" => Act::Tool,
-            "classify" => Act::Classify,
-            "ask" => Act::Ask,
-            "run" => Act::Run,
-            _ => Act::Return,
-        },
-        [a, b, ..] => {
-            d.at(
-                DiagCode::StepKind,
-                &s.path,
-                n.get(b).unwrap_or(n),
-                format!(
-                    "step `{}` has two actions, `{a}` and `{b}`; a step does one thing, so split it into two steps",
-                    s.id
-                ),
-            );
-            return invalid;
-        }
     };
-    // Keys that belong to another kind of step.
+    // Keys that belong to another kind of step (a ready-made step checked its own).
     let allowed = keys_for(act);
     for (k, span, _) in entries {
-        if all.contains(&k.as_str()) && !ACTIONS.contains(&k.as_str()) && !allowed.contains(&k.as_str()) {
+        if !matches!(act, Act::Ready(_))
+            && all.contains(&k.as_str())
+            && !ACTIONS.contains(&k.as_str())
+            && !allowed.contains(&k.as_str())
+        {
             d.push(
                 DiagCode::Parse,
                 &join(&s.path, k),
@@ -224,6 +244,7 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
             out.ask = step_ask(s, dc, d);
             out.result_ty = out.ask.as_ref().map(|a| a.result_ty.clone()).unwrap_or(Ty::Json);
         }
+        Act::Ready(kind) => ready::shape(&mut out, s, kind, dc, d),
         Act::Return | Act::Route => out.result_ty = Ty::Null,
         Act::Invalid => {}
     }
@@ -1294,11 +1315,14 @@ impl<'a, 's> Pass2<'a, 's> {
                 Action::Return { value }
             }
             Act::Route => Action::Route,
+            Act::Ready(kind) => ready::action(self, s, shape, kind)?,
         };
 
         // match:
         self.in_match = true;
-        let match_on = match n.get("match") {
+        // A classify step's `match:` was refused in pass 1.
+        let match_node = n.get("match").filter(|_| shape.act != Act::Ready(ReadyKind::Classify));
+        let match_on = match match_node {
             None => None,
             Some(m) => match &m.kind {
                 NodeKind::Seq(items) => {
@@ -1315,7 +1339,7 @@ impl<'a, 's> Pass2<'a, 's> {
             },
         };
         self.in_match = false;
-        if n.get("match").is_some() && match_on.is_none() {
+        if match_node.is_some() && match_on.is_none() {
             ok = false;
         }
 
@@ -1586,8 +1610,10 @@ impl<'a, 's> Pass2<'a, 's> {
                         }
                     };
                     let (target_node, description) = match &v.kind {
-                        NodeKind::Map(_) if shape.act == Act::Classify => {
-                            crate::util::known_keys(v, &cpath, &["to", "description"], self.d);
+                        NodeKind::Map(_) if matches!(shape.act, Act::Classify | Act::Ready(ReadyKind::Classify)) => {
+                            let keys: &[&str] =
+                                if shape.act == Act::Classify { &["to", "description"] } else { &["to"] };
+                            crate::util::known_keys(v, &cpath, keys, self.d);
                             let Some(to) = v.get("to") else {
                                 self.d.at(
                                     DiagCode::Parse,
@@ -1644,7 +1670,7 @@ impl<'a, 's> Pass2<'a, 's> {
                     );
                     return None;
                 }
-                if matches!(shape.act, Act::Route | Act::Classify) {
+                if matches!(shape.act, Act::Route | Act::Classify | Act::Ready(ReadyKind::Classify)) {
                     return None; // reported in pass 1 (classify) or above (route)
                 }
                 self.target(next, &path).map(|target| Next::To { target })
@@ -1970,5 +1996,8 @@ pub(crate) fn add_category_types(types: &mut TypeTable, srcs: &[StepSrc], shapes
             let variants = cats.keys().map(|k| (k.clone(), None::<RecordTy>)).collect();
             types.defs.insert(categories_type(&s.id), TypeDef::Sum(SumTy { variants }));
         }
+    }
+    if shapes.iter().any(|sh| sh.act == Act::Ready(ReadyKind::Guard)) {
+        ready::add_guard_types(types);
     }
 }

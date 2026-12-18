@@ -1,0 +1,12 @@
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  screen:
+    type: guard
+    next:
+      safe: a
+      unsafe: b
+  a:
+    return: ok
+  b:
+    return: "{{ $screen.unsafe.kind }}"

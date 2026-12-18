@@ -1,0 +1,8 @@
+# expect: NonExhaustiveMatch @ steps.screen.next
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  screen:
+    type: guard
+    next:
+      safe: end

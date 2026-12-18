@@ -1,0 +1,12 @@
+# expect: Parse @ steps.topic.prompt
+name: t
+model: anthropic/claude-haiku-5-5
+steps:
+  topic:
+    type: classify
+    prompt: Sort this carefully
+    next:
+      billing: a
+      other: a
+  a:
+    return: $topic
