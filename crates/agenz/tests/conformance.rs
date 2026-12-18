@@ -1,7 +1,8 @@
-//! The conformance suite and the examples, one test per file: every
-//! `*.agenz-test.yaml` runs through the test runner, and every fixture in
-//! `conformance/invalid/` must fail to load with the diagnostics its `# expect:`
-//! lines name. Adding a file adds a test (rerun `cargo test` to pick it up).
+//! The conformance suite and the examples, one test per file: every `*.test.yaml`
+//! runs through the test runner, and every fixture in `conformance/invalid/` (a
+//! `*.agent.yaml` file, or a folder's `agent.yaml`) must fail to load with the
+//! diagnostics its `# expect:` lines name. Adding a file adds a test (rerun
+//! `cargo test` to pick it up).
 
 use std::path::PathBuf;
 
@@ -20,7 +21,7 @@ fn check(r: TestReport) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn conformance(
     #[base_dir = "../../conformance/tests"]
-    #[files("*.agenz-test.yaml")]
+    #[files("*.test.yaml")]
     path: PathBuf,
 ) {
     check(run_test_file(&path).await);
@@ -30,7 +31,7 @@ async fn conformance(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn example(
     #[base_dir = "../../examples"]
-    #[files("*/tests/*.agenz-test.yaml")]
+    #[files("*/tests/*.test.yaml")]
     path: PathBuf,
 ) {
     check(run_test_file(&path).await);
@@ -39,7 +40,8 @@ async fn example(
 #[rstest]
 fn invalid_fixture(
     #[base_dir = "../../conformance/invalid"]
-    #[files("*.agenz.yaml")]
+    #[files("*.agent.yaml")]
+    #[files("*/agent.yaml")]
     path: PathBuf,
 ) {
     check(run_invalid(&path));

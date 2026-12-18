@@ -53,3 +53,28 @@ pub struct RunInput {
     #[serde(default)]
     pub context: Map<String, Value>,
 }
+
+impl RunInput {
+    /// A run of `input` with no context.
+    pub fn new(input: impl Into<String>) -> Self {
+        RunInput { input: input.into(), context: Map::new() }
+    }
+
+    /// The same run with `context` as `$context`.
+    pub fn with_context(mut self, context: Map<String, Value>) -> Self {
+        self.context = context;
+        self
+    }
+}
+
+impl From<&str> for RunInput {
+    fn from(s: &str) -> Self {
+        RunInput::new(s)
+    }
+}
+
+impl From<String> for RunInput {
+    fn from(s: String) -> Self {
+        RunInput::new(s)
+    }
+}

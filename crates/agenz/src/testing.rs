@@ -11,7 +11,7 @@ use agenz_loader::LoadOptions;
 use agenz_model::json::{compact, json_eq};
 use agenz_model::{
     AskRequest, Caps, ChatRequest, ChatResponse, DiagCode, Dur, EventEnvelope, GatewayDecl, GatewayError, HostError,
-    Level, RunId, RunResult, StatePatch, Value,
+    Level, PersonDecl, RunId, RunInput, RunResult, Value,
 };
 use agenz_ports::{Cx, Host, HumanReply, Registry, StateView, ToolSignature, async_trait};
 use agenz_stores::MemoryStore;
@@ -21,16 +21,31 @@ use serde_json::Map;
 
 use crate::agent::{AgentBuilder, AgentError, Checkpoints};
 
+/// A tool call a mocked model makes before answering (`mock.calls`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MockCall {
+    pub tool: String,
+    #[serde(default)]
+    pub input: Value,
+}
+
 /// The `mock:` block of a test file (also the `--mocks` file of `agenz run`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mocks {
+    /// Step -> the model's answer.
     #[serde(default)]
     pub steps: IndexMap<String, Value>,
+    /// Step -> answers for its successive runs (the last repeats).
     #[serde(default)]
     pub sequences: IndexMap<String, Vec<Value>>,
+    /// Classify step -> confidence of the mocked category.
     #[serde(default)]
     pub confidence: IndexMap<String, f64>,
+    /// Prompt step -> tool calls the model makes before answering.
+    #[serde(default)]
+    pub calls: IndexMap<String, Vec<MockCall>>,
     #[serde(default)]
     pub tools: IndexMap<String, Value>,
     #[serde(default)]
@@ -41,8 +56,9 @@ pub struct Mocks {
     pub handlers: IndexMap<String, Value>,
     #[serde(default)]
     pub delays: IndexMap<String, String>,
+    /// Ask key -> answer; an ask whose key is not listed pauses the run.
     #[serde(default)]
-    pub answers: IndexMap<String, Value>,
+    pub people: IndexMap<String, Value>,
 }
 
 impl Mocks {
@@ -80,7 +96,7 @@ impl Mocks {
     }
 }
 
-/// Replaces model calls of `llm` and `classify` steps.
+/// Replaces model calls of `prompt` and `classify` steps.
 pub struct StepMockTable {
     mocks: Arc<Mocks>,
     strict: bool,
@@ -93,13 +109,18 @@ impl StepMockTable {
 }
 
 impl StepMocks for StepMockTable {
-    fn reply(&self, step: &str, visit: u32) -> Option<MockReply> {
+    fn reply(&self, step: &str, run: u32) -> Option<MockReply> {
         let m = &self.mocks;
         let value = match m.sequences.get(step) {
-            Some(seq) => seq.get((visit.max(1) as usize - 1).min(seq.len() - 1)).cloned(),
+            Some(seq) => seq.get((run.max(1) as usize - 1).min(seq.len() - 1)).cloned(),
             None => m.steps.get(step).cloned(),
         }?;
-        Some(MockReply { value: Ok(value), confidence: m.confidence.get(step).copied(), delay: m.delay(step) })
+        Some(MockReply {
+            value: Ok(value),
+            confidence: m.confidence.get(step).copied(),
+            delay: m.delay(step),
+            calls: m.calls.get(step).map(|c| c.iter().map(|c| (c.tool.clone(), c.input.clone())).collect()).unwrap_or_default(),
+        })
     }
     fn strict(&self) -> bool {
         self.strict
@@ -107,7 +128,7 @@ impl StepMocks for StepMockTable {
 }
 
 /// A [`Host`] answering from a [`Mocks`] table. Every ask, whoever it asks, is answered
-/// from `answers` (by ask key, or bare ask id); otherwise it defers.
+/// from `people` (by ask key, or bare ask id); otherwise it defers.
 pub struct MockHost {
     mocks: Arc<Mocks>,
     calls: Mutex<HashMap<String, usize>>,
@@ -128,10 +149,10 @@ impl Host for MockHost {
         tools.sort();
         tools.dedup();
         Registry {
-            tools: tools.into_iter().map(|name| ToolSignature { name, params: None }).collect(),
+            tools: tools.into_iter().map(|name| ToolSignature { name, ..Default::default() }).collect(),
             handlers: m.handlers.keys().cloned().collect(),
             // Mocked answers are installed with `answer_all`, not as a person.
-            humans: vec![],
+            people: vec![],
             adapters: vec![],
         }
     }
@@ -162,29 +183,29 @@ impl Host for MockHost {
         }
     }
 
-    async fn run_custom(&self, handler: &str, _view: StateView, cx: &Cx) -> Result<StatePatch, HostError> {
-        if let Some(d) = self.mocks.delay(handler) {
+    async fn run_handler(&self, name: &str, _input: Value, _state: StateView, cx: &Cx) -> Result<Value, HostError> {
+        if let Some(d) = self.mocks.delay(name) {
             tokio::select! {
                 _ = tokio::time::sleep(d) => {}
                 _ = cx.cancel.cancelled() => return Err(HostError::Cancelled),
             }
         }
-        match self.mocks.handlers.get(handler) {
-            Some(v) => StatePatch::from_value(v.clone()).map_err(HostError::failed),
-            None => Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() }),
+        match self.mocks.handlers.get(name) {
+            Some(v) => Ok(v.clone()),
+            None => Err(HostError::NotRegistered { what: "handler".into(), name: name.into() }),
         }
     }
 
-    async fn ask_human(&self, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
-        let a = &self.mocks.answers;
+    async fn ask_person(&self, _person: &PersonDecl, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
+        let a = &self.mocks.people;
         if let Some(v) = a.get(&request.key).or_else(|| a.get(request.ask_id.as_str())) {
             return Ok(HumanReply::Answer(v.clone()));
         }
         Ok(HumanReply::Defer)
     }
 
-    async fn custom_llm(&self, handler: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
-        Err(GatewayError::Config(format!("custom adapter `{handler}` is not mocked")))
+    async fn custom_llm(&self, gateway: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
+        Err(GatewayError::Config(format!("custom gateway `{gateway}` is not mocked")))
     }
 }
 
@@ -202,6 +223,8 @@ struct RawTest {
     #[serde(default)]
     input: Value,
     #[serde(default)]
+    context: Map<String, Value>,
+    #[serde(default)]
     live: bool,
     #[serde(default)]
     env: IndexMap<String, Value>,
@@ -217,7 +240,7 @@ struct RawTest {
 #[serde(deny_unknown_fields)]
 struct RawPhase {
     #[serde(default)]
-    answers: Map<String, Value>,
+    people: Map<String, Value>,
     #[serde(default)]
     expect: Map<String, Value>,
 }
@@ -228,19 +251,23 @@ pub struct TestFile {
     pub path: PathBuf,
     pub agent: PathBuf,
     pub name: String,
-    pub input: Value,
+    /// `$input`.
+    pub input: String,
+    /// `$context`.
+    pub context: Map<String, Value>,
     pub live: bool,
     pub env: IndexMap<String, String>,
     pub mocks: Mocks,
     pub expect: Map<String, Value>,
+    /// Resume phases: the answers by ask key, and what to expect after.
     pub then: Vec<(Map<String, Value>, Map<String, Value>)>,
 }
 
 const EXPECT_KEYS: &[&str] = &[
     "status",
-    "visited",
-    "not_visited",
-    "visits",
+    "ran",
+    "not_ran",
+    "runs",
     "steps",
     "stopped_by",
     "output",
@@ -265,12 +292,22 @@ impl TestFile {
             }
         }
         let stem = path.file_name().and_then(|s| s.to_str()).unwrap_or("test");
-        let stem = stem.strip_suffix(".agenz-test.yaml").or_else(|| stem.strip_suffix(".yaml")).unwrap_or(stem);
+        let stem = stem.strip_suffix(TEST_SUFFIX).or_else(|| stem.strip_suffix(".yaml")).unwrap_or(stem);
+        // A folder means its `agent.yaml`.
+        let mut agent = dir.join(&raw.agent);
+        if agent.is_dir() {
+            agent = agent.join(agenz_loader::AGENT_FILE);
+        }
         Ok(TestFile {
             path: path.to_path_buf(),
-            agent: dir.join(&raw.agent),
+            agent,
             name: raw.name.unwrap_or_else(|| stem.to_string()),
-            input: raw.input,
+            input: match raw.input {
+                Value::Null => String::new(),
+                Value::String(s) => s,
+                other => compact(&other),
+            },
+            context: raw.context,
             live: raw.live,
             env: raw
                 .env
@@ -285,7 +322,7 @@ impl TestFile {
                 .collect(),
             mocks,
             expect: raw.expect,
-            then: raw.then.into_iter().map(|p| (p.answers, p.expect)).collect(),
+            then: raw.then.into_iter().map(|p| (p.people, p.expect)).collect(),
         })
     }
 }
@@ -315,10 +352,13 @@ impl TestReport {
     }
 }
 
+/// The suffix of test files.
+pub const TEST_SUFFIX: &str = ".test.yaml";
+
 /// One thing to test.
 #[derive(Clone, Debug)]
 pub enum TestCase {
-    /// A `*.agenz-test.yaml` file.
+    /// A `*.test.yaml` file.
     Run(PathBuf),
     /// An agent file that starts with `# expect:` lines and must fail to load (or warn).
     Invalid(PathBuf),
@@ -352,15 +392,15 @@ pub fn discover(paths: &[PathBuf]) -> Result<Vec<TestCase>, String> {
             files.sort();
             for f in files {
                 let name = f.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if name.ends_with(".agenz-test.yaml") {
+                if name.ends_with(TEST_SUFFIX) {
                     out.push(TestCase::Run(f));
-                } else if name.ends_with(".agenz.yaml") && has_expect_header(&f) {
+                } else if agenz_loader::is_agent_file(name) && has_expect_header(&f) {
                     out.push(TestCase::Invalid(f));
                 }
             }
         } else if p.exists() {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if name.ends_with(".agenz.yaml") && has_expect_header(p) {
+            if agenz_loader::is_agent_file(name) && has_expect_header(p) {
                 out.push(TestCase::Invalid(p.clone()));
             } else {
                 out.push(TestCase::Run(p.clone()));
@@ -476,8 +516,12 @@ pub async fn run_test(tf: &TestFile) -> Vec<String> {
         .mocks(Arc::new(StepMockTable::new(mocks, !tf.live)))
         .host(host.clone())
         .answer_all(host)
+        .mock_file_tools()
         .checkpoints(Checkpoints::Store(Arc::new(MemoryStore::new())))
         .skip_registration_check()
+        // Tools, channels and gateways are never called in a test, so their config's
+        // `$env.X` need not be set.
+        .lenient_env()
         .build();
     let agent = match agent {
         Ok(a) => a,
@@ -492,7 +536,8 @@ pub async fn run_test(tf: &TestFile) -> Vec<String> {
     let mut failures = vec![];
     let run_id = RunId::new();
     let opts = RunOptions { run_id: Some(run_id), events: Some(sink.clone()), ..Default::default() };
-    let first = agent.run_with(tf.input.clone(), opts).await;
+    let input = RunInput { input: tf.input.clone(), context: tf.context.clone() };
+    let first = agent.run_with(input, opts).await;
     let mut all_events: Vec<EventEnvelope> = vec![];
     let mut phase_result = first;
     let phases = std::iter::once((None, &tf.expect)).chain(tf.then.iter().map(|(a, e)| (Some(a), e)));
@@ -535,7 +580,19 @@ struct Observed<'a> {
     state: &'a Value,
 }
 
-fn executed_steps(events: &[EventEnvelope]) -> Vec<String> {
+/// Steps that finished, in order.
+fn finished_steps(events: &[EventEnvelope]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match &e.event {
+            agenz_model::Event::StepEnded { step, .. } => Some(step.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Steps that started, in order.
+fn started_steps(events: &[EventEnvelope]) -> Vec<String> {
     events
         .iter()
         .filter_map(|e| match &e.event {
@@ -573,27 +630,27 @@ fn check_expect(expect: &Map<String, Value>, o: &Observed) -> Vec<String> {
                     f.push(format!("status: expected {}, got {have}", compact(want)));
                 }
             }
-            "visited" => {
-                let have = executed_steps(o.all_events);
+            "ran" => {
+                let have = finished_steps(o.all_events);
                 match strings(want) {
                     Some(w) if is_subsequence(&w, &have) => {}
-                    _ => f.push(format!("visited: expected {} in order, executed {}", compact(want), have.join(", "))),
+                    _ => f.push(format!("ran: expected {} in order, finished {}", compact(want), have.join(", "))),
                 }
             }
-            "not_visited" => {
-                let have = executed_steps(o.all_events);
+            "not_ran" => {
+                let have = started_steps(o.all_events);
                 for s in strings(want).unwrap_or_default() {
                     if have.contains(&s) {
-                        f.push(format!("not_visited: `{s}` was executed"));
+                        f.push(format!("not_ran: `{s}` ran"));
                     }
                 }
             }
-            "visits" => {
+            "runs" => {
                 if let Some(m) = want.as_object() {
                     for (step, n) in m {
-                        let have = r.meta.visits.get(step).copied().unwrap_or(0);
+                        let have = r.meta.runs.get(step).copied().unwrap_or(0);
                         if n.as_u64() != Some(have as u64) {
-                            f.push(format!("visits.{step}: expected {n}, got {have}"));
+                            f.push(format!("runs.{step}: expected {n}, got {have}"));
                         }
                     }
                 }
@@ -765,7 +822,7 @@ pub fn run_invalid(path: &Path) -> TestReport {
         }
     }
     let env = |k: &str| std::env::var(k).ok();
-    let caps = |d: &GatewayDecl, m: &str| -> Option<Caps> { agenz_gateways::known_caps(d.adapter, m) };
+    let caps = |d: &GatewayDecl, m: &str| -> Option<Caps> { agenz_gateways::known_caps(d.kind, m) };
     let prompts = crate::files::prompt_reader(crate::files::agent_dir(Path::new(&file)));
     let opts = LoadOptions {
         env: &env,

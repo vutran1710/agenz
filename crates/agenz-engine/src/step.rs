@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use agenz_model::{
     AskDecl, AskKind, AskRequest, ChatRequest, ClassifyAction, ErrorKind, EvalError, Event, ExprRef, HostError,
-    Message, Need, Part, PromptAction, RunAction, RunError, Step, StepId, ToolAction, ToolDecl, Ty, ValueExpr,
+    Message, Need, Part, PromptAction, RunAction, RunError, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty,
+    ValueExpr,
 };
 use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
 use indexmap::IndexMap;
@@ -528,15 +529,20 @@ impl StepRun {
     // ---------------------------------------------------------------------------------
     // Tools
 
-    /// Call a tool through the host, with its `timeout` per attempt and its `retries`.
+    /// Call a tool through the host. For a tool the app provides (`{}`), with its
+    /// `timeout` per attempt and its `retries`; a tool the agent file runs itself
+    /// (`command`, `http`, `mcp`) applies them where it runs, knowing which failures are
+    /// worth another attempt, so it gets one call here.
     async fn call_tool(&self, tool: &ToolDecl, input: Value, cx: &Cx) -> Result<Value, RunError> {
-        let attempts = tool.retries + 1;
+        let app = tool.runner == ToolRunner::App;
+        let attempts = if app { tool.retries + 1 } else { 1 };
+        let timeout = if app { tool.timeout } else { None };
         let mut attempt = 0;
         loop {
             attempt += 1;
             let span = tracing::info_span!("agenz.host", agenz.step = %cx.step, callback = "tool", tool = %tool.name, attempt);
             let fut = self.sh.inner.host.call_tool(&tool.name, input.clone(), cx).instrument(span);
-            let r = match tool.timeout {
+            let r = match timeout {
                 Some(t) => tokio::time::timeout(t.duration(), fut).await.unwrap_or(Err(HostError::Timeout)),
                 None => fut.await,
             };
