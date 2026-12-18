@@ -4,7 +4,10 @@ name: refund-request
 model: anthropic/claude-haiku-5-5
 
 types:
-  RefundRequest: { order_id: text, amount: number, reason: text? }
+  RefundRequest:
+    order_id: text
+    amount: number
+    reason: text?                  # optional: stays empty when the text doesn't say
 
 ask:
   customer: pause
