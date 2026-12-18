@@ -1,5 +1,5 @@
 """Channel plugins written in Python: how questions reach the people declared with
-`humans.<name>.<kind>`. Every behaviour runs over each way to register one (`FORMS`):
+`ask.<name>.<kind>`. Every behaviour runs over each way to register one (`FORMS`):
 `@agent.channel(kind)`, `agent.add_channel(plugin)`, `agent.add_channel(kind, ask)` and
 `agent(..., channels=[plugin])`; answers also over sync and async plugins (`mode`)."""
 
@@ -19,7 +19,7 @@ from .conftest import variant
 
 ENV = {"SLACK_TOKEN": "xoxb-test"}
 ONCALL = Person(name="oncall", channel="slack", config={"channel": "#ops", "token": "xoxb-test"})
-KEY = "decide.output.verdict.ask"
+KEY = "decide"
 
 FORMS = ["decorator", "object", "add_channel", "up-front"]
 
@@ -42,15 +42,15 @@ def _agent(
     check: Callable[..., Any] | None = None,
     kind: str = "slack",
     src: str = ONCALL_SLACK,
-    humans: dict[str, Callable[..., Any]] | None = None,
+    people: dict[str, Callable[..., Any]] | None = None,
 ) -> agenz.Agent:
     """The agent in `src`, with the plugin `kind` registered the `form` way."""
     path = write("channel", src)
     if form == "up-front":
-        return agenz.agent(path, env=ENV, channels=[Plugin(kind, ask, check)], humans=humans)
+        return agenz.agent(path, env=ENV, channels=[Plugin(kind, ask, check)], people=people)
     a = agenz.agent(path, env=ENV)
-    for name, fn in (humans or {}).items():
-        a.add_ask(name, fn)
+    for name, fn in (people or {}).items():
+        a.add_person(name, fn)
     if form == "decorator":
         a.channel(kind, check=check)(ask)
     elif form == "object":
@@ -69,7 +69,7 @@ def _raise(exc: BaseException) -> Callable[..., Any]:
 
 # (what the plugin's `ask` does, the run's status)
 ASKS = [
-    (lambda person, request: "Approve", "completed"),
+    (lambda person, request: "approve", "completed"),
     (lambda person, request: Defer(), "paused"),
     (_raise(RuntimeError("slack is down")), "failed"),
 ]
@@ -92,11 +92,11 @@ async def test_the_plugin_asks(write, mode: str, form: str, reply: Callable[...,
     assert person == ONCALL  # the config with `$env.SLACK_TOKEN` filled in
     assert (request.to, request.question, request.key, request.run_id) == ("oncall", "Page the team?", KEY, r.run_id)
     if status == "completed":
-        assert r.output == {"verdict": "Approve"}
+        assert r.output == "approve"
     elif status == "paused":
         assert [(p.to, p.key) for p in r.pending] == [("oncall", KEY)]
-        r2 = await a.resume(r.run_id, {KEY: "Reject"})
-        assert r2.output == {"verdict": "Reject"}
+        r2 = await a.resume(r.run_id, {KEY: "reject"})
+        assert r2.output == "reject"
         assert len(seen) == 1  # an answer through `resume` does not ask again
     else:
         assert r.error is not None and r.error.kind == "host"
@@ -110,11 +110,11 @@ async def test_the_plugin_sees_its_call(write, mode: str, form: str, with_ctx: b
 
     def with_param(person: Person, request: AskRequest, ctx: CallContext) -> Any:
         seen.append((ctx, agenz.current_call()))
-        return "Approve"
+        return "approve"
 
     def without(person: Person, request: AskRequest) -> Any:
         seen.append((None, agenz.current_call()))
-        return "Approve"
+        return "approve"
 
     a = _agent(write, form, variant(mode, with_param if with_ctx else without))
     r = await a.run()
@@ -129,9 +129,9 @@ async def test_the_plugin_sees_its_call(write, mode: str, form: str, with_ctx: b
 # (what `check` does, the ConfigError it causes; None: the check passes)
 CHECKS = [
     (lambda person: None, None),
-    (_raise(ValueError("`token` must start with xoxb-live")), "humans.oncall.slack: `token` must start with xoxb-live"),
-    (_raise(ValueError("humans.oncall.slack: no such channel")), "humans.oncall.slack: no such channel"),
-    (lambda person: asyncio.sleep(0), "humans.oncall.slack: `check` must be synchronous, but it returned an awaitable"),
+    (_raise(ValueError("`token` must start with xoxb-live")), "ask.oncall.slack: `token` must start with xoxb-live"),
+    (_raise(ValueError("ask.oncall.slack: no such channel")), "ask.oncall.slack: no such channel"),
+    (lambda person: asyncio.sleep(0), "ask.oncall.slack: `check` must be synchronous, but it returned an awaitable"),
 ]
 CHECK_IDS = ["accepts", "rejects", "rejects-saying-where", "returns-an-awaitable"]
 
@@ -148,7 +148,7 @@ async def test_check_runs_when_the_agent_is_sealed(
         return outcome(person)
 
     def seal() -> agenz.Agent:
-        a = _agent(write, form, lambda person, request: "Approve", check=check)
+        a = _agent(write, form, lambda person, request: "approve", check=check)
         assert checked == [] or form == "up-front"  # registering alone does not check
         a.check()
         return a
@@ -161,7 +161,7 @@ async def test_check_runs_when_the_agent_is_sealed(
         a = seal()
         assert a.sealed
         r = await a.run()
-        assert r.status == "completed" and r.output == {"verdict": "Approve"}
+        assert r.status == "completed" and r.output == "approve"
     assert checked == [ONCALL]  # once per person of the kind, with the resolved config
 
 
@@ -172,50 +172,50 @@ async def _async_check(person: Person) -> None:  # pragma: no cover - never call
 @pytest.mark.parametrize("form", FORMS)
 def test_an_async_check_is_refused_at_registration(write, form: str) -> None:
     with pytest.raises(TypeError, match="`check` must be synchronous"):
-        _agent(write, form, lambda person, request: "Approve", check=_async_check)
+        _agent(write, form, lambda person, request: "approve", check=_async_check)
 
 
 @pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("kind", ["sl-ack", "1slack", ""], ids=["dash", "digit-first", "empty"])
 def test_the_kind_must_be_an_identifier(write, form: str, kind: str) -> None:
     with pytest.raises(ValueError, match="not a valid channel kind"):
-        _agent(write, form, lambda person, request: "Approve", kind=kind)
+        _agent(write, form, lambda person, request: "approve", kind=kind)
 
 
-# (the plugin's kind, ask handlers for `oncall` -> their reply, who answers
-#  ("channel", "ask", or None: nobody, the run pauses), the run's verdict,
+# (the plugin's kind, person handlers for `oncall` -> their reply, who answers
+#  ("channel", "person", or None: nobody, the run pauses), the run's verdict,
 #  missing channels)
 WHO = [
-    ("slack", {}, "channel", "Approve", []),
-    ("slack", {"oncall": "Reject"}, "ask", "Reject", []),
-    ("slack", {"oncall": Defer()}, "ask", None, []),
+    ("slack", {}, "channel", "approve", []),
+    ("slack", {"oncall": "reject"}, "person", "reject", []),
+    ("slack", {"oncall": Defer()}, "person", None, []),
     ("telegram", {}, None, None, ["oncall (slack)"]),
 ]
-WHO_IDS = ["plugin-answers", "ask-handler-wins", "deferring-ask-handler-pauses", "plugin-of-another-kind"]
+WHO_IDS = ["plugin-answers", "person-handler-wins", "deferring-person-handler-pauses", "plugin-of-another-kind"]
 
 
 @pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize(("kind", "handlers", "answers", "verdict", "missing"), WHO, ids=WHO_IDS)
-async def test_an_ask_handler_wins_over_the_channel(
+async def test_a_person_handler_wins_over_the_channel(
     write, form: str, kind: str, handlers: dict[str, Any], answers: str | None, verdict: str | None, missing: list
 ) -> None:
     called: list[str] = []
 
     def plugin(person: Person, request: AskRequest) -> Any:
         called.append("channel")
-        return "Approve"
+        return "approve"
 
     def handler(reply: Any) -> Callable[[AskRequest], Any]:
         def answer(request: AskRequest) -> Any:
-            called.append("ask")
+            called.append("person")
             return reply
 
         return answer
 
-    humans = {n: handler(reply) for n, reply in handlers.items()}
+    people = {n: handler(reply) for n, reply in handlers.items()}
 
     async def run() -> agenz.RunResult:
-        return await _agent(write, form, plugin, kind=kind, humans=humans).run()
+        return await _agent(write, form, plugin, kind=kind, people=people).run()
 
     if missing:
         with pytest.raises(RegistrationError) as ei:
@@ -228,7 +228,7 @@ async def test_an_ask_handler_wins_over_the_channel(
     if verdict is None:
         assert r.status == "paused" and [p.to for p in r.pending] == ["oncall"]
     else:
-        assert r.status == "completed" and r.output == {"verdict": verdict}
+        assert r.status == "completed" and r.output == verdict
 
 
 @pytest.mark.parametrize("form", [*FORMS, None], ids=[*FORMS, "no-plugin"])
@@ -241,7 +241,7 @@ async def test_an_http_plugin_replaces_the_built_in(write, form: str | None) -> 
 
     def http(person: Person, request: AskRequest) -> Any:
         seen.append(person)
-        return "Approve"
+        return "approve"
 
     def check(person: Person) -> None:
         if "signing_key" not in person.config:
@@ -249,14 +249,14 @@ async def test_an_http_plugin_replaces_the_built_in(write, form: str | None) -> 
 
     if form is None:
         a = agenz.agent(write("http", HTTP_SIGNED))
-        with pytest.raises(ConfigError, match=r"humans\.admin\.http: unknown option `signing_key`"):
+        with pytest.raises(ConfigError, match=r"ask\.oncall\.http: unknown option `signing_key`"):
             await a.run()
         assert not a.sealed
         return
     a = _agent(write, form, http, check=check, kind="http", src=HTTP_SIGNED)
     r = await a.run()
-    assert r.status == "completed" and r.output == {"verdict": "Approve"}, r
-    assert seen == [Person(name="admin", channel="http", config={"url": "https://x.example/asks", "signing_key": "k"})]
+    assert r.status == "completed" and r.output == "approve", r
+    assert seen == [Person(name="oncall", channel="http", config={"url": "https://x.example/asks", "signing_key": "k"})]
 
 
 class SlackChannel:
@@ -291,22 +291,22 @@ async def test_a_packaged_plugin(write, how: str) -> None:
     r = await a.run()
     assert r.status == "paused" and [p.to for p in r.pending] == ["oncall"]
     assert posted == [("#ops", f"Page the team? ({r.run_id})")]
-    r2 = await a.resume(r.run_id, {KEY: "Approve"})
-    assert r2.output == {"verdict": "Approve"}
+    r2 = await a.resume(r.run_id, {KEY: "approve"})
+    assert r2.output == "approve"
 
-    with pytest.raises(ConfigError, match=r"humans\.oncall\.slack: `token` must be a bot token"):
+    with pytest.raises(ConfigError, match=r"ask\.oncall\.slack: `token` must be a bot token"):
         agenz.agent(path, env={"SLACK_TOKEN": "nope"}, channels=[SlackChannel([])])
 
 
 def test_registering_a_kind_again_replaces_it(write) -> None:
     a = agenz.agent(write("oncall", ONCALL_SLACK), env=ENV)
-    a.add_channel("slack", lambda person, request: "Reject")
-    a.add_channel("slack", lambda person, request: "Approve")
+    a.add_channel("slack", lambda person, request: "reject")
+    a.add_channel("slack", lambda person, request: "approve")
     r = a.run_sync()
-    assert r.output == {"verdict": "Approve"}
+    assert r.output == "approve"
 
 
 def test_registering_a_channel_after_sealing_raises(write) -> None:
-    a = agenz.agent(write("oncall", ONCALL_SLACK), env=ENV, channels=[Plugin("slack", lambda p, r: "Approve")])
+    a = agenz.agent(write("oncall", ONCALL_SLACK), env=ENV, channels=[Plugin("slack", lambda p, r: "approve")])
     with pytest.raises(agenz.AgentError, match="sealed"):
-        a.add_channel("telegram", lambda person, request: "Approve")
+        a.add_channel("telegram", lambda person, request: "approve")

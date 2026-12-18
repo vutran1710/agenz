@@ -1,14 +1,14 @@
 //! `PyChannel`: a channel plugin written in Python, for the people declared with
-//! `humans.<name>.<kind>` (`kind` is the plugin's).
+//! `ask.<name>.<kind>` (`kind` is the plugin's).
 //!
-//! The facade decides who answers an ask (an ask handler for the person wins over their
+//! The facade decides who answers an ask (a person handler wins over the person's
 //! channel) and runs `check` once per person of the kind when the agent is built, so the
 //! binding hands it one `PyChannel` per registered kind and nothing more.
 
 use std::sync::Arc;
 
 use agenz::HumanChannel;
-use agenz::model::{AskRequest, HostError, HumanDecl};
+use agenz::model::{AskRequest, HostError, PersonDecl};
 use agenz::ports::{Cx, HumanReply, async_trait};
 use pyo3::prelude::*;
 
@@ -48,7 +48,7 @@ impl HumanChannel for PyChannel {
     }
 
     /// Runs while the agent is sealed, on the sealing thread (the facade adds where).
-    fn check(&self, person: &HumanDecl) -> Result<(), String> {
+    fn check(&self, person: &PersonDecl) -> Result<(), String> {
         let Some(check) = &self.check else { return Ok(()) };
         Python::attach(|py| {
             let p = pythonize::pythonize(py, &person.plugin_view()).map_err(|e| e.to_string())?;
@@ -56,7 +56,7 @@ impl HumanChannel for PyChannel {
         })
     }
 
-    async fn ask(&self, person: &HumanDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+    async fn ask(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
         let req = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
         let args = Args::Many(vec![person.plugin_view(), req]);
         let cb = Callback { func: self.ask.func.clone(), ctx: self.ask.ctx };

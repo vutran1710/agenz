@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use agenz::model::{
-    AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, Program, RecordTy, RunId, StatePatch, Ty, Value,
+    AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, PersonDecl, Program, RecordTy, RunId, Ty, Value,
 };
 use agenz::ports::{Cx, Host, HumanReply, Registry, StateView, ToolSignature, async_trait};
 use pyo3::prelude::*;
@@ -36,14 +36,25 @@ pub(crate) struct ToolSig {
     pub ctx: bool,
 }
 
+/// What the app says about a tool for the model, used when the agent file gives none.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ToolInfo {
+    /// The function's signature, when it can be introspected.
+    pub sig: Option<ToolSig>,
+    /// From the docstring, or given at registration.
+    pub description: Option<String>,
+    /// JSON Schema of the arguments, from the type hints or given at registration.
+    pub input_schema: Option<Value>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Tool,
     Handler,
-    /// Answers the asks to one person (`caller`, or a name under `humans:`).
-    Ask,
+    /// Answers the questions put to one person (`user`, or a name in the `ask:` block).
+    Person,
     Llm,
-    /// A channel plugin: asks the people declared with `humans.<name>.<kind>`.
+    /// A channel plugin: asks the people declared with `ask.<name>.<kind>`.
     Channel,
 }
 
@@ -52,8 +63,8 @@ impl Kind {
         match self {
             Kind::Tool => "tool",
             Kind::Handler => "handler",
-            Kind::Ask => "ask handler",
-            Kind::Llm => "custom adapter",
+            Kind::Person => "person handler",
+            Kind::Llm => "custom gateway",
             Kind::Channel => "channel",
         }
     }
@@ -73,10 +84,11 @@ struct ChannelEntry {
 
 #[derive(Default)]
 struct Table {
-    tools: HashMap<String, (Entry, Option<ToolSig>)>,
+    tools: HashMap<String, (Entry, ToolInfo)>,
     handlers: HashMap<String, Entry>,
     /// By the name of the person asked.
-    humans: HashMap<String, Entry>,
+    people: HashMap<String, Entry>,
+    /// By the name of the `type: custom` gateway.
     llms: HashMap<String, Entry>,
     /// Channel plugins by kind.
     channels: HashMap<String, ChannelEntry>,
@@ -123,27 +135,25 @@ impl Drop for LoopBinding {
 }
 
 impl PyHost {
-    pub fn register(&self, kind: Kind, name: String, func: Py<PyAny>, ctx: bool, sig: Option<ToolSig>) {
+    /// Register a handler, person handler or custom gateway (tools: [`Self::register_tool`],
+    /// channels: [`Self::register_channel`]).
+    pub fn register(&self, kind: Kind, name: String, func: Py<PyAny>, ctx: bool) {
         let f = Entry { func: Arc::new(func), ctx };
         let mut t = self.table.write().unwrap_or_else(|e| e.into_inner());
         self.version.fetch_add(1, Ordering::Relaxed);
-        match kind {
-            Kind::Tool => {
-                t.tools.insert(name, (f, sig));
-            }
-            Kind::Handler => {
-                t.handlers.insert(name, f);
-            }
-            Kind::Ask => {
-                t.humans.insert(name, f);
-            }
-            Kind::Llm => {
-                t.llms.insert(name, f);
-            }
-            Kind::Channel => {
-                t.channels.insert(name, ChannelEntry { ask: f, check: None });
-            }
-        }
+        let map = match kind {
+            Kind::Handler => &mut t.handlers,
+            Kind::Person => &mut t.people,
+            Kind::Llm => &mut t.llms,
+            Kind::Tool | Kind::Channel => unreachable!("tools and channels have their own registration"),
+        };
+        map.insert(name, f);
+    }
+
+    pub fn register_tool(&self, name: String, func: Py<PyAny>, ctx: bool, info: ToolInfo) {
+        let mut t = self.table.write().unwrap_or_else(|e| e.into_inner());
+        self.version.fetch_add(1, Ordering::Relaxed);
+        t.tools.insert(name, (Entry { func: Arc::new(func), ctx }, info));
     }
 
     /// Register the channel plugin for `kind` (replacing an earlier one): `ask(person,
@@ -179,7 +189,7 @@ impl PyHost {
         let e = match kind {
             Kind::Tool => t.tools.get(name).map(|(e, _)| e),
             Kind::Handler => t.handlers.get(name),
-            Kind::Ask => t.humans.get(name),
+            Kind::Person => t.people.get(name),
             Kind::Llm => t.llms.get(name),
             Kind::Channel => t.channels.get(name).map(|c| &c.ask),
         }?;
@@ -212,16 +222,17 @@ impl PyHost {
         m.values().filter_map(|v| v.last()).max_by_key(|b| b.id).map(|b| b.locals.clone())
     }
 
-    /// Registered tools whose Python signature cannot accept their contract's input.
+    /// Registered tools whose Python signature cannot accept the input their `input:`
+    /// type describes, when the agent file gives one.
     pub fn signature_conflicts(&self, p: &Program) -> Vec<String> {
         let t = self.table.read().unwrap_or_else(|e| e.into_inner());
         let mut names: Vec<&String> = t.tools.keys().collect();
         names.sort();
         let mut out = vec![];
         for name in names {
-            let (_, Some(sig)) = &t.tools[name] else { continue };
-            let Some(contract) = p.tools.get(name.as_str()) else { continue };
-            let Some(record) = p.types.record_of(&contract.input) else { continue };
+            let (_, ToolInfo { sig: Some(sig), .. }) = &t.tools[name] else { continue };
+            let Some(ty) = p.tools.get(name.as_str()).and_then(|d| d.input.as_ref()) else { continue };
+            let Some(record) = p.types.record_of(ty) else { continue };
             out.extend(tool_conflicts(name, sig, record));
         }
         out
@@ -244,7 +255,7 @@ pub(crate) fn tool_conflicts(name: &str, sig: &ToolSig, record: &RecordTy) -> Ve
     }
     for param in &sig.required {
         match record.fields.get(param) {
-            None => out.push(format!("{name}: parameter `{param}` is not an input field of the contract")),
+            None => out.push(format!("{name}: parameter `{param}` is not an input field of the tool")),
             Some(Ty::Optional(_)) => {
                 out.push(format!("{name}: parameter `{param}` has no default, but input field `{param}` is optional"))
             }
@@ -256,10 +267,6 @@ pub(crate) fn tool_conflicts(name: &str, sig: &ToolSig, record: &RecordTy) -> Ve
 
 fn to_json(v: &Bound<'_, PyAny>) -> Result<Value, String> {
     pythonize::depythonize::<Value>(v).map_err(|e| format!("a value that is not JSON: {e}"))
-}
-
-fn to_patch(v: &Bound<'_, PyAny>) -> Result<StatePatch, String> {
-    StatePatch::from_value(to_json(v)?)
 }
 
 pub(crate) fn to_reply(v: &Bound<'_, PyAny>) -> Result<HumanReply, String> {
@@ -292,8 +299,8 @@ fn gateway_error(name: &str, e: CallError) -> GatewayError {
             (None, RaisedKind::Connection) => GatewayError::Connection(r.message),
             (None, RaisedKind::Other) => GatewayError::Server { status: 500, retry_after: None, message: r.message },
         },
-        CallError::Invalid(m) => GatewayError::Decode(format!("custom adapter `{name}` returned {m}")),
-        CallError::Internal(m) => GatewayError::Config(format!("custom adapter `{name}`: {m}")),
+        CallError::Invalid(m) => GatewayError::Decode(format!("custom gateway `{name}` returned {m}")),
+        CallError::Internal(m) => GatewayError::Config(format!("custom gateway `{name}`: {m}")),
     }
 }
 
@@ -314,10 +321,15 @@ impl Host for PyHost {
         let mut tools: Vec<ToolSignature> = t
             .tools
             .iter()
-            .map(|(n, (_, sig))| ToolSignature { name: n.clone(), params: sig.as_ref().map(|s| s.params.clone()) })
+            .map(|(n, (_, info))| ToolSignature {
+                name: n.clone(),
+                params: info.sig.as_ref().map(|s| s.params.clone()),
+                description: info.description.clone(),
+                input_schema: info.input_schema.clone(),
+            })
             .collect();
         tools.sort_by(|a, b| a.name.cmp(&b.name));
-        Registry { tools, handlers: sorted(&t.handlers), humans: sorted(&t.humans), adapters: sorted(&t.llms) }
+        Registry { tools, handlers: sorted(&t.handlers), people: sorted(&t.people), adapters: sorted(&t.llms) }
     }
 
     async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError> {
@@ -328,34 +340,37 @@ impl Host for PyHost {
             .map_err(|e| host_error(Kind::Tool, name, e))
     }
 
-    async fn run_custom(&self, handler: &str, view: StateView, cx: &Cx) -> Result<StatePatch, HostError> {
-        let f = self.get(Kind::Handler, handler).ok_or_else(|| not_registered(Kind::Handler, handler))?;
-        let arg = serde_json::to_value(&view).map_err(|e| HostError::failed(e.to_string()))?;
-        let context = Some(CallContext::new(Kind::Handler, handler, cx));
-        call(f, Args::One(arg), self.locals(cx.run_id), context, to_patch)
+    /// `fn(input, state)`: the step's `with:` value and the run's state view; the
+    /// return value is the step's result.
+    async fn run_handler(&self, name: &str, input: Value, state: StateView, cx: &Cx) -> Result<Value, HostError> {
+        let f = self.get(Kind::Handler, name).ok_or_else(|| not_registered(Kind::Handler, name))?;
+        let view = serde_json::to_value(&state).map_err(|e| HostError::failed(e.to_string()))?;
+        let context = Some(CallContext::new(Kind::Handler, name, cx));
+        call(f, Args::Many(vec![input, view]), self.locals(cx.run_id), context, to_json)
             .await
-            .map_err(|e| host_error(Kind::Handler, handler, e))
+            .map_err(|e| host_error(Kind::Handler, name, e))
     }
 
-    /// Calls the ask handler registered for the person asked (`request.to`); with none,
-    /// the run pauses until `resume` brings the answer.
-    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
-        let to = request.to.as_str();
-        let Some(f) = self.get(Kind::Ask, to) else { return Ok(HumanReply::Defer) };
+    /// Calls the handler registered for the person asked; with none, the run pauses
+    /// until `resume` brings the answer. (The facade only asks this host about people
+    /// its registry lists.)
+    async fn ask_person(&self, person: &PersonDecl, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+        let to = person.name.as_str();
+        let Some(f) = self.get(Kind::Person, to) else { return Ok(HumanReply::Defer) };
         let arg = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
-        let context = Some(CallContext::new(Kind::Ask, to, cx));
+        let context = Some(CallContext::new(Kind::Person, to, cx));
         call(f, Args::One(arg), self.locals(cx.run_id), context, to_reply)
             .await
-            .map_err(|e| host_error(Kind::Ask, to, e))
+            .map_err(|e| host_error(Kind::Person, to, e))
     }
 
-    async fn custom_llm(&self, handler: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {
-        let Some(f) = self.get(Kind::Llm, handler) else {
-            return Err(GatewayError::Config(format!("custom adapter `{handler}` is not registered")));
+    async fn custom_llm(&self, gateway: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {
+        let Some(f) = self.get(Kind::Llm, gateway) else {
+            return Err(GatewayError::Config(format!("custom gateway `{gateway}` is not registered")));
         };
         let arg = serde_json::to_value(&request).map_err(|e| GatewayError::Decode(e.to_string()))?;
-        let context = Some(CallContext::new(Kind::Llm, handler, cx));
-        call(f, Args::One(arg), self.locals(cx.run_id), context, to_chat).await.map_err(|e| gateway_error(handler, e))
+        let context = Some(CallContext::new(Kind::Llm, gateway, cx));
+        call(f, Args::One(arg), self.locals(cx.run_id), context, to_chat).await.map_err(|e| gateway_error(gateway, e))
     }
 }
 

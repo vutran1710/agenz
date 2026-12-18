@@ -1,344 +1,268 @@
 """Agent files used by the tests (YAML sources)."""
 
+# Two tools with `input:` types (so their functions' signatures are checked against
+# them), called one after the other; the run ends with a record of both results.
 TOOLS = """
-agenz: 1
 name: invoice-notes
 types:
-  Invoice: { amount: number, status: string }
-inputs:
-  invoice_id: string
-outputs:
-  invoice: Invoice
-  note: string
-state:
-  invoice: Invoice
-  note: string
-requires:
-  tools:
-    lookup_invoice:
-      description: "Fetch an invoice by id"
-      input: { invoice_id: string, include_lines: bool }
-      output: Invoice
-    annotate:
-      input: { status: string, amount: number }
-      output: string
-entry: fetch
-steps:
-  fetch:
-    type: tool
-    tool: lookup_invoice
-    input:
-      invoice_id: $input.invoice_id
-      include_lines: false
-    output: $invoice
-    next: note
-  note:
-    type: tool
-    tool: annotate
-    input: { status: $invoice.status, amount: $invoice.amount }
-    output: $note
-"""
-
-CUSTOM = """
-agenz: 1
-name: customer-loader
-types:
-  Customer: { id: string, tier: string }
-inputs:
-  customer_id: string
-outputs:
-  customer: Customer
-  flags: list<string>
-  loads: int
-state:
-  customer: Customer
-  flags: set<string>
-  loads: sum<int>
-entry: load
-steps:
-  load:
-    type: custom
-    handler: load_customer
-    next: annotate
+  InvoiceLookup: { invoice_id: text, include_lines: yes/no }
+  Note: { status: text, amount: number }
+tools:
+  lookup_invoice:
+    input: InvoiceLookup
   annotate:
-    type: custom
-    handler: flag_customer
+    input: Note
+steps:
+  invoice:
+    tool: lookup_invoice
+    with: { invoice_id: $input, include_lines: false }
+  note:
+    tool: annotate
+    with: { status: $invoice.status, amount: $invoice.amount }
+  done:
+    return: { invoice: $invoice, note: $note }
 """
 
+# `run:` handlers: the first reads `$context`, the second the first's result.
+HANDLERS = """
+name: account-loader
+steps:
+  account:
+    run: load_account
+    with: { user_id: $context.user_id }
+  tags:
+    run: tag_account
+    with: { plan: $account.plan }
+  done:
+    return: { account: $account, tags: $tags }
+"""
+
+# One `run:` handler and nothing else: the run's output is its result.
+HANDLER = """
+name: one-handler
+steps:
+  only:
+    run: compute
+    with: { text: $input }
+"""
+
+# An `ask:` step put to the implicit `user`, routing on the choice.
 REFUND = """
-agenz: 1
 name: refund-review
 types:
-  RefundChoice: "Approve | Partial { amount: number } | Reject { reason: string }"
-  Refund: { amount: number, refund_id: string }
-inputs:
-  order_id: string
-  amount: number
-outputs:
-  status: string
-  refunded: number
-state:
-  decision: RefundChoice
-  refund: Refund
-requires:
-  tools:
-    issue_refund:
-      input: { order_id: string, amount: number }
-      output: Refund
-      side_effects: true
-entry: review
+  Refund:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
+  RefundRequest: { order: text, amount: number }
+tools:
+  issue_refund:
+    input: RefundRequest
 steps:
   review:
-    type: match
-    on: ask("Refund {{ $input.amount }} for order {{ $input.order_id }}?", RefundChoice)
-    output: $decision
-    cases:
-      Approve: full_refund
-      Partial: partial_refund
-      Reject: declined
+    ask: user
+    question: "Refund {{ $context.amount }} for order {{ $context.order }}?"
+    choices: Refund
+    next:
+      approve: full_refund
+      partial: partial_refund
+      reject: declined
   full_refund:
-    type: tool
     tool: issue_refund
-    input: { order_id: $input.order_id, amount: $input.amount }
-    output: $refund
+    with: { order: $context.order, amount: $context.amount }
+    save: refund
     next: refunded
   partial_refund:
-    type: tool
     tool: issue_refund
-    input: { order_id: $input.order_id, amount: $decision.amount }
-    output: $refund
+    with: { order: $context.order, amount: $review.partial.amount }
+    save: refund
     next: refunded
   refunded:
-    type: end
-    output:
-      status: refunded
-      refunded: $refund.amount
+    return: { status: refunded, refunded: $refund.amount }
   declined:
-    type: end
-    output:
-      status: '"declined: " + $decision.reason'
-      refunded: 0
+    return: { status: "declined: {{ $review.reject.reason }}", refunded: 0 }
 """
 
+# Two branches run in parallel and meet at `done`.
 PARALLEL = """
-agenz: 1
 name: fan-out
-outputs: { results: list<string> }
-state: { results: list<string> }
-requires:
-  tools:
-    echo:
-      input: { text: string }
-      output: string
-entry: fan
+tools:
+  echo: {}
 steps:
-  fan:
-    type: parallel
-    branches: [a, b]
-    output: $results
-    next: done
+  start:
+    tool: echo
+    with: { text: start }
+    next: [a, b]
   a:
-    type: tool
     tool: echo
-    input: { text: from a }
+    with: { text: from a }
+    next: done
   b:
-    type: tool
     tool: echo
-    input: { text: from b }
+    with: { text: from b }
+    next: done
   done:
-    type: end
-    output:
-      results: $results
+    return: [$a, $b]
 """
 
+# The same, with branch `b` asking the user for its text.
 PARALLEL_ASK = PARALLEL.replace("name: fan-out", "name: fan-out-ask").replace(
-    "input: { text: from b }", """input: { text: 'ask("Text for b?", ["x", "y"])' }"""
+    "    with: { text: from b }", '    with:\n      text: ask.user("Text for b?", $context.options)'
 )
 
 SLOW = """
-agenz: 1
 name: slow
-outputs: { out: string }
-state: { out: string }
-requires:
-  tools:
-    slow: { input: {}, output: string }
-entry: wait
+tools:
+  slow: {}
 steps:
   wait:
-    type: tool
     tool: slow
-    input: {}
-    output: $out
 """
 
-SLOW_TIMEOUT = SLOW.replace("name: slow", "name: slow-timeout").replace(
-    "    output: $out", "    output: $out\n    timeout: 300ms"
-)
+SLOW_TIMEOUT = SLOW.replace("name: slow", "name: slow-timeout") + "    timeout: 300ms\n"
 
+# A prompt step on a `type: custom` gateway, without retries.
 LLM = """
-agenz: 1
 name: proxied-chat
-inputs: { q: string }
 gateways:
-  internal:
-    adapter: custom
-    handler: company_llm_proxy
+  internal: { type: custom }
 models:
-  main: { gateway: internal, model: proxy-1 }
-entry: answer
+  main: { use: proxy-1, via: internal, retries: 0 }
 steps:
   answer:
-    type: llm
-    model: main
-    prompt: "{{ $input.q }}"
+    prompt: "{{ $input }}"
 """
 
+# A prompt step whose model may call a tool.
 LLM_TOOLS = """
-agenz: 1
 name: proxied-tools
-inputs: { order_id: string }
-outputs: { reply: string }
-state: { reply: string }
+types:
+  OrderQuery: { order_id: text }
 gateways:
-  internal:
-    adapter: custom
-    handler: company_llm_proxy
+  internal: { type: custom }
 models:
-  main: { gateway: internal, model: proxy-1 }
-requires:
-  tools:
-    lookup_order:
-      input: { order_id: string }
-      output: { status: string }
-entry: answer
+  main: { use: proxy-1, via: internal, retries: 0 }
+tools:
+  lookup_order:
+    input: OrderQuery
 steps:
   answer:
-    type: llm
-    model: main
-    prompt: "Where is order {{ $input.order_id }}?"
+    prompt: "Where is order {{ $input }}?"
     tools: [lookup_order]
     max_tool_rounds: 2
-    output: $reply
 """
 
+# One callback of each kind, in order: tool `t1` (step a), handler `h1` (b), the person
+# `desk` (c), the custom gateway `proxy` (d).
 MULTI = """
-agenz: 1
 name: needs-everything
 types:
-  Go: go | stop
-outputs: { out: string }
-state: { out: string }
+  Go: one of [go, stop]
 gateways:
-  internal:
-    adapter: custom
-    handler: proxy
+  proxy: { type: custom }
 models:
-  main: { gateway: internal, model: m }
-humans:
-  desk:
-requires:
-  tools:
-    t1: { input: {}, output: string }
-entry: a
+  main: { use: m, via: proxy, retries: 0 }
+ask:
+  desk: {}
+tools:
+  t1: {}
 steps:
   a:
-    type: tool
     tool: t1
-    input: {}
-    output: $out
-    next: b
   b:
-    type: custom
-    handler: h1
-    next: c
+    run: h1
   c:
-    type: match
-    on: 'ask:desk("Go?", Go)'
-    cases:
-      go: d
-      stop: d
+    ask: desk
+    question: "Go?"
+    choices: Go
   d:
-    type: llm
-    model: main
-    prompt: "Hi {{ $out }}"
-    output: $out
+    prompt: "Hi {{ $a }}"
 """
 
+# A tool that takes and returns any JSON value (`$context.value`).
 ECHO_JSON = """
-agenz: 1
 name: echo-json
-inputs: { value: json }
-outputs: { value: json }
-state: { value: json }
-requires:
-  tools:
-    echo:
-      input: { value: json }
-      output: json
-entry: call
+tools:
+  echo: {}
 steps:
   call:
-    type: tool
     tool: echo
-    input: { value: $input.value }
-    output: $value
+    with: { value: $context.value }
 """
 
 
-def ask_agent(expr: str) -> str:
-    """An agent whose single output is the answer to `expr` (an `ask(...)` call)."""
+def ask_agent(question: str) -> str:
+    """An agent whose output is the answer to one `ask: user` step, `question` being the
+    step's fields after `ask: user` (YAML, two-space indented)."""
     return f"""
-agenz: 1
 name: ask-shape
 types:
-  Handling: approve | deny
-  RefundChoice: "Approve | Partial {{ amount: number }} | Reject {{ reason: string }}"
-inputs:
-  suggested: list<string>
-outputs:
-  answer: json
+  Handling: one of [approve, deny]
+  Refund:
+    one of:
+      - approve
+      - partial: {{ amount: number }}
+      - reject: {{ reason: text }}
+  Tags: one of [p1, p2, p3]
 steps:
-  finish:
-    type: end
-    output:
-      answer: '{expr}'
+  answer:
+    ask: user
+{question}
 """
 
 
-def people_agent(expr: str) -> str:
-    """An agent that declares `moderator` (no channel) and outputs the answer to `expr`:
-    `ask(...)` (the caller) or `ask:moderator(...)`."""
-    return f"""
-agenz: 1
-name: people
+# Asks the implicit `user` (no `ask:` block).
+ASK_USER = """
+name: ask-user
 types:
-  Verdict: Approve | Reject
-outputs:
-  verdict: Verdict
-humans:
-  moderator:
+  Verdict: one of [approve, reject]
 steps:
   decide:
-    type: end
-    output:
-      verdict: '{expr}'
+    ask: user
+    question: "Publish?"
+    choices: Verdict
+"""
+
+# Asks `moderator`, declared `pause` (nobody is reached: without a handler the run pauses).
+ASK_MODERATOR = """
+name: ask-moderator
+types:
+  Verdict: one of [approve, reject]
+ask:
+  moderator: pause
+steps:
+  decide:
+    ask: moderator
+    question: "Publish?"
+    choices: Verdict
+"""
+
+# Asks `customer`, declared `{}`: the app must answer for them.
+ASK_CUSTOMER = """
+name: ask-customer
+types:
+  Verdict: one of [approve, reject]
+ask:
+  customer: {}
+steps:
+  decide:
+    ask: customer
+    question: "Publish?"
+    choices: Verdict
 """
 
 
 def http_agent(url: str) -> str:
     """An agent that asks `admin`, who is reached by POSTing to `url` (with the query
-    `?team=ops`; the bearer token comes from `$env.OPS_TOKEN`; one retry, 500 ms apart).
+    `?team=ops`; the bearer token comes from `$env.OPS_TOKEN`; one retry, fixed backoff).
     The options are named like Python `requests` arguments, plus `retry`."""
     return (
         """
-agenz: 1
 name: http-people
 types:
-  Verdict: Approve | Reject
-outputs:
-  verdict: Verdict
-humans:
+  Verdict: one of [approve, reject]
+ask:
   admin:
     http:
       url: "URL"
@@ -348,58 +272,62 @@ humans:
       retry: { attempts: 1, backoff: fixed }
 steps:
   decide:
-    type: end
-    output:
-      verdict: 'ask:admin("Refund?", Verdict)'
+    ask: admin
+    question: "Refund?"
+    choices: Verdict
 """
     ).replace("URL", url)
 
 
-ONCALL = """
-agenz: 1
+def oncall_agent(channel: str) -> str:
+    """An agent that asks `oncall`, reached on `channel` (`ask.oncall.<channel>`)."""
+    return f"""
 name: oncall
 types:
-  Verdict: Approve | Reject
-outputs:
-  verdict: Verdict
-humans:
-  oncall: { slack: { channel: "#ops" } }
+  Verdict: one of [approve, reject]
+ask:
+  oncall: {channel}
 steps:
   decide:
-    type: end
-    output:
-      verdict: 'ask:oncall("Page the team?", Verdict)'
+    ask: oncall
+    question: "Page the team?"
+    choices: Verdict
 """
 
-ONCALL_SLACK = """
-agenz: 1
-name: oncall-slack
-types:
-  Verdict: Approve | Reject
-outputs:
-  verdict: Verdict
-humans:
-  oncall: { slack: { channel: "#ops", token: $env.SLACK_TOKEN } }
-steps:
-  decide:
-    type: end
-    output:
-      verdict: 'ask:oncall("Page the team?", Verdict)'
-"""
 
+# `oncall` on `slack`, a kind only a plugin provides.
+ONCALL = oncall_agent('{ slack: { channel: "#ops" } }')
+ONCALL_SLACK = oncall_agent('{ slack: { channel: "#ops", token: $env.SLACK_TOKEN } }')
 # `signing_key` is not an option of the built-in `http` channel.
-HTTP_SIGNED = """
-agenz: 1
-name: http-signed
+HTTP_SIGNED = oncall_agent('{ http: { url: "https://x.example/asks", signing_key: "k" } }').replace(
+    "name: oncall", "name: http-signed"
+)
+
+# A tool that asks the user to confirm every call (key `refund.confirm`).
+CONFIRM = """
+name: confirm-refund
 types:
-  Verdict: Approve | Reject
-outputs:
-  verdict: Verdict
-humans:
-  admin: { http: { url: "https://x.example/asks", signing_key: "k" } }
+  RefundRequest: { order: text, amount: number }
+tools:
+  issue_refund:
+    input: RefundRequest
+    confirm: { ask: user, question: "Refund {{ $amount }} on order {{ $order }}?" }
 steps:
-  decide:
-    type: end
-    output:
-      verdict: 'ask:admin("Refund?", Verdict)'
+  refund:
+    tool: issue_refund
+    with: { order: $context.order, amount: $context.amount }
+  done:
+    return: { refund: $refund }
+"""
+
+# An inline ask: the user picks the draft the tool is called with (key `send.with.body`).
+INLINE_ASK = """
+name: inline-ask
+tools:
+  send: {}
+steps:
+  send:
+    tool: send
+    with:
+      body: ask.user("Which draft?", $context.drafts)
 """

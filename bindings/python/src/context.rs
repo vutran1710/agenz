@@ -71,19 +71,20 @@ pub(crate) fn current_call(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 
 #[pymethods]
 impl CallContext {
-    /// `"tool"`, `"handler"`, `"ask"`, `"llm"` or `"channel"`.
+    /// `"tool"`, `"handler"`, `"person"`, `"llm"` or `"channel"`.
     #[getter]
     fn kind(&self) -> &'static str {
         match self.kind {
             Kind::Tool => "tool",
             Kind::Handler => "handler",
-            Kind::Ask => "ask",
+            Kind::Person => "person",
             Kind::Llm => "llm",
             Kind::Channel => "channel",
         }
     }
 
-    /// The registered name of the callback.
+    /// The registered name of the callback: the tool, handler, person or custom gateway,
+    /// or a channel plugin's kind.
     #[getter]
     fn name(&self) -> &str {
         &self.name
@@ -100,13 +101,14 @@ impl CallContext {
         &self.step
     }
 
-    /// The branch index inside a `parallel` or `map` step, else None.
+    /// Inside parallel branches (`next: [a, b]`), the branch's thread id (distinct per
+    /// branch, as in the `branch` of events); else None.
     #[getter]
     fn branch(&self) -> Option<u32> {
         self.branch
     }
 
-    /// The model attempt (1-based) for custom adapters; 1 elsewhere.
+    /// The model attempt (1-based) for custom gateways; 1 elsewhere.
     #[getter]
     fn attempt(&self) -> u32 {
         self.attempt

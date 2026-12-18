@@ -14,7 +14,7 @@ import pytest
 import agenz
 from agenz import RunNotFoundError
 
-from .agents import CUSTOM, REFUND, SLOW, SLOW_TIMEOUT, TOOLS
+from .agents import HANDLERS, REFUND, SLOW, SLOW_TIMEOUT, TOOLS
 from .conftest import variant
 
 
@@ -70,7 +70,7 @@ async def test_cancelling_a_streaming_task_stops_the_run(write) -> None:
     assert r is not None
     assert r.status == "stopped"
     assert r.meta.stopped_by == "cancelled"
-    assert r.partial == {}
+    assert not r.partial  # nothing was saved before the cancel
     assert seen[0]["type"] == "run_started"
 
 
@@ -117,9 +117,9 @@ async def test_a_step_timeout_abandons_a_sync_callback(write) -> None:
 async def test_cancel_a_paused_run(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
-        tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r"}},
+        tools={"issue_refund": lambda order, amount: {"amount": amount, "refund_id": "r"}},
     )
-    r = await a.run(order_id="o", amount=1)
+    r = await a.run("refund", context={"order": "o", "amount": 1})
     assert r.status == "paused"
     c = await a.cancel(r.run_id)
     assert c is not None and c.status == "stopped" and c.meta.stopped_by == "cancelled"
@@ -129,10 +129,10 @@ async def test_cancel_a_paused_run(write) -> None:
 
 
 async def test_stream_event_order(write) -> None:
-    a = agenz.agent(write("custom", CUSTOM))
-    a.add_handler("load_customer", lambda s: {"customer": {"id": s["customer_id"], "tier": "gold"}})
-    a.add_handler("flag_customer", lambda s: {"flags": ["vip"]})
-    s = a.stream(customer_id="c1")
+    a = agenz.agent(write("handlers", HANDLERS))
+    a.add_handler("load_account", lambda input, state: {"id": input["user_id"], "plan": "gold"})
+    a.add_handler("tag_account", lambda input: ["vip"])
+    s = a.stream("load it", context={"user_id": "c1"})
     assert s.run_id is None  # starts on first iteration
     events = [e async for e in s]
     types = [e["type"] for e in events]
@@ -144,15 +144,18 @@ async def test_stream_event_order(write) -> None:
         "step_started",
         "state_updated",
         "step_ended",
+        "step_started",  # `done` returns: it saves nothing
+        "step_ended",
         "run_ended",
     ]
-    assert [e["seq"] for e in events] == sorted(e["seq"] for e in events)
-    assert all(e["run_id"] == s.run_id for e in events)
-    assert events[1]["step"] == "load"
-    assert events[2]["field"] == "customer" and events[2]["value"] == {"id": "c1", "tier": "gold"}
+    assert [e["seq"] for e in events] == list(range(len(events)))
+    assert all(e["run_id"] == s.run_id and e["v"] == 1 for e in events)
+    assert events[0]["agent"] == "account-loader"
+    assert [e["step"] for e in events if e["type"] == "step_started"] == ["account", "tags", "done"]
+    assert events[2]["field"] == "account" and events[2]["value"] == {"id": "c1", "plan": "gold"}
     end = events[-1]["result"]
     assert end["status"] == "completed"
-    assert s.result is not None and s.result.output["flags"] == ["vip"]
+    assert s.result is not None and s.result.output["tags"] == ["vip"]
     # Iterating again yields nothing.
     assert [e async for e in s] == []
 
@@ -160,34 +163,36 @@ async def test_stream_event_order(write) -> None:
 async def test_stream_tool_events_and_pauses(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
-        tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
+        tools={"issue_refund": lambda order, amount: {"amount": amount, "refund_id": "r1"}},
     )
-    events = [e async for e in a.stream(order_id="o", amount=3)]
+    events = [e async for e in a.stream("refund", context={"order": "o", "amount": 3})]
     types = [e["type"] for e in events]
     assert "ask_pending" in types and types[-1] == "run_ended"
     paused = events[-1]["result"]
     assert paused["status"] == "paused"
     run_id = paused["run_id"]
     pending = next(e for e in events if e["type"] == "ask_pending")
-    assert pending["request"]["key"] == "review.on.ask"
+    assert pending["request"]["key"] == "review"
+    assert pending["request"]["kind"] == {"type": "ask"} and pending["request"]["to"] == "user"
 
-    s = a.stream_resume(run_id, {"review.on.ask": "Approve"})
+    s = a.stream_resume(run_id, {"review": "approve"})
     events = await s.collect()
     types = [e["type"] for e in events]
     assert "tool_called" in types
     called = next(e for e in events if e["type"] == "tool_called")
-    assert called["tool"] == "issue_refund" and called["input"] == {"order_id": "o", "amount": 3}
+    assert called["tool"] == "issue_refund" and called["input"] == {"order": "o", "amount": 3}
+    assert called["step"] == "full_refund" and called["output"] == {"amount": 3, "refund_id": "r1"}
     assert s.result is not None and s.result.output == {"status": "refunded", "refunded": 3}
 
 
 async def test_stream_resume_with_a_bad_answer_raises(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
-        tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
+        tools={"issue_refund": lambda order, amount: {"amount": amount, "refund_id": "r1"}},
     )
-    r = await a.run(order_id="o", amount=3)
+    r = await a.run("refund", context={"order": "o", "amount": 3})
     with pytest.raises(agenz.InvalidAnswerError):
-        await a.stream_resume(r.run_id, {"review.on.ask": "Nope"}).collect()
+        await a.stream_resume(r.run_id, {"review": "nope"}).collect()
 
 
 # -- the sync twins ----------------------------------------------------------------------
@@ -197,27 +202,27 @@ def test_run_sync(write, mode: str) -> None:
     a = agenz.agent(write("tools", TOOLS))
     a.add_tool("lookup_invoice", variant(mode, lambda invoice_id, include_lines: {"amount": 9, "status": "open"}))
     a.add_tool("annotate", variant(mode, lambda status, amount: f"{status}/{amount}"))
-    r = a.run_sync(invoice_id="i-9")
+    r = a.run_sync("i-9")
     assert r.status == "completed"
     assert r.output["note"] == "open/9"
     # Each run_sync uses a fresh loop.
-    assert a.run_sync({"invoice_id": "i-10"}).status == "completed"
+    assert a.run_sync("i-10", context={"unused": True}).status == "completed"
 
 
 async def test_run_sync_inside_a_loop_raises(write) -> None:
     a = agenz.agent(write("tools", TOOLS), tools={"lookup_invoice": lambda **k: {}, "annotate": lambda **k: ""})
     with pytest.raises(RuntimeError, match="running event loop"):
-        a.run_sync(invoice_id="x")
+        a.run_sync("x")
 
 
 def test_resume_sync(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
-        tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
+        tools={"issue_refund": lambda order, amount: {"amount": amount, "refund_id": "r1"}},
     )
-    r = a.run_sync(order_id="o", amount=2)
+    r = a.run_sync("refund", context={"order": "o", "amount": 2})
     assert r.status == "paused"
-    r2 = a.resume_sync(r.run_id, {"review.on.ask": "Approve"})
+    r2 = a.resume_sync(r.run_id, {"review": "approve"})
     assert r2.output == {"status": "refunded", "refunded": 2}
 
 
@@ -228,21 +233,24 @@ def _refund(write, checkpoints: Any) -> agenz.Agent:
     return agenz.agent(
         write("refund", REFUND),
         checkpoints=checkpoints,
-        tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
+        tools={"issue_refund": lambda order, amount: {"amount": amount, "refund_id": "r1"}},
     )
+
+
+CONTEXT = {"order": "o-7", "amount": 12}
 
 
 async def test_sqlite_checkpoints_resume_in_another_agent(write, tmp_path: Path) -> None:
     uri = f"sqlite://{tmp_path / 'runs.db'}"
     a1 = _refund(write, uri)
-    r = await a1.run(order_id="o-7", amount=12)
+    r = await a1.run("refund", context=CONTEXT)
     assert r.status == "paused"
     del a1
 
     a2 = _refund(write, uri)
     got = await a2.get(r.run_id)
-    assert got is not None and got.status == "paused" and got.pending[0].key == "review.on.ask"
-    r2 = await a2.resume(r.run_id, {"review.on.ask": {"Partial": {"amount": 5}}})
+    assert got is not None and got.status == "paused" and got.pending[0].key == "review"
+    r2 = await a2.resume(r.run_id, {"review": {"partial": {"amount": 5}}})
     assert r2.status == "completed"
 
     # A third instance with no callbacks registered can still collect the result.
@@ -257,14 +265,14 @@ async def test_get_and_wait(write) -> None:
     assert await a.get("0190d8a4-0000-7000-8000-000000000000") is None
     with pytest.raises(ValueError):
         await a.get("not-a-run-id")
-    r = await a.run(order_id="o", amount=1)
+    r = await a.run("refund", context=CONTEXT)
     # Paused is not terminal: wait returns the latest result once the timeout passes.
     w = await a.wait(r.run_id, timeout=0.05)
     assert w is not None and w.status == "paused"
 
     async def answer_later() -> None:
         await asyncio.sleep(0.1)
-        await a.resume(r.run_id, {"review.on.ask": "Approve"})
+        await a.resume(r.run_id, {"review": "approve"})
 
     t = asyncio.create_task(answer_later())
     w = await a.wait(r.run_id)  # no timeout: until terminal
@@ -308,7 +316,7 @@ class AsyncDictStore(DictStore):
 async def test_host_checkpoint_store(write, store_cls: type[DictStore]) -> None:
     store = store_cls()
     a1 = _refund(write, store)
-    r = await a1.run(order_id="o", amount=4)
+    r = await a1.run("refund", context=CONTEXT)
     assert r.status == "paused"
     assert store.saves > 0
     assert store.runs[r.run_id]["status"] == "paused"
@@ -316,7 +324,7 @@ async def test_host_checkpoint_store(write, store_cls: type[DictStore]) -> None:
     a2 = _refund(write, store)
     got = await a2.get(r.run_id)
     assert got is not None and got.status == "paused"
-    r2 = await a2.resume(r.run_id, {"review.on.ask": "Approve"})
+    r2 = await a2.resume(r.run_id, {"review": "approve"})
     assert r2.status == "completed"
     assert store.runs[r.run_id]["status"] == "completed"
 
@@ -333,14 +341,10 @@ def test_bad_store_uri_is_a_config_error(write) -> None:
 
 async def test_env_is_only_what_is_given(write) -> None:
     src = """
-agenz: 1
 name: env-reader
-outputs: { region: string }
 steps:
   done:
-    type: end
-    output:
-      region: $env.REGION ?? "none"
+    return: { region: $env.REGION ?? "none" }
 """
     a = agenz.agent(write("env", src), env={"REGION": "eu"})
     assert (await a.run()).output == {"region": "eu"}

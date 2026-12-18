@@ -1,6 +1,6 @@
 """Type stubs for `agenz._native`, the compiled module (PyO3).
 
-Callback protocol (what the native layer calls; the `agenz` package adapts user
+Callback protocol (what the native layer calls; the `agenz` package adapts app
 functions to it):
 
 - Every callback is called on a Tokio blocking-pool thread, inside a copy of the
@@ -9,15 +9,15 @@ functions to it):
   the task.
 - tool: `fn(**input)` when the input is a JSON object, else `fn(input)`; returns a
   JSON-compatible value.
-- handler: `fn({"state": {...}, "input": {...}, "run_id": str})`; returns
-  `{field: value}`, `[{"field", "value"}]` or None.
-- ask: `fn(ask_request_dict)`, for the person `ask_request_dict["to"]`; returns the
+- handler: `fn(input, {"state": {...}, "input": str, "context": {...}, "run_id": str})`
+  (the step's `with:` value and the run's state view); returns the step's result.
+- person: `fn(ask_request_dict)`, for the person `ask_request_dict["to"]`; returns the
   answer, or `Defer()` / `Defer`.
 - channel: `ask(person_dict, ask_request_dict)` with `person_dict` = `{"name", "channel",
   "config"}`; returns the answer, or `Defer()` / `Defer`. `check(person_dict)` is called
   synchronously while sealing; raising rejects the person (its message is the error).
-- llm: `fn(chat_request_dict)`; returns a `ChatResponse` dict
-  (`{"message": {"role", "parts"}, "usage", "finish", "model"}`).
+- llm: `fn(chat_request_dict)`, for a `type: custom` gateway; returns a `ChatResponse`
+  dict (`{"message": {"role", "parts"}, "usage", "finish", "model"}`).
 - Every callback runs with its `CallContext` in the `agenz.current_call` contextvar
   (`current_call()`); one registered with `ctx=True` also gets it as `ctx=`.
 """
@@ -28,34 +28,37 @@ from os import PathLike
 from typing import Any, Literal, final
 
 __version__: str
+TEST_SUFFIX: str
+"""The suffix of test files: `.test.yaml`."""
 
 @final
 class Defer:
-    """Returned by an ask handler to pause the run; the answer arrives through `resume`."""
+    """Returned by a person handler or channel plugin to pause the run; the answer
+    arrives through `resume`."""
 
     def __init__(self) -> None: ...
 
 @final
 class CallContext:
-    """What a host callback is told about its call. Passed as `ctx=` to callbacks that
+    """What an app callback is told about its call. Passed as `ctx=` to callbacks that
     declare a `ctx` parameter; `current_call()` returns the same object."""
 
     @property
-    def kind(self) -> Literal["tool", "handler", "ask", "llm", "channel"]: ...
+    def kind(self) -> Literal["tool", "handler", "person", "llm", "channel"]: ...
     @property
     def name(self) -> str:
-        """The registered name of the callback (for an ask handler: who is asked; for a
-        channel plugin: its kind)."""
+        """The registered name of the callback (for a person handler: who is asked; for a
+        custom gateway: the gateway; for a channel plugin: its kind)."""
     @property
     def run_id(self) -> str: ...
     @property
     def step(self) -> str: ...
     @property
     def branch(self) -> int | None:
-        """The branch index inside a `parallel` or `map` step."""
+        """Inside parallel branches, the branch's thread id (as in events); else None."""
     @property
     def attempt(self) -> int:
-        """The model attempt (1-based) for custom adapters; 1 elsewhere."""
+        """The model attempt (1-based) for custom gateways; 1 elsewhere."""
     @property
     def deadline(self) -> datetime | None:
         """When the call must finish (timezone-aware UTC)."""
@@ -71,7 +74,7 @@ class CallContext:
     def to_dict(self) -> dict[str, Any]: ...
 
 def current_call() -> CallContext | None:
-    """The context of the host callback running now, or None outside one."""
+    """The context of the app callback running now, or None outside one."""
 
 @final
 class NativeAgent:
@@ -83,9 +86,10 @@ class NativeAgent:
         env: dict[str, str] | None = None,
         poll_interval: float | None = None,
     ) -> None:
-        """Load the agent file (raises `LoadError`). `checkpoints`: a store URI or an
-        object with `load(run_id)` and `save(checkpoint, expected)` (sync or async),
-        optionally `purge(before_ms)` and `list(filter)`."""
+        """Load the agent file, or a folder's `agent.yaml` (raises `LoadError`).
+        `checkpoints`: a store URI or an object with `load(run_id)` and
+        `save(checkpoint, expected)` (sync or async), optionally `purge(before_ms)` and
+        `list(filter)`."""
 
     @property
     def name(self) -> str: ...
@@ -97,8 +101,11 @@ class NativeAgent:
     def warnings(self) -> list[dict[str, Any]]: ...
     @property
     def requirements(self) -> dict[str, list[str]]:
-        """`{tools, handlers, adapters}` the host must provide, and `humans`: the names
-        declared under `humans:`."""
+        """`{tools, handlers, people, gateways}` the app must provide (tools and people
+        declared `{}`, `run:` handlers, `type: custom` gateways)."""
+    @property
+    def people(self) -> list[tuple[str, str]]:
+        """`(name, channel kind)` of everyone the agent may ask, in file order."""
     @property
     def sealed(self) -> bool: ...
     def register_tool(
@@ -111,15 +118,19 @@ class NativeAgent:
         positional_only: list[str] = ...,
         var_kw: bool = False,
         ctx: bool = False,
+        description: str | None = None,
+        input_schema: dict[str, Any] | None = None,
     ) -> None:
         """`params` etc. describe the signature (for the registration check and
-        `Registry.tools[].params`); `params=None` means not introspectable. `ctx`: pass
-        the `CallContext` as `ctx=` (and `params` excludes it)."""
+        `ToolSignature.params`); `params=None` means not introspectable. `ctx`: pass the
+        `CallContext` as `ctx=` (and `params` excludes it). `description` and
+        `input_schema` go to the model when the agent file gives none."""
 
     def register_handler(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None: ...
-    def register_ask(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None:
-        """Register an ask handler: it answers the asks to `name` (`caller`, or a name
-        under `humans:`). Another name fails the registration check (`unknown_humans`)."""
+    def register_person(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None:
+        """Register a person handler: it answers the questions put to `name` (`user`, or a
+        name in the `ask:` block). Another name fails the registration check
+        (`unknown_people`)."""
 
     def register_llm(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None: ...
     def register_channel(
@@ -138,14 +149,14 @@ class NativeAgent:
         """Seal the agent (registration check, channel checks). Raises
         `RegistrationError`, or `ConfigError` when a channel's `check` rejects a person."""
 
-    def run(self, input: dict[str, Any] | None = None) -> Awaitable[dict[str, Any]]:
+    def run(self, input: str = "", context: dict[str, Any] | None = None) -> Awaitable[dict[str, Any]]:
         """Needs a running event loop. Resolves to the RunResult dict."""
 
     def resume(
         self, run_id: str, answers: dict[str, Any], *, allow_upgrade: bool = False
     ) -> Awaitable[dict[str, Any]]: ...
-    def stream(self, input: dict[str, Any] | None = None) -> EventStream:
-        """Needs a running event loop. Raises `InvalidInputError` right away."""
+    def stream(self, input: str = "", context: dict[str, Any] | None = None) -> EventStream:
+        """Needs a running event loop."""
 
     def stream_resume(self, run_id: str, answers: dict[str, Any], *, allow_upgrade: bool = False) -> EventStream: ...
     def cancel(self, run_id: str) -> Awaitable[dict[str, Any] | None]: ...
@@ -163,7 +174,7 @@ class EventStream:
     def cancel(self) -> None: ...
 
 def run_tests(paths: list[str | PathLike[str]], jobs: int = 8) -> list[dict[str, Any]]:
-    """Run `*.agenz-test.yaml` files and invalid-agent fixtures under `paths`.
+    """Run `*.test.yaml` files and invalid-agent fixtures under `paths`.
 
     Returns `{name, file, outcome: "passed"|"failed"|"skipped", failures, duration_ms}`
     per case. Blocks (releases the GIL); do not call from inside an event loop.
@@ -171,7 +182,7 @@ def run_tests(paths: list[str | PathLike[str]], jobs: int = 8) -> list[dict[str,
 
 def discover_tests(paths: list[str | PathLike[str]]) -> list[tuple[str, str]]:
     """The cases `run_tests` would run under `paths`: `(kind, path)` with kind `"test"`
-    (a `*.agenz-test.yaml` file) or `"invalid"` (an agent file with `# expect:` lines)."""
+    (a `*.test.yaml` file) or `"invalid"` (an agent file with `# expect:` lines)."""
 
 class AgentError(Exception): ...
 
@@ -181,18 +192,23 @@ class LoadError(AgentError):
 class RegistrationError(AgentError):
     agent: str
     missing_tools: list[str]
+    """Tools declared `{}` that the app does not provide."""
     missing_handlers: list[str]
-    missing_adapters: list[str]
+    """`run:` handlers the app does not provide."""
+    missing_gateways: list[str]
+    """`type: custom` gateways the app does not provide."""
+    missing_people: list[str]
+    """People declared `{}` with no person handler."""
     missing_channels: list[str]
     """People whose channel kind has no plugin registered and whom nothing else answers,
     as `"<name> (<kind>)"`, e.g. `"oncall (slack)"`."""
-    unknown_humans: list[str]
-    """Names the host answers for that the agent does not declare under `humans:` (and
-    that are not `caller`): most likely typos."""
+    unknown_people: list[str]
+    """Names the app answers for that the agent's `ask:` block does not declare (and
+    that are not `user`): most likely typos."""
     signature_conflicts: list[str]
+    """Tool functions that cannot take the input their `input:` type describes."""
 
 class ConfigError(AgentError): ...
-class InvalidInputError(AgentError): ...
 
 class InvalidAnswerError(AgentError):
     key: str

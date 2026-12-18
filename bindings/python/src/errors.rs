@@ -23,12 +23,11 @@ create_exception!(
     agenz,
     RegistrationError,
     AgentError,
-    "The host does not provide what the agent needs, or answers for people the agent does not \
-     declare: see `missing_tools`, `missing_handlers`, `missing_adapters`, `missing_channels`, \
-     `unknown_humans` and `signature_conflicts`."
+    "The app does not provide what the agent needs, or answers for people the agent does not \
+     declare: see `missing_tools`, `missing_handlers`, `missing_gateways`, `missing_people`, \
+     `missing_channels`, `unknown_people` and `signature_conflicts`."
 );
 create_exception!(agenz, ConfigError, AgentError, "Invalid configuration (checkpoint store, environment).");
-create_exception!(agenz, InvalidInputError, AgentError, "The run input does not match the agent's declared inputs.");
 create_exception!(
     agenz,
     InvalidAnswerError,
@@ -49,7 +48,7 @@ create_exception!(agenz, CheckpointStoreError, AgentError, "The checkpoint store
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Registration {
     pub core: CoreRegistration,
-    /// Tool signatures that cannot accept the contract's input.
+    /// Tool signatures that cannot accept the input the tool's `input:` type describes.
     pub signature_conflicts: Vec<String>,
 }
 
@@ -57,7 +56,7 @@ impl Registration {
     fn message(&self) -> String {
         let mut m = self.core.to_string();
         if !self.signature_conflicts.is_empty() {
-            m.push_str("\n  tool signatures that conflict with their contract:");
+            m.push_str("\n  tool functions that cannot take the tool's `input:`:");
             for c in &self.signature_conflicts {
                 m.push_str("\n    ");
                 m.push_str(c);
@@ -127,9 +126,10 @@ pub(crate) fn registration_error(py: Python<'_>, r: &Registration) -> PyErr {
         ("agent", c.agent.clone().into_pyobject(py).map(|s| s.into_any()).unwrap_or_else(|_| py.None().into_bound(py))),
         ("missing_tools", strings(py, &c.missing_tools)),
         ("missing_handlers", strings(py, &c.missing_handlers)),
-        ("missing_adapters", strings(py, &c.missing_adapters)),
+        ("missing_gateways", strings(py, &c.missing_gateways)),
+        ("missing_people", strings(py, &c.missing_people)),
         ("missing_channels", strings(py, &c.missing_channels)),
-        ("unknown_humans", strings(py, &c.unknown_humans)),
+        ("unknown_people", strings(py, &c.unknown_people)),
         ("signature_conflicts", strings(py, &r.signature_conflicts)),
     ];
     with_attrs(py, RegistrationError::new_err(r.message()), &attrs)
@@ -152,7 +152,6 @@ pub(crate) fn core_error(py: Python<'_>, e: CoreError) -> PyErr {
 fn engine_error(py: Python<'_>, e: EngineError) -> PyErr {
     let msg = e.to_string();
     match e {
-        EngineError::InvalidInput(_) => InvalidInputError::new_err(msg),
         EngineError::UnknownRun(id) => {
             with_attrs(py, RunNotFoundError::new_err(msg), &[("run_id", str_attr(py, id.to_string()))])
         }
@@ -178,7 +177,6 @@ pub(crate) fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("LoadError", py.get_type::<LoadError>())?;
     m.add("RegistrationError", py.get_type::<RegistrationError>())?;
     m.add("ConfigError", py.get_type::<ConfigError>())?;
-    m.add("InvalidInputError", py.get_type::<InvalidInputError>())?;
     m.add("InvalidAnswerError", py.get_type::<InvalidAnswerError>())?;
     m.add("RunNotFoundError", py.get_type::<RunNotFoundError>())?;
     m.add("NotPausedError", py.get_type::<NotPausedError>())?;

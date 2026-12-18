@@ -1,6 +1,6 @@
 """The shared conformance suite (`conformance/` at the repository root) through the native
-test runner: one pytest case per test file and one per invalid-agent fixture, discovered
-the way `agenz test` discovers them."""
+test runner (the facade's `agenz::testing`): one pytest case per test file and one per
+invalid-agent fixture, discovered the way `agenz test` discovers them."""
 
 from __future__ import annotations
 
@@ -18,8 +18,11 @@ INVALID_FIXTURES = [Path(p) for kind, p in _CASES if kind == "invalid"]
 
 
 def _stem(p: Path) -> str:
-    """`01-minimal-greets.agenz-test.yaml` -> `01-minimal-greets`."""
-    return p.name.removesuffix(".yaml").removesuffix(".agenz-test").removesuffix(".agenz")
+    """`01-smallest-greets.test.yaml` -> `01-smallest-greets`; `parse-x.agent.yaml` ->
+    `parse-x`; `unused-prompt-file-typo/agent.yaml` -> `unused-prompt-file-typo`."""
+    if p.name == "agent.yaml":
+        return p.parent.name
+    return p.name.removesuffix(_native.TEST_SUFFIX).removesuffix(".agent.yaml")
 
 
 def _run_one(path: Path) -> None:
@@ -31,9 +34,14 @@ def _run_one(path: Path) -> None:
 
 def test_the_suite_was_discovered() -> None:
     assert ROOT.is_dir(), f"missing {ROOT}"
-    assert len(TEST_FILES) > 50
-    assert len(INVALID_FIXTURES) > 20
-    assert all(p.parent.name == "invalid" for p in INVALID_FIXTURES)
+    assert _native.TEST_SUFFIX == ".test.yaml"
+    assert len(TEST_FILES) > 100
+    assert len(INVALID_FIXTURES) > 50
+    assert all(p.name.endswith(_native.TEST_SUFFIX) for p in TEST_FILES)
+    assert all("invalid" in (p.parent.name, p.parent.parent.name) for p in INVALID_FIXTURES)
+    assert any(p.name == "agent.yaml" for p in INVALID_FIXTURES)  # a fixture with prompt files
+    ids = [_stem(p) for p in TEST_FILES + INVALID_FIXTURES]
+    assert len(set(ids)) == len(ids)
 
 
 @pytest.mark.parametrize("path", TEST_FILES, ids=[_stem(p) for p in TEST_FILES])

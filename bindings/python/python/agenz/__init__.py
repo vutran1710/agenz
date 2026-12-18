@@ -3,12 +3,14 @@
 ```python
 from agenz import agent, Defer
 
-support = agent("support.agenz.yaml", checkpoints="sqlite:///runs.db")
+support = agent("support.agent.yaml", checkpoints="sqlite:///runs.db")
 
-@support.tool("lookup_invoice")
-async def lookup_invoice(invoice_id: str) -> dict: ...
+@support.tool("send_email")
+async def send_email(to: str, body: str) -> dict:
+    '''Email the customer.'''          # the description the model sees
+    ...
 
-result = await support.run(message="refund order 123", customer_id="c1")
+result = await support.run("I was charged twice", context={"customer_id": "c1"})
 ```
 """
 
@@ -21,7 +23,6 @@ from ._errors import (
     ConfigError,
     IncompatibleCheckpointError,
     InvalidAnswerError,
-    InvalidInputError,
     LoadError,
     NotPausedError,
     RegistrationError,
@@ -34,6 +35,7 @@ from ._types import (
     Channel,
     CheckpointStore,
     Choice,
+    Confirm,
     Person,
     RunError,
     RunMeta,
@@ -53,10 +55,10 @@ __all__ = [
     "CheckpointStoreError",
     "Choice",
     "ConfigError",
+    "Confirm",
     "Defer",
     "IncompatibleCheckpointError",
     "InvalidAnswerError",
-    "InvalidInputError",
     "LoadError",
     "NotPausedError",
     "Person",
