@@ -52,11 +52,18 @@ impl<'a> Conf<'a> {
 
     /// A required string.
     pub(crate) fn req_str(&self, key: &str) -> Result<String, GatewayError> {
+        self.req_str_or(key, None)
+    }
+
+    /// A required string whose default is `$env.<var>` (`api_key`): the error says which
+    /// variable to set.
+    pub(crate) fn req_str_or(&self, key: &str, default_var: Option<&str>) -> Result<String, GatewayError> {
         match self.str(key)? {
             Some(s) => Ok(s),
             None => {
-                let hint = match self.src.get(key) {
-                    Some(Value::String(s)) if s.starts_with("$env.") => format!(" ({} is not set)", &s[5..]),
+                let hint = match (self.src.get(key), default_var) {
+                    (Some(Value::String(s)), _) if s.starts_with("$env.") => format!(" ({} is not set)", &s[5..]),
+                    (None, Some(var)) => format!(" (set {var}, or `{key}`)"),
                     _ => String::new(),
                 };
                 Err(self.err(format!("config `{key}` is required{hint}")))

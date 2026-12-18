@@ -1,10 +1,10 @@
-//! `openai_compatible`: the OpenAI Chat Completions wire format.
+//! `openai`: the OpenAI Chat Completions wire format, for OpenAI or any compatible server.
 //!
 //! Config:
 //!
 //! | key | | |
 //! |---|---|---|
-//! | `base_url` | required | e.g. `https://api.openai.com/v1`, `http://localhost:8000/v1`; requests go to `{base_url}/chat/completions` |
+//! | `url` | default `https://api.openai.com/v1` | any compatible server, e.g. `http://localhost:8000/v1`; requests go to `{url}/chat/completions` |
 //! | `api_key` | optional | sent as `Authorization: Bearer …` |
 //! | `organization` | optional | `OpenAI-Organization` header |
 //! | `headers` | optional | object of extra headers |
@@ -15,7 +15,7 @@
 //! `max_completion_tokens` (newer models reject `max_tokens`) and the Anthropic-only
 //! `top_k`, `thinking` and `output_config` are dropped.
 //!
-//! The same mapping serves `openrouter` and `cloudflare_ai_gateway` (OpenAI-compatible
+//! The same mapping serves `openrouter` and `cloudflare` (OpenAI-compatible
 //! providers), so it also understands OpenRouter's extras: `usage.cost`, errors inside
 //! 200 bodies and stream chunks, and a usage chunk that repeats `finish_reason`.
 
@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::pin::pin;
 
 use agenz_model::{
-    AdapterKind, Caps, ChatRequest, ChatResponse, Finish, GatewayDecl, GatewayError, Map, Message, Part, Role,
+    Caps, ChatRequest, ChatResponse, Finish, GatewayDecl, GatewayError, GatewayKind, Map, Message, Part, Role,
     ToolSpec, Usage, Value, json,
 };
 use agenz_ports::{Cx, LlmAdapter, TokenSink};
@@ -48,21 +48,24 @@ pub(crate) struct OpenAiOptions {
 
 /// An adapter speaking OpenAI Chat Completions.
 pub struct OpenAiCompatAdapter {
-    kind: AdapterKind,
-    caps_kind: Option<AdapterKind>,
+    kind: GatewayKind,
+    caps_kind: Option<GatewayKind>,
     http: Http,
     url: String,
     opts: OpenAiOptions,
 }
 
-const KEYS: &[&str] = &["base_url", "api_key", "organization", "headers", "stream_usage"];
+const KEYS: &[&str] = &["url", "api_key", "organization", "headers", "stream_usage"];
+
+/// Where an `openai` gateway without `url` sends requests.
+pub const DEFAULT_URL: &str = "https://api.openai.com/v1";
 
 impl OpenAiCompatAdapter {
-    /// Build from an `openai_compatible` gateway declaration.
+    /// Build from an `openai` gateway declaration.
     pub fn from_decl(decl: &GatewayDecl) -> Result<Self, GatewayError> {
         let conf = Conf::new(decl);
         conf.warn_unknown(KEYS);
-        let base = conf.base_url("base_url", None)?;
+        let base = conf.base_url("url", Some(DEFAULT_URL))?;
         let mut headers = HeaderMap::new();
         conf.headers("headers", &mut headers)?;
         if let Some(org) = conf.str("organization")? {
@@ -76,19 +79,13 @@ impl OpenAiCompatAdapter {
             native_openai: is_openai_host(&base),
             require_parameters: false,
         };
-        Self::new(
-            AdapterKind::OpenaiCompatible,
-            Some(AdapterKind::OpenaiCompatible),
-            headers,
-            format!("{base}/chat/completions"),
-            opts,
-        )
+        Self::new(GatewayKind::Openai, Some(GatewayKind::Openai), headers, format!("{base}/chat/completions"), opts)
     }
 
     /// An adapter posting to `url` (the full chat-completions URL) with `headers`.
     pub(crate) fn new(
-        kind: AdapterKind,
-        caps_kind: Option<AdapterKind>,
+        kind: GatewayKind,
+        caps_kind: Option<GatewayKind>,
         headers: HeaderMap,
         url: String,
         opts: OpenAiOptions,

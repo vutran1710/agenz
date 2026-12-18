@@ -1,5 +1,5 @@
-//! HTTP plumbing shared by tools, handlers, `http` humans and the MCP client: prepared
-//! targets, context headers, deadlines and cancellation, and error mapping.
+//! HTTP plumbing shared by tools, handlers, the `http` channel and the MCP client:
+//! context headers, deadlines and cancellation, and error mapping.
 
 use std::future::Future;
 use std::time::Duration;
@@ -8,38 +8,10 @@ use agenz_model::{HostError, Value};
 use agenz_ports::Cx;
 use indexmap::IndexMap;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
-use reqwest::{Method, StatusCode, Url};
+use reqwest::{StatusCode, Url};
 
 /// Longest body excerpt quoted in an error message.
 const EXCERPT_LEN: usize = 512;
-
-/// A validated HTTP endpoint.
-#[derive(Clone, Debug)]
-pub(crate) struct Endpoint {
-    pub method: Method,
-    pub url: Url,
-    pub headers: HeaderMap,
-    pub timeout: Option<Duration>,
-}
-
-impl Endpoint {
-    pub fn new(
-        method: &str,
-        url: &str,
-        headers: &IndexMap<String, String>,
-        timeout: Option<Duration>,
-    ) -> Result<Self, String> {
-        let method = match method.trim().to_ascii_uppercase().as_str() {
-            "GET" => Method::GET,
-            "POST" => Method::POST,
-            "PUT" => Method::PUT,
-            "PATCH" => Method::PATCH,
-            "DELETE" => Method::DELETE,
-            other => return Err(format!("unsupported method `{other}` (use GET, POST, PUT, PATCH or DELETE)")),
-        };
-        Ok(Endpoint { method, url: parse_url(url)?, headers: header_map(headers)?, timeout })
-    }
-}
 
 pub(crate) fn parse_url(url: &str) -> Result<Url, String> {
     let u = Url::parse(url.trim()).map_err(|e| format!("invalid url `{url}`: {e}"))?;
@@ -154,22 +126,6 @@ pub(crate) fn status_error(what: &str, status: StatusCode, body: &[u8]) -> HostE
     } else {
         HostError::failed(format!("{what}: HTTP {status}: {ex}"))
     }
-}
-
-/// Send a request and decode a JSON response. Non-2xx is an error; an empty 2xx body
-/// is `null`.
-pub(crate) async fn send_for_json(what: &str, req: reqwest::RequestBuilder) -> Result<Value, HostError> {
-    let resp = req.send().await.map_err(|e| transport_error(what, e))?;
-    let status = resp.status();
-    let body = resp.bytes().await.map_err(|e| transport_error(what, e))?;
-    if !status.is_success() {
-        return Err(status_error(what, status, &body));
-    }
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(Value::Null);
-    }
-    serde_json::from_slice(&body)
-        .map_err(|e| HostError::failed(format!("{what}: response is not JSON ({e}): {}", excerpt(&body))))
 }
 
 /// Put the top-level scalars of `input` in the query string of `url`. Arrays of

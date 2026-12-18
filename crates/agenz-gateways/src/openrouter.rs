@@ -5,7 +5,7 @@
 //! | key | | |
 //! |---|---|---|
 //! | `api_key` | required | `Authorization: Bearer …` |
-//! | `base_url` | default `https://openrouter.ai/api/v1` | |
+//! | `url` | default `https://openrouter.ai/api/v1` | |
 //! | `app_url` | optional | `HTTP-Referer` attribution header |
 //! | `app_title` | optional | `X-OpenRouter-Title` attribution header |
 //! | `app_categories` | optional | string or list, `X-OpenRouter-Categories` |
@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use agenz_model::{AdapterKind, Caps, ChatRequest, ChatResponse, GatewayDecl, GatewayError, Value};
+use agenz_model::{Caps, ChatRequest, ChatResponse, GatewayDecl, GatewayError, GatewayKind, Value};
 use agenz_ports::{Cx, LlmAdapter, TokenSink};
 use async_trait::async_trait;
 use reqwest::header::{AUTHORIZATION, HeaderMap};
@@ -70,16 +70,16 @@ impl OpenRouterAdapter {
     pub fn from_decl(decl: &GatewayDecl) -> Result<Self, GatewayError> {
         let conf = Conf::new(decl);
         let mut known = WIRE_KEYS.to_vec();
-        known.extend(["base_url", "headers"]);
+        known.extend(["url", "headers"]);
         conf.warn_unknown(&known);
-        conf.req_str("api_key")?;
-        let base_url = conf.base_url("base_url", Some(DEFAULT_BASE_URL))?;
+        conf.req_str_or("api_key", Some("OPENROUTER_API_KEY"))?;
+        let base_url = conf.base_url("url", Some(DEFAULT_BASE_URL))?;
         let mut headers = HeaderMap::new();
         conf.headers("headers", &mut headers)?;
         let opts = openrouter_headers(&conf, &mut headers)?;
         let inner = OpenAiCompatAdapter::new(
-            AdapterKind::Openrouter,
-            Some(AdapterKind::Openrouter),
+            GatewayKind::Openrouter,
+            Some(GatewayKind::Openrouter),
             headers,
             format!("{base_url}/chat/completions"),
             opts,
@@ -131,7 +131,7 @@ fn parse_models(v: &Value) -> Result<HashMap<String, Caps>, GatewayError> {
 #[async_trait]
 impl LlmAdapter for OpenRouterAdapter {
     fn kind(&self) -> &str {
-        AdapterKind::Openrouter.as_str()
+        GatewayKind::Openrouter.as_str()
     }
 
     fn caps(&self, model: &str) -> Option<Caps> {

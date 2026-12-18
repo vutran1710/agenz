@@ -2,7 +2,7 @@ mod common;
 
 use agenz_gateways::{OpenRouterAdapter, build_adapter};
 use agenz_model::{
-    AdapterKind, Caps, ChatRequest, Finish, GatewayError, Message, Part, ResponseFormat, ToolSpec, Usage, Value, json,
+    Caps, ChatRequest, Finish, GatewayError, GatewayKind, Message, Part, ResponseFormat, ToolSpec, Usage, Value, json,
 };
 use agenz_ports::LlmAdapter;
 use common::*;
@@ -11,14 +11,14 @@ use rstest::rstest;
 fn config(mock: &Mock) -> Value {
     json!({
         "api_key": "sk-or-v1-test",
-        "base_url": format!("{}/api/v1", mock.url),
+        "url": format!("{}/api/v1", mock.url),
         "app_url": "https://example.com/app",
         "app_title": "Agenz Tests",
     })
 }
 
 fn adapter(mock: &Mock) -> std::sync::Arc<dyn LlmAdapter> {
-    build_adapter(&decl(AdapterKind::Openrouter, config(mock))).unwrap()
+    build_adapter(&decl(GatewayKind::Openrouter, config(mock))).unwrap()
 }
 
 fn completion(message: Value, finish: &str) -> Value {
@@ -217,7 +217,7 @@ async fn errors_inside_ok_responses(#[case] response: Canned, #[case] stream: bo
 #[tokio::test]
 async fn model_caps_from_models_endpoint() {
     let mock = Mock::start().await;
-    let a = OpenRouterAdapter::from_decl(&decl(AdapterKind::Openrouter, config(&mock))).unwrap();
+    let a = OpenRouterAdapter::from_decl(&decl(GatewayKind::Openrouter, config(&mock))).unwrap();
     assert_eq!(a.caps("acme/smart-1"), None);
     mock.respond(Canned::json(
         200,
@@ -249,8 +249,8 @@ async fn model_caps_from_models_endpoint() {
 
 #[tokio::test]
 async fn api_key_is_required() {
-    let e = build_adapter(&decl(AdapterKind::Openrouter, json!({"app_title": "x"}))).err().unwrap();
-    assert!(e.to_string().contains("api_key"), "{e}");
+    let e = build_adapter(&decl(GatewayKind::Openrouter, json!({"app_title": "x"}))).err().unwrap();
+    assert!(e.to_string().contains("api_key") && e.to_string().contains("OPENROUTER_API_KEY"), "{e}");
 }
 
 fn openrouter_error(_kind: &str, message: &str, status: u16) -> Value {

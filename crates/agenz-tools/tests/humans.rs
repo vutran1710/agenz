@@ -1,14 +1,15 @@
-//! Asking people over HTTP: POST the question, wait for the answer in the response,
-//! retry delivery when it fails.
+//! Asking people over HTTP: POST the question; the response answers, or the receiver
+//! answers later through `resume`; delivery is retried when it fails.
+
+mod common;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agenz_model::program::SelectMode;
-use agenz_model::{AskId, AskRequest, Channel, HostError, HumanDecl, RunId, StepId, Value, json};
+use agenz_model::{AskRequest, Channel, HostError, PersonDecl, RunId, StepId, Value, json};
 use agenz_ports::{Cx, HumanChannel, HumanReply};
-use agenz_tools::{HTTP_OPTIONS, HttpHumans};
+use agenz_tools::{HTTP_OPTIONS, HttpChannel, PauseChannel, REQUEST_OPTIONS};
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
@@ -22,8 +23,10 @@ use rstest::rstest;
 enum Reply {
     Answer(Value),
     Status(u16),
-    /// 200 with a body that carries no `answer`.
-    NoAnswer,
+    /// 200 with a body that carries no `answer`: the receiver took the question.
+    Accepted,
+    /// 202 without a body.
+    Empty,
     /// Hold the request longer than any attempt may take.
     Hang,
 }
@@ -55,7 +58,8 @@ async fn receive(
     match reply {
         Reply::Answer(v) => Json(json!({ "answer": v })).into_response(),
         Reply::Status(s) => StatusCode::from_u16(s).unwrap().into_response(),
-        Reply::NoAnswer => Json(json!({ "queued": true })).into_response(),
+        Reply::Accepted => Json(json!({ "queued": true })).into_response(),
+        Reply::Empty => StatusCode::ACCEPTED.into_response(),
         Reply::Hang => {
             tokio::time::sleep(Duration::from_secs(30)).await;
             StatusCode::OK.into_response()
@@ -77,12 +81,16 @@ async fn receiver(script: Vec<Reply>) -> (Shared, String) {
 }
 
 /// A person whose `http` channel has `config`.
-fn person(name: &str, config: Value) -> HumanDecl {
-    HumanDecl { name: name.into(), channel: Some(Channel { kind: "http".into(), config_src: config.clone(), config }) }
+fn person(name: &str, config: Value) -> PersonDecl {
+    PersonDecl {
+        name: name.into(),
+        channel: Channel { kind: "http".into(), config_src: config.clone(), config },
+        implicit: false,
+    }
 }
 
 /// `admin` reached at `url`, with a fixed backoff and an `X-Token` header.
-fn human(url: &str, attempts: u32, timeout_ms: u64) -> HumanDecl {
+fn human(url: &str, attempts: u32, timeout_ms: u64) -> PersonDecl {
     person(
         "admin",
         json!({
@@ -94,29 +102,14 @@ fn human(url: &str, attempts: u32, timeout_ms: u64) -> HumanDecl {
     )
 }
 
-async fn put(who: &HumanDecl, c: &Cx) -> Result<HumanReply, HostError> {
-    let h = HttpHumans::new().unwrap();
+async fn put(who: &PersonDecl, c: &Cx) -> Result<HumanReply, HostError> {
+    let h = HttpChannel::new().unwrap();
     h.check(who).unwrap();
-    h.ask(who, &ask("admin", c.run_id), c).await
+    h.ask(who, &ask(c.run_id), c).await
 }
 
-fn ask(to: &str, run_id: RunId) -> AskRequest {
-    AskRequest {
-        ask_id: AskId::new("decide.on.ask"),
-        key: "decide.on.ask".into(),
-        run_id,
-        step: StepId::new("decide"),
-        branch: None,
-        to: to.into(),
-        question: "Refund 40 USD for order A-1?".into(),
-        choices: vec![],
-        select: SelectMode::One,
-        min: 0,
-        max: None,
-        custom: true,
-        answer_schema: json!({ "type": "string" }),
-        deadline_ms: None,
-    }
+fn ask(run_id: RunId) -> AskRequest {
+    common::ask("admin", run_id)
 }
 
 fn cx() -> Cx {
@@ -131,7 +124,7 @@ fn header(h: &HeaderMap, name: &str) -> Value {
 async fn posts_the_question_and_returns_the_answer() {
     let (seen, url) = receiver(vec![Reply::Answer(json!("Approve"))]).await;
     let c = cx();
-    let req = ask("admin", c.run_id);
+    let req = ask(c.run_id);
     assert_eq!(put(&human(&url, 3, 2000), &c).await.unwrap(), HumanReply::Answer(json!("Approve")));
     let seen = seen.lock().unwrap();
     assert_eq!(seen.seen.len(), 1);
@@ -141,7 +134,27 @@ async fn posts_the_question_and_returns_the_answer() {
     assert_eq!(header(headers, "x-token"), json!("t"));
     assert_eq!(header(headers, "content-type"), json!("application/json"));
     assert_eq!(header(headers, "x-agenz-run-id"), json!(c.run_id.to_string()));
-    assert_eq!(header(headers, "idempotency-key"), json!(format!("{}/decide.on.ask", c.run_id)));
+    assert_eq!(header(headers, "idempotency-key"), json!(format!("{}/decide", c.run_id)));
+}
+
+/// Any other 2xx: the receiver took the question and answers later through `resume`.
+#[rstest]
+#[case::json_without_answer(Reply::Accepted)]
+#[case::no_body(Reply::Empty)]
+#[tokio::test]
+async fn other_successes_defer(#[case] reply: Reply) {
+    let (seen, url) = receiver(vec![reply]).await;
+    assert_eq!(put(&human(&url, 3, 2000), &cx()).await.unwrap(), HumanReply::Defer);
+    assert_eq!(seen.lock().unwrap().seen.len(), 1);
+}
+
+#[tokio::test]
+async fn pause_always_defers() {
+    let c = cx();
+    let who = person("anyone", Value::Null);
+    assert_eq!(PauseChannel.ask(&who, &ask(c.run_id), &c).await.unwrap(), HumanReply::Defer);
+    assert_eq!(PauseChannel.kind(), "pause");
+    assert!(PauseChannel.check(&who).is_ok());
 }
 
 /// Failed deliveries are retried, with the same idempotency key, until one is answered.
@@ -167,7 +180,6 @@ async fn retries_until_answered(#[case] script: Vec<Reply>, #[case] posts: usize
 #[case::retries_exhausted(Reply::Status(503), 3, "HTTP 503")]
 #[case::client_error_is_not_retried(Reply::Status(400), 1, "HTTP 400")]
 #[case::unauthorized_is_not_retried(Reply::Status(401), 1, "HTTP 401")]
-#[case::success_without_answer(Reply::NoAnswer, 1, "{\"answer\": ...}")]
 #[case::every_attempt_timed_out(Reply::Hang, 3, "timed out")]
 #[tokio::test]
 async fn gives_up(#[case] reply: Reply, #[case] posts: usize, #[case] error: &str) {
@@ -291,7 +303,7 @@ async fn redirects(#[case] extras: Value, #[case] want: Result<HumanReply, Strin
 fn valid_extras(#[case] extras: Value) {
     let mut config = json!({ "url": "https://x.example/asks" });
     config.as_object_mut().unwrap().extend(extras.as_object().unwrap().clone());
-    HttpHumans::new().unwrap().check(&person("admin", config)).unwrap();
+    HttpChannel::new().unwrap().check(&person("admin", config)).unwrap();
 }
 
 /// The channel checks the extras when the agent is built and reports every problem.
@@ -301,7 +313,7 @@ fn valid_extras(#[case] extras: Value) {
 #[case::bad_url(json!({"url": "not a url"}), "invalid url")]
 #[case::bad_scheme(json!({"url": "ftp://x/asks"}), "ftp")]
 #[case::unknown_option(json!({"url": "http://x/asks", "heders": {}}), "unknown option `heders`")]
-#[case::body_option(json!({"url": "http://x/asks", "json": {}}), "`json` is not taken: the request body is always the question")]
+#[case::body_option(json!({"url": "http://x/asks", "json": {}}), "`json` is not taken: the request body is always the input")]
 #[case::bad_method(json!({"url": "http://x/asks", "method": "PO ST"}), "not an HTTP method")]
 #[case::bad_header_name(json!({"url": "http://x/asks", "headers": {"bad header": "v"}}), "bad header")]
 #[case::nested_header_value(json!({"url": "http://x/asks", "headers": {"a": {"b": 1}}}), "`headers.a`")]
@@ -317,13 +329,26 @@ fn valid_extras(#[case] extras: Value) {
 #[case::bad_proxy_scheme(json!({"url": "http://x/asks", "proxies": {"ftp": "http://p:1"}}), "`proxies.ftp`")]
 #[case::every_problem(json!({"timeout": "soon", "nope": 1}), "unknown option `nope`")]
 fn invalid_extras_are_reported(#[case] config: Value, #[case] needle: &str) {
-    let err = HttpHumans::new().unwrap().check(&person("admin", config)).unwrap_err();
-    assert!(err.starts_with("humans.admin.http: "), "{err}");
+    let err = HttpChannel::new().unwrap().check(&person("admin", config)).unwrap_err();
+    // Reported at `ask.admin.http` by the caller: the message does not say where.
+    assert!(!err.contains("admin"), "{err}");
     assert!(err.contains(needle), "{err}");
+}
+
+/// A person on another channel is not the `http` channel's.
+#[test]
+fn other_kinds_are_refused() {
+    let mut p = person("admin", json!("http://x/asks"));
+    p.channel.kind = "slack".into();
+    let err = HttpChannel::new().unwrap().check(&p).unwrap_err();
+    assert!(err.contains("slack"), "{err}");
 }
 
 #[test]
 fn the_extras_are_the_documented_ones() {
+    let mut request_and_retry = REQUEST_OPTIONS.to_vec();
+    request_and_retry.push("retry");
+    assert_eq!(HTTP_OPTIONS, request_and_retry.as_slice());
     assert_eq!(
         HTTP_OPTIONS,
         [

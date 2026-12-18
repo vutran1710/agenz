@@ -2,7 +2,7 @@ mod common;
 
 use agenz_gateways::build_adapter;
 use agenz_model::{
-    AdapterKind, Caps, ChatRequest, Finish, GatewayError, Message, Part, ResponseFormat, Role, ToolSpec, Usage, Value,
+    Caps, ChatRequest, Finish, GatewayError, GatewayKind, Message, Part, ResponseFormat, Role, ToolSpec, Usage, Value,
     json,
 };
 use agenz_ports::LlmAdapter;
@@ -10,9 +10,9 @@ use common::*;
 use rstest::rstest;
 
 fn adapter_with(mock: &Mock, extra: Value) -> std::sync::Arc<dyn LlmAdapter> {
-    let mut config = json!({"api_key": "sk-ant-test", "base_url": mock.url});
+    let mut config = json!({"api_key": "sk-ant-test", "url": mock.url});
     config.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    build_adapter(&decl(AdapterKind::Anthropic, config)).unwrap()
+    build_adapter(&decl(GatewayKind::Anthropic, config)).unwrap()
 }
 
 fn adapter(mock: &Mock) -> std::sync::Arc<dyn LlmAdapter> {
@@ -294,8 +294,8 @@ async fn stream_breaks_off(#[case] last: Option<Value>, #[case] expected: Expect
 
 #[tokio::test]
 async fn api_key_is_required() {
-    let e = build_adapter(&decl(AdapterKind::Anthropic, json!({}))).err().unwrap();
-    assert!(matches!(&e, GatewayError::Config(m) if m.contains("api_key")), "{e}");
+    let e = build_adapter(&decl(GatewayKind::Anthropic, json!({}))).err().unwrap();
+    assert!(matches!(&e, GatewayError::Config(m) if m.contains("api_key") && m.contains("ANTHROPIC_API_KEY")), "{e}");
 }
 
 error_battery_tests!(errors_cancellation_and_deadlines, |mock: &Mock| {

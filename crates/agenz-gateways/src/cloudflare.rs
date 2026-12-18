@@ -1,5 +1,5 @@
-//! `cloudflare_ai_gateway`: routes to an upstream provider through Cloudflare AI Gateway's
-//! provider-native endpoints, `{base_url}/{account_id}/{gateway_id}/{provider}/{path}`.
+//! `cloudflare`: routes to an upstream provider through Cloudflare AI Gateway's
+//! provider-native endpoints, `{url}/{account_id}/{gateway_id}/{provider}/{path}`.
 //!
 //! Config:
 //!
@@ -9,7 +9,7 @@
 //! | `provider` | required | `anthropic` (Messages API), `openai`, `openrouter`, or any other provider with an OpenAI-compatible endpoint (`compat` is the Unified API: models named `provider/model`) |
 //! | `api_key` | optional | the provider key, in the provider's own header (`x-api-key` for Anthropic, Bearer otherwise); omit it to use a key stored in the gateway (BYOK) or Unified Billing |
 //! | `gateway_token` | optional | `cf-aig-authorization: Bearer …` for authenticated gateways |
-//! | `base_url` | default `https://gateway.ai.cloudflare.com/v1` | |
+//! | `url` | default `https://gateway.ai.cloudflare.com/v1` | |
 //! | `path` | optional | endpoint path after the provider; defaults: `anthropic` → `v1/messages`, every other provider → `chat/completions` |
 //! | `cache_ttl` | optional | seconds, `cf-aig-cache-ttl` |
 //! | `skip_cache` | optional | bool, `cf-aig-skip-cache` |
@@ -30,7 +30,7 @@
 
 use std::sync::Arc;
 
-use agenz_model::{AdapterKind, GatewayDecl, GatewayError, Value};
+use agenz_model::{GatewayDecl, GatewayError, GatewayKind, Value};
 use agenz_ports::LlmAdapter;
 use reqwest::header::{AUTHORIZATION, HeaderMap};
 
@@ -46,7 +46,7 @@ const KEYS: &[&str] = &[
     "gateway_id",
     "provider",
     "gateway_token",
-    "base_url",
+    "url",
     "path",
     "cache_ttl",
     "skip_cache",
@@ -59,7 +59,7 @@ const KEYS: &[&str] = &[
     "stream_usage",
 ];
 
-/// Build the adapter for a `cloudflare_ai_gateway` declaration.
+/// Build the adapter for a `cloudflare` gateway declaration.
 pub fn build(decl: &GatewayDecl) -> Result<Arc<dyn LlmAdapter>, GatewayError> {
     let conf = Conf::new(decl);
     let mut known = KEYS.to_vec();
@@ -70,7 +70,7 @@ pub fn build(decl: &GatewayDecl) -> Result<Arc<dyn LlmAdapter>, GatewayError> {
     let account = path_segment(&conf, "account_id")?;
     let gateway = path_segment(&conf, "gateway_id")?;
     let provider = path_segment(&conf, "provider")?.to_ascii_lowercase();
-    let base = conf.base_url("base_url", Some(DEFAULT_BASE_URL))?;
+    let base = conf.base_url("url", Some(DEFAULT_BASE_URL))?;
     let path = match conf.str("path")? {
         Some(p) => p.trim_matches('/').to_string(),
         None if provider == "anthropic" => "v1/messages".to_string(),
@@ -82,15 +82,15 @@ pub fn build(decl: &GatewayDecl) -> Result<Arc<dyn LlmAdapter>, GatewayError> {
     conf.headers("headers", &mut headers)?;
     gateway_headers(&conf, &mut headers)?;
 
-    let kind = AdapterKind::CloudflareAiGateway;
+    let kind = GatewayKind::Cloudflare;
     Ok(match provider.as_str() {
         "anthropic" => {
             let opts = anthropic::anthropic_headers(&conf, &mut headers)?;
-            Arc::new(AnthropicAdapter::new(kind, Some(AdapterKind::Anthropic), headers, url, opts)?)
+            Arc::new(AnthropicAdapter::new(kind, Some(GatewayKind::Anthropic), headers, url, opts)?)
         }
         "openrouter" => {
             let opts = openrouter::openrouter_headers(&conf, &mut headers)?;
-            Arc::new(OpenAiCompatAdapter::new(kind, Some(AdapterKind::Openrouter), headers, url, opts)?)
+            Arc::new(OpenAiCompatAdapter::new(kind, Some(GatewayKind::Openrouter), headers, url, opts)?)
         }
         other => {
             if let Some(key) = conf.str("api_key")? {
@@ -102,8 +102,8 @@ pub fn build(decl: &GatewayDecl) -> Result<Arc<dyn LlmAdapter>, GatewayError> {
                 require_parameters: false,
             };
             let caps_kind = match other {
-                "openai" => Some(AdapterKind::OpenaiCompatible),
-                "compat" => Some(AdapterKind::CloudflareAiGateway),
+                "openai" => Some(GatewayKind::Openai),
+                "compat" => Some(GatewayKind::Cloudflare),
                 _ => None,
             };
             Arc::new(OpenAiCompatAdapter::new(kind, caps_kind, headers, url, opts)?)
