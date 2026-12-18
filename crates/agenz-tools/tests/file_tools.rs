@@ -143,6 +143,23 @@ async fn command_tools(
     }
 }
 
+/// The `PATH` a program gets: the agent environment's when it sets one, else the
+/// process's, so a program named bare is found even when an app passes only its own
+/// variables (`env: { KEY: ... }`).
+#[cfg(unix)]
+#[rstest]
+#[case::agent_env_sets_path(Some("/agenz-test-path:/bin:/usr/bin"), Some("/agenz-test-path:/bin:/usr/bin"))]
+#[case::agent_env_has_no_path(None, None)]
+#[tokio::test]
+async fn path_for_programs(#[case] agent_path: Option<&'static str>, #[case] want: Option<&str>) {
+    let dir = command_folder("");
+    let env: EnvLookup = Arc::new(move |k| if k == "PATH" { agent_path.map(String::from) } else { None });
+    let decl = tool("t", ToolRunner::Command, json!({"command": ["sh", "-c", "printf %s \"$PATH\""]}));
+    let t = FileTools::from_tools(&[decl], &dir, FileToolsOptions { allow_commands: true, env: Some(env) }).unwrap();
+    let want = want.map_or_else(|| std::env::var("PATH").unwrap(), String::from);
+    assert_eq!(t.call("t", Value::Null, &cx()).await.unwrap(), json!(want));
+}
+
 /// Whether process `pid` still runs (a zombie does not).
 #[cfg(unix)]
 fn running(pid: &str) -> bool {

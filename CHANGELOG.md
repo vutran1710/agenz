@@ -5,6 +5,11 @@ the Python package, the npm packages and the Rust crates share one version.
 
 ## Unreleased
 
+- `command` tools find programs by name again when the app passes its own `env`
+  (`agent(path, { env: { KEY: ... } })`): a program gets the process's `PATH` when the
+  agent's environment has none. Before, `command: [node, ...]` failed with "cannot
+  start `node`".
+
 ## 0.1.0
 
 The first release of Agenz v1, as specified in

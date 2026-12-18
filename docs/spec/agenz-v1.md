@@ -484,7 +484,7 @@ tools:
   send_email: {}                    # provided by the app
 ```
 | Runs by | Behavior |
-| `command` | Starts the program with no shell. The input goes in as JSON on stdin; stdout is the result (JSON when it parses, otherwise text). A non-zero exit is a tool error with stderr as the message. Only listed `env` variables are passed. |
+| `command` | Starts the program with no shell. The input goes in as JSON on stdin; stdout is the result (JSON when it parses, otherwise text). A non-zero exit is a tool error with stderr as the message. Only listed `env` variables are passed, plus `PATH` (the agent environment's, else the process's), so programs are found by name. |
 | `http` | Sends the input as a JSON body (default `POST`). A 2xx response body is the result; anything else is a tool error. |
 | `mcp` | Calls a tool on an MCP server, over HTTP or started locally with `command`. |
 | nothing (`{}`) | The app provides it. |

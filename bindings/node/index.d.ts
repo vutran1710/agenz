@@ -409,7 +409,10 @@ export interface Channel {
 export interface AgentOptions {
   /** Checkpoint store URI: `memory`, `sqlite:///abs/path.db`, `sqlite://rel/path.db`, `sqlite::memory:`. Default: the file's `checkpoints` block. */
   checkpoints?: string;
-  /** Environment for `$env.X`. When given, only these variables are visible; default: the process environment. */
+  /**
+   * Environment for `$env.X`. When given, only these variables are visible; default: the
+   * process environment. `command` tools still get the process's `PATH` when this has none.
+   */
   env?: Record<string, string>;
   /** How often `wait` polls the store (default 500 ms). */
   pollIntervalMs?: number;

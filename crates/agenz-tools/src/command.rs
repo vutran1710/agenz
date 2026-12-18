@@ -3,7 +3,8 @@
 //! A program is started with no shell, from an argv list. Paths are relative to the
 //! agent's folder: the program when it has a `/` in it (a bare name is looked up on
 //! `PATH`), and `cwd` (default: the folder itself). The environment is cleared; the
-//! program gets `PATH` and the variables listed in `env`, nothing else.
+//! program gets `PATH` and the variables listed in `env`, nothing else. `PATH` is the
+//! agent environment's, or the process's when that has none.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -24,7 +25,9 @@ pub(crate) fn process_env() -> EnvLookup {
 
 /// Variables every program gets, besides the listed ones: `PATH`, so programs are found
 /// by name and `#!/usr/bin/env` scripts run (and on Windows `SYSTEMROOT`, without which
-/// many programs cannot start).
+/// many programs cannot start). They say how programs start, not how the agent is
+/// configured: when the agent's environment does not set one (an app passed only its
+/// own variables), the process's value is used.
 pub const ALWAYS_PASSED: &[&str] = if cfg!(windows) { &["PATH", "SYSTEMROOT"] } else { &["PATH"] };
 
 /// The most a `command` tool may print on stdout.
@@ -132,8 +135,10 @@ impl CommandSpec {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        for name in ALWAYS_PASSED.iter().copied().chain(self.env.iter().map(String::as_str)) {
-            match env(name) {
+        let always = ALWAYS_PASSED.iter().map(|&name| (name, env(name).or_else(|| std::env::var(name).ok())));
+        let listed = self.env.iter().map(|name| (name.as_str(), env(name)));
+        for (name, value) in always.chain(listed) {
+            match value {
                 Some(v) => {
                     c.env(name, v);
                 }

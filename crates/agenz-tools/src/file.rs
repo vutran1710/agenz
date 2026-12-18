@@ -62,7 +62,8 @@ struct FileTool {
 /// * `command: [program, args...]`: started with no shell, in `cwd` (default the agent's
 ///   folder; relative to it). A program path with a `/` is relative to the agent's
 ///   folder; a bare name is looked up on `PATH`. The environment is cleared: the program
-///   gets `PATH` and the variables listed in `env`, nothing else. The input goes in as
+///   gets `PATH` (the agent environment's, else the process's) and the variables listed
+///   in `env`, nothing else. The input goes in as
 ///   JSON on stdin; stdout is the result (JSON when it parses, else the text without its
 ///   final newline; nothing is `null`). A non-zero exit is a tool error with the end of
 ///   stderr. On timeout or cancellation the program is killed.
