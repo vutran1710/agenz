@@ -5,8 +5,8 @@
 //!   machine.
 //!
 //! Both implement [`CheckpointStore`] with compare-and-set on the checkpoint version.
-//! [`open_uri`] builds a store from a `checkpoints` URI (`memory`, `sqlite:///abs.db`,
-//! `sqlite://rel.db`, `sqlite::memory:`).
+//! [`open_uri`] builds a store from a `checkpoints` URI (`memory`, `sqlite`,
+//! `sqlite:///abs.db`, `sqlite://rel.db`, `sqlite::memory:`).
 
 mod memory;
 mod sqlite;
@@ -19,11 +19,15 @@ use agenz_ports::CheckpointStore;
 pub use memory::MemoryStore;
 pub use sqlite::SqliteStore;
 
+/// The sqlite file used when none is named: `agenz.db` in the working directory.
+pub const DEFAULT_SQLITE_FILE: &str = "agenz.db";
+
 /// Open a store from a `checkpoints` URI.
 ///
 /// | URI | Store |
 /// |---|---|
 /// | `memory`, `memory://` | [`MemoryStore`] |
+/// | `sqlite`, `sqlite://` | [`SqliteStore`] on [`DEFAULT_SQLITE_FILE`], created if missing |
 /// | `sqlite:///abs/path.db` | [`SqliteStore`] on `/abs/path.db` |
 /// | `sqlite://rel/path.db` | [`SqliteStore`] on `rel/path.db` (relative to the working directory) |
 /// | `sqlite::memory:` | [`SqliteStore`] in memory (tests) |
@@ -32,16 +36,17 @@ pub fn open_uri(uri: &str) -> Result<Arc<dyn CheckpointStore>, StoreError> {
     match uri {
         "memory" | "memory://" => return Ok(Arc::new(MemoryStore::new())),
         "sqlite::memory:" | "sqlite://:memory:" => return Ok(Arc::new(SqliteStore::open_in_memory()?)),
+        "sqlite" | "sqlite:" | "sqlite://" => return Ok(Arc::new(SqliteStore::open(DEFAULT_SQLITE_FILE)?)),
         _ => {}
     }
     if let Some(path) = uri.strip_prefix("sqlite://") {
-        if path.is_empty() || path == "/" {
+        if path == "/" {
             return Err(StoreError::Io(format!("checkpoint store URI `{uri}` has no file path")));
         }
         return Ok(Arc::new(SqliteStore::open(path)?));
     }
     Err(StoreError::Io(format!(
-        "unknown checkpoint store URI `{uri}`: expected `memory`, `sqlite:///abs/path.db`, `sqlite://rel/path.db` or `sqlite::memory:`"
+        "unknown checkpoint store URI `{uri}`: expected `memory`, `sqlite`, `sqlite:///abs/path.db`, `sqlite://rel/path.db` or `sqlite::memory:`"
     )))
 }
 

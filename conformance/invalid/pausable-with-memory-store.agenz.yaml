@@ -12,7 +12,6 @@ outputs:
   shipped: bool
 checkpoints:
   store: memory
-human_hook: review_queue
 entry: confirm
 steps:
   confirm:

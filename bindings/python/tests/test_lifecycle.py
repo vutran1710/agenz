@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 import agenz
-from agenz import Defer, RunNotFoundError
+from agenz import RunNotFoundError
 
 from .agents import CUSTOM, REFUND, SLOW, SLOW_TIMEOUT, TOOLS
 from .conftest import variant
@@ -118,7 +118,6 @@ async def test_cancel_a_paused_run(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
         tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r"}},
-        hooks={"desk": lambda r: Defer()},
     )
     r = await a.run(order_id="o", amount=1)
     assert r.status == "paused"
@@ -162,7 +161,6 @@ async def test_stream_tool_events_and_pauses(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
         tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
-        hooks={"desk": lambda r: Defer()},
     )
     events = [e async for e in a.stream(order_id="o", amount=3)]
     types = [e["type"] for e in events]
@@ -186,7 +184,6 @@ async def test_stream_resume_with_a_bad_answer_raises(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
         tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
-        hooks={"desk": lambda r: Defer()},
     )
     r = await a.run(order_id="o", amount=3)
     with pytest.raises(agenz.InvalidAnswerError):
@@ -217,7 +214,6 @@ def test_resume_sync(write) -> None:
     a = agenz.agent(
         write("refund", REFUND),
         tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
-        hooks={"desk": lambda r: Defer()},
     )
     r = a.run_sync(order_id="o", amount=2)
     assert r.status == "paused"
@@ -233,7 +229,6 @@ def _refund(write, checkpoints: Any) -> agenz.Agent:
         write("refund", REFUND),
         checkpoints=checkpoints,
         tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r1"}},
-        hooks={"desk": lambda r: Defer()},
     )
 
 

@@ -19,7 +19,6 @@ state:
 checkpoints:
   store: memory
   retention: 1d
-human_hook: mock
 requires:
   tools:
     issue_refund:

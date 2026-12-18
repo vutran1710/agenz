@@ -23,7 +23,7 @@ Agenz is an in-process agent runtime: one Rust core executes agents declared in 
 | Term | Meaning |
 | Agent file | A YAML document with `kind: agent` |
 | Program | The validated, compiled form of an agent file |
-| Host | The application embedding Agenz; supplies tools, custom steps, human hooks |
+| Host | The application embedding Agenz; supplies tools and custom steps, and may answer for the people an agent asks |
 | Run | One execution of a program, identified by a `RunId` (UUID v7) |
 | Checkpoint | Serialized run state sufficient to resume in another process |
 ## File format
@@ -44,8 +44,9 @@ gateways: { ... }
 models: { ... }
 
 limits: { ... }
-checkpoints: { ... }       # optional; host may override
-human_hook: review_queue   # default hook for ask(); optional
+checkpoints: { ... }       # optional; memory by default; host may override
+prompts: ./prompts         # optional; <step>.md files instead of inline prompts
+humans: { ... }            # people asked by name with ask:<name>(...); optional
 
 requires:
   tools: { ... }           # tool contracts the host must satisfy
@@ -173,6 +174,24 @@ answer:
 ```
 - With `response`, the adapter must report `json_schema` capability; the reply is parsed and type-checked against `response`.
 - Without `response`, the output is the final assistant text, typed `string`.
+#### Prompt files
+Long prompts can live next to the agent instead of inside it:
+```yaml
+prompts: ./prompts          # relative to this file
+steps:
+  answer: { type: llm, model: smart, output: $answer, next: critique }   # prompts/answer.md
+```
+```
+prompts/
+  answer.md                 # the prompt of step `answer`
+  answer.system.md          # its system prompt (optional)
+  critique.md
+```
+- `<step>.md` is the `prompt` of the `llm` step with that id, and `<step>.system.md` its `system`. Step ids are unique, so files never collide between steps.
+- A step takes each of `prompt` and `system` either inline or from its file, never both (`PromptConflict`). Steps may mix: an inline `prompt` with a `system` file is fine.
+- The files are templates like inline prompts, type-checked when the agent loads; an error names the file. Their text is part of the agent's digest, so editing a prompt is a new agent version.
+- A `.md` file that matches no `llm` step is reported (`UnusedPromptFile`, a warning). `README.md` is ignored, and so are files that do not end in `.md`.
+- Agents loaded from a string resolve `prompts:` against the working directory.
 - Tool calls inside an `llm` step run through the host and count toward the step’s `timeout`, not toward `max_steps`.
 #### `classify`
 ```yaml
@@ -296,11 +315,57 @@ summarize_docs:
 ### Counting
 Each step execution inside a branch counts toward `max_steps` and that step’s `loop` limit. Timeouts apply per step; the `parallel` or `map` step’s own `timeout` caps the whole group.
 ## Human input
-Asking a person is an expression, `ask(...)`, usable wherever a value is expected. The engine compiles each `ask` into an implicit pause point and delegates delivery to a host hook.
+Asking a person is an expression, `ask(...)`, usable wherever a value is expected. The engine compiles each `ask` into an implicit pause point.
+
+A plain `ask(...)` asks the run's **caller**: whoever started the run, or resumes it. It needs no setup: the run pauses, the question comes back to the caller with the paused result (and as an `ask_pending` event on a stream), and the caller answers with `resume`. Other people are declared under `humans:` and asked by name, `ask:<name>(...)`.
+### People
+```yaml
+humans:
+  admin:
+    http: https://ops.example.com/agenz/asks     # a URL is enough
+  finance:
+    http:                                         # or the URL plus extras
+      url: https://finance.example.com/asks
+      headers: { Authorization: "Bearer {{ $env.FIN_TOKEN }}" }
+      timeout: 30                                 # seconds, per attempt
+      retry: { attempts: 3, backoff: exponential }
+  oncall:
+    slack: { channel: "#ops", token: $env.SLACK_TOKEN }   # a channel plugin
+  moderator:                                      # no channel: answered in code, or the run pauses
+```
+- `humans.<name>` is an identifier; `caller` is reserved. A person has at most one channel: the single key under their name names its kind, and what follows is its config.
+- The config is the channel's own business: the file format only resolves `$env` in it (resolved values stay out of the digest, checkpoints and every API) and requires `http` to have a `url`. The channel checks the rest when the agent is created.
+- `http` is built in. Other kinds (`slack`, `telegram`, `whatsapp`, `email`, a ticket queue, ...) are channel plugins the host registers (`AgentBuilder::channel` in Rust). An agent that declares a kind nobody registered fails its registration check (`missing channels`), unless something else answers that person: a handler in code, mocked answers, or the CLI’s terminal.
+#### The `http` channel
+`http: <url>`, or `url` plus optional extras named like the keyword arguments of Python’s `requests`:
+| Extra | Default | Notes |
+| `method` | `POST` | The body is always the `AskRequest` as JSON (so `data`, `json` and `files` are not taken) |
+| `params` | none | Added to the URL’s query string |
+| `headers` | none | Values may use `$env` |
+| `cookies` | none | Sent as one `Cookie` header |
+| `auth` | none | `[user, password]`: basic auth; other schemes go in `headers` |
+| `timeout` | `5m` | One delivery attempt: seconds, a duration like `30s`, or `[connect, read]`; never past the ask’s own `timeout` |
+| `allow_redirects` | `true` | |
+| `verify` | `true` | `false`, or the path of a CA bundle |
+| `cert` | none | Client certificate: a PEM path, or `[cert, key]` paths |
+| `proxies` | none | `{ http: url, https: url, all: url }` |
+| `retry` | `{ attempts: 3, backoff: exponential }` | Agenz’s own: retries after the first attempt, as for models |
+
+The step waits for the answer in the response: a 2xx with `{"answer": <value>}`. A timed-out attempt, 408, 429, 5xx and connection errors are retried with backoff, each attempt carrying the same `Idempotency-Key: <run_id>/<ask key>` header; any other status, or a 2xx without `answer`, fails the step. When every attempt timed out, or the ask’s own `timeout` passed while waiting, the ask has timed out (below).
+#### Channel plugins
+A plugin implements `HumanChannel` (`agenz-ports`): `kind()` (the key it serves), `check(person)` (validate the config when the agent is created) and `ask(person, request, cx)`. It returns the answer, or delivers the question and returns `Defer` when the answer comes back later (a reply in a chat thread, a webhook), through `resume`.
+### Who answers
+An ask goes, in order, to:
+1. Code: a handler the host registers for that person, `ask("caller", fn)` for a plain `ask(...)` or `ask("admin", fn)` for `ask:admin(...)` (`@agent.ask("admin")` in Python). It returns an answer or `Defer`.
+2. The person’s channel, if declared.
+3. Nobody: the run pauses (`Defer`), and the pending request names who it is for (`to`).
+
+So with no host code at all, every ask to someone without a channel pauses the run.
 ### Syntax
 ```
 ask(question, choices, select: one|many, min: n, max: n,
-    custom: bool, via: hook, timeout: duration, default: value)
+    custom: bool, timeout: duration, default: value)
+ask:<name>(question, choices, ...)
 ```
 | Argument | Type | Default | Notes |
 | `question` | template string | required | Rendered with current state |
@@ -308,9 +373,10 @@ ask(question, choices, select: one|many, min: n, max: n,
 | `select` | `one` | `many` | `one` |  |
 | `min`, `max` | int | `0`, unbounded | Only with `select: many` |
 | `custom` | bool | `false` | Allows a free-text answer |
-| `via` | hook name | agent’s `human_hook` | Load error if neither is set |
 | `timeout` | duration | none | Wall time waiting for the person |
 | `default` | answer value | none | Used on timeout; otherwise `on_timeout` of the enclosing step |
+
+`<name>` must be declared under `humans:` (`UnknownHuman` otherwise), and is written right after the colon, with no space.
 ### Answer types
 | `select` | Answer type | Shape |
 | `one` | `One<T> = Picked(T) | Custom(string)` | Exactly one pick, or one custom answer |
@@ -320,7 +386,7 @@ Without `custom: true`, `One<T>` reduces to `T` and `Many<T>` to `set<T>`.
 ```yaml
 handle:
   type: match
-  on: ask("How to handle this refund?", RefundChoice, custom: true)
+  on: ask:admin("How to handle this refund?", RefundChoice, custom: true)
   cases:
     Approve: issue_refund
     Partial: issue_partial      # payload fields filled by the person
@@ -337,21 +403,22 @@ tag:
   type: tool
   tool: add_labels
   input:
-    labels: ask("Labels?", $suggested, select: many, min: 1, max: 3, custom: true)
+    labels: ask:moderator("Labels?", $suggested, select: many, min: 1, max: 3, custom: true)
 ```
 ### Semantics
 - Each `ask` gets a stable `AskId` from its position: `<step>.<field path>.ask`, for example `send.input.body.ask`.
-- When reached, the engine renders the question, builds an `AskRequest` (choices, select rules, answer JSON Schema, deadline) and calls the hook.
-- The hook returns an answer or `Defer`. An answer is validated and used immediately. `Defer` checkpoints the run and returns `RunStatus::Paused` with the pending request.
-- `resume(run_id, answers)` validates each answer: picks must come from the offered choices, counts must respect `min`/`max`, payload fields must type-check, and `custom` must be allowed.
+- When reached, the engine renders the question, builds an `AskRequest` (who it is `to`, choices, select rules, answer JSON Schema, deadline) and puts it to whoever answers it, as above.
+- An answer is validated and used immediately. `Defer` checkpoints the run and returns `RunStatus::Paused` with the pending request.
+- `resume(run_id, answers)` validates each answer: picks must come from the offered choices, counts must respect `min`/`max`, payload fields must type-check, and `custom` must be allowed. Any pending ask may be answered through `resume`, whoever it was for.
 - Waiting time does not count toward `limits.timeout.run` or the step timeout; it counts toward `limits.timeout.wall` and the ask’s own `timeout`.
 - An `ask` inside a `parallel` or `map` branch pauses only that branch. The join waits.
 - Sum-type variants with payload fields are presented as forms; unit variants as plain choices. The `answer_schema` lets hosts render either without knowing the agent.
-### Built-in hooks
-| Hook | Behavior |
-| `cli` | Prompts in the terminal; used by `agenz run` |
-| `mock` | Answers from the test file’s `answers:` map |
-| `defer` | Always defers; for hosts that only use `resume` |
+### Where asks are answered
+| Context | Behavior |
+| Embedded (Python, Node, Rust) | Handlers in code, then channels; otherwise the run pauses |
+| `agenz run` | Answers from `--mocks`, then channels, then a prompt in the terminal (also for a channel kind the CLI has no plugin for) |
+| `agenz test` | Answers from the test file’s `answers:` only; channels are never called |
+| `agenz serve` | Channels (`http`; a plugin kind refuses startup); otherwise the run pauses and the ask appears on REST, AG-UI and A2A |
 ## Limits and timeouts
 Every run, step and model attempt has an effective time limit; nothing can hang or loop forever.
 ```yaml
@@ -448,17 +515,17 @@ requires:
       output: { refund_id: string }
       side_effects: true
 ```
-Handlers (`custom` steps), human hooks (`via:`, `human_hook`) and custom adapters are collected from their uses; they need no separate declaration.
+Handlers (`custom` steps) and custom adapters are collected from their uses; they need no separate declaration. People are declared under `humans:`; answering for them is optional.
 ### The trait
 | Method | Called for | Returns |
 | `call_tool(name, input, cx)` | `tool` steps and tool calls inside `llm` | JSON matching the output contract |
 | `run_custom(handler, state_view, cx)` | `custom` steps | `StatePatch`: list of field writes |
-| `ask_human(hook, request, cx)` | `ask(...)` | `Answer(value)` or `Defer` |
+| `ask_human(request, cx)` | `ask(...)`, `ask:<name>(...)`; `request.to` names who is asked | `Answer(value)` or `Defer` |
 | `custom_llm(handler, request, cx)` | `adapter: custom` gateways | `ChatResponse` |
 ### Context Cx
 Every callback receives `run_id`, `step`, `deadline`, a cancellation token and trace context. Bindings map the token to the host’s idiom: `asyncio` task cancellation in Python, `AbortSignal` in TypeScript.
 ### Registration check
-Creating an agent (`agent("file.yaml")`) fails with a list of every missing tool, handler and hook. A registered tool whose declared Python or TypeScript signature conflicts with the contract fails too, where the binding can introspect it.
+Creating an agent (`agent("file.yaml")`) fails with a list of every missing tool, handler and custom adapter, every channel kind with no registered plugin (unless the person is answered in code), and every person the host answers for that the agent does not declare (a likely typo; `caller` is always allowed). A channel’s `check` rejecting a person’s config fails it too. A registered tool whose declared Python or TypeScript signature conflicts with the contract fails too, where the binding can introspect it.
 ### Validation of host results
 - Tool outputs are checked against the contract. A mismatch is `HostError::InvalidOutput` and fails the step.
 - `StatePatch` writes must name declared fields and type-check; each goes through its reducer.
@@ -470,13 +537,15 @@ A checkpoint holds everything needed to resume a run in another process. Two sto
 ### Configuration
 ```yaml
 checkpoints:
-  store: sqlite              # memory | sqlite | host
-  path: $env.AGENZ_DB      # sqlite only
+  store: sqlite              # memory (the default) | sqlite | host
+  path: $env.AGENZ_DB      # sqlite only; default agenz.db, created if missing
   retention: 30d             # delete completed runs after
 ```
-The host may override it: `agent("a.yaml", checkpoints="sqlite:///runs.db")` or `checkpoints=MyStore()`.
+- Without `checkpoints:`, runs are kept in memory. A paused run can be resumed by the same process, which is enough for a demo, a test or a single request handler.
+- `sqlite` without `path` uses `agenz.db` in the working directory (next to the config file for `agenz serve`). A missing file and its missing directories are created.
+- The host may override it: `agent("a.yaml", checkpoints="sqlite:///runs.db")`, `checkpoints="sqlite"` (that is, `agenz.db`) or `checkpoints=MyStore()`.
 ### When the engine saves
-- Before calling a hook for `ask(...)`, and again on `Defer`.
+- Before putting an `ask(...)` to anyone, and again on `Defer`.
 - After every step when the store is not `memory` (configurable later; always-on in v1).
 - On terminal status.
 ### Contents
@@ -503,7 +572,7 @@ Every binding exposes the same five operations on an agent: load, register, run,
 ```python
 from agenz import agent, Defer
 
-support = agent("support.agenz.yaml", checkpoints="sqlite:///runs.db")
+support = agent("support.agenz.yaml")      # runs in memory; checkpoints="sqlite" to share
 
 @support.tool("lookup_invoice")
 async def lookup_invoice(invoice_id: str) -> dict: ...
@@ -512,7 +581,7 @@ async def lookup_invoice(invoice_id: str) -> dict: ...
 async def load_customer(state) -> dict:      # field -> value writes
     return {"customer": await db.customer(state["customer_id"])}
 
-@support.human("review_queue")
+@support.ask("review_queue")                 # answers ask:review_queue(...)
 async def review(req):
     await queue.push(req.run_id, req.question, req.answer_schema)
     return Defer()
@@ -534,9 +603,9 @@ await support.cancel(run_id)
 ```ts
 import { agent, Defer } from "agenz";
 
-const support = await agent("support.agenz.yaml", { checkpoints: "sqlite:///runs.db" });
+const support = await agent("support.agenz.yaml");   // runs in memory; { checkpoints: "sqlite" } to share
 support.tool("lookup_invoice", async ({ invoice_id }) => ({ ... }));
-support.human("review_queue", async (req) => { await queue.push(req); return Defer; });
+support.ask("review_queue", async (req) => { await queue.push(req); return Defer; });
 
 const result = await support.run({ message: "refund order 123", customer_id: "c1" });
 for await (const ev of support.stream({ message: "..." })) { ... }
@@ -559,7 +628,7 @@ Ways to obtain it:
 | `await agent.resume(run_id, answers)` | The next `RunResult`, possibly `paused` again |
 | `await agent.get(run_id)` | The latest stored `RunResult`, from any process; `None` if unknown |
 | `await agent.wait(run_id, timeout=...)` | Blocks until the run reaches a terminal status, then returns its `RunResult` |
-- `get` and `wait` read from the checkpoint store, so a run started in one process can be collected in another after a webhook resumes it.
+- `get` and `wait` read from the checkpoint store, so a run started in one process can be collected in another after someone resumes it there.
 - `wait` polls the store in v1 (every 500 ms, configurable). Stores may implement `CheckpointStore::watch` to notify instead; `sqlite` does not in v1.
 - Terminal results are kept until `checkpoints.retention` expires; after that `get` returns `None`.
 ### Typed outputs
@@ -605,7 +674,6 @@ limits:
   max_queued_runs: 1024
 protocols: { rest: true, agui: true, a2a: true }
 tools: { ... }                          # see Tools in server mode
-human_hook: defer                       # default for served agents
 ```
 ### Native REST API
 | Method and path | Does |
@@ -654,7 +722,7 @@ handlers:
 ```
 - `http` tools POST the tool input as JSON and expect the output contract as JSON. Custom handlers receive the state view and return a `StatePatch`.
 - `mcp` tools call a tool on a remote MCP server over Streamable HTTP.
-- Human hooks default to `defer`: every `ask` pauses the run and appears on the REST, AG-UI and A2A surfaces. A `webhook` hook can also notify an external system.
+- People are declared in each agent file (`humans:`). An ask to someone with an `http` channel is posted there; every other ask pauses the run and appears on the REST, AG-UI and A2A surfaces, with `to` saying who it is for.
 - The server refuses to start if any served agent’s `requires` cannot be satisfied.
 ### Concurrency on Tokio
 - One multi-threaded Tokio runtime; worker threads default to the CPU count.
@@ -687,19 +755,21 @@ Loading runs every check below and reports all failures at once, each with a cod
 | `BranchReachesEnd` | error | Parallel branches and map bodies do not reach `end` |
 | `MissingCapability` | error | `response` needs `json_schema`; `tools` needs tool support |
 | `AskOptionsInvalid` | error | `min`/`max` only with `select: many`; `min` ≤ `max`; `default` is a valid answer |
-| `MissingHook` | error | Every `ask` has a `via` or the agent has `human_hook` |
+| `UnknownHuman` | error | Every `ask:<name>(...)` names a person declared under `humans:` |
+| `PromptConflict` | error | A step's `prompt` (or `system`) is inline or in its `prompts:` file, not both |
 | `OutputsMismatch` | error | Every `end` produces exactly the declared `outputs` |
 | `UnreachableStep` | warning | Every step is reachable from `entry` |
 | `WildcardHidesVariants` | warning | A `_` case covers variants that could be listed |
-| `PausableWithMemoryStore` | warning | Agent can defer but checkpoints are `memory` |
+| `PausableWithMemoryStore` | warning | The file pins `checkpoints.store: memory` and the agent can pause (no warning without a `checkpoints:` block: the host chooses the store) |
 | `UnknownModelCaps` | warning | Capabilities unknown for a model; assumed capable |
-Host registration (missing tools, handlers, hooks, custom adapters) is checked when the agent is created in the host, not by `agenz validate`, which cannot see the host.
+| `UnusedPromptFile` | warning | A `.md` file in the `prompts:` directory matches no `llm` step |
+Host registration (missing tools, handlers and custom adapters; answers for undeclared people) is checked when the agent is created in the host, not by `agenz validate`, which cannot see the host.
 ## CLI and testing
-The `agenz` binary validates, runs, draws and tests agents without any host code. Tools and hooks the CLI cannot supply are mocked or prompted.
+The `agenz` binary validates, runs, draws and tests agents without any host code. Tools the CLI cannot supply are mocked; asks are mocked or prompted.
 ### Commands
 | Command | Does |
 | `agenz validate <file>` | Runs all validation rules; exit 1 on any error; `--json` for machine output |
-| `agenz run <file> --input k=v ...` | Runs with the `cli` human hook; tools must be mocked with `--mocks <file>` |
+| `agenz run <file> --input k=v ...` | Runs the agent; asks are answered in the terminal (or by `http` channels); tools must be mocked with `--mocks <file>` |
 | `agenz graph <file>` | Prints a Mermaid flowchart of steps, cases, calls and loop limits |
 | `agenz test <dir or file>` | Runs YAML test cases; exit 1 on any failure |
 | `agenz resume <run_id> --answer <ask_id>=<json>` | Resumes a paused run from a sqlite store |
@@ -749,7 +819,7 @@ Arrows mean “depends on”. Boxes omit the `agenz-` prefix. Any crate may also
 | `agenz-loader` | Application | YAML text to validated `Program`: parse, resolve types, compile expressions, run validation rules | model, expr | YAML parser |
 | `agenz-engine` | Application | Execute a `Program` on Tokio: scheduling, reducers, limits, timeouts, pause and resume | model, ports, expr | tokio, futures, tracing |
 | `agenz-gateways` | Adapters | Implement `LlmAdapter` for each built-in provider | model, ports | HTTP client, SSE parser |
-| `agenz-tools` | Adapters | Implement `Host` from configuration: HTTP tools and handlers, MCP tools, `defer` and `webhook` hooks | model, ports | HTTP client, MCP client |
+| `agenz-tools` | Adapters | Implement `Host` from configuration: HTTP tools and handlers, MCP tools; asks to people over `http` channels | model, ports | HTTP client, MCP client |
 | `agenz-stores` | Adapters | Implement `CheckpointStore` for memory and sqlite | model, ports | SQLite driver |
 | `agenz` | Facade | Wire loader, engine and default adapters; the public Rust API | all crates above | none |
 | `agenz-cli` | Delivery | Command-line interface | agenz | CLI argument parser |
@@ -781,10 +851,10 @@ Build in seven milestones, each ending with the conformance tests for what it ad
 2. Loader and validator: YAML to `Program`; type resolution; CEL compile with `$` rewrite; minijinja compile; every validation rule; `agenz validate` and `agenz graph`.
 3. Sequential engine: `llm`, `classify`, `match`, `tool`, `custom`, `end`; call/return; loops; limits and timeouts; reducers; `memory` store; `agenz test` with mocks.
 4. Gateways: normalized request and response; `openai_compatible`, `anthropic`, `openrouter`, `cloudflare_ai_gateway`; retry and fallback; streaming; usage.
-5. Human input and persistence: `ask(...)` compilation; hooks; `Defer`, `resume`, `cancel`; `sqlite` store; compare-and-set; digest checks.
+5. Human input and persistence: `ask(...)` and `ask:<name>(...)` compilation; `humans:` and `http` channels; `Defer`, `resume`, `cancel`; `sqlite` store; compare-and-set; digest checks.
 6. Concurrency: `parallel` and `map` as Tokio child tasks; snapshots, buffered writes and reducer merge; join modes; per-branch pause.
 7. Bindings and tracing: Python (PyO3, maturin) and TypeScript (napi-rs); host trait bridges; cancellation mapping; OpenTelemetry; `get` and `wait`; `agenz codegen` for Python and TypeScript; both bindings pass the full suite.
-8. Server: `agenz-tools` (HTTP, MCP, `defer`, `webhook`); `agenz serve` with REST and SSE, AG-UI, A2A v1.0; auth; admission control; graceful shutdown; OpenAPI; load test at 256 concurrent runs.
+8. Server: `agenz-tools` (HTTP, MCP, `http` humans); `agenz serve` with REST and SSE, AG-UI, A2A v1.0; auth; admission control; graceful shutdown; OpenAPI; load test at 256 concurrent runs.
 ### Crate layout
 Crates, layers and dependency rules are defined in Architecture and dependency rules. Milestone 2 begins by creating the workspace and the CI layer checks, so every later milestone lands inside enforced boundaries.
 A type sketch of `agenz-core` exists (ids, types, expressions, program, adapters, host, checkpoint, runtime, errors) and compiles; milestone 2 splits it into the crates above.

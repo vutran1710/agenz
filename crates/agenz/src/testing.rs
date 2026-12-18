@@ -106,23 +106,16 @@ impl StepMocks for StepMockTable {
     }
 }
 
-/// A [`Host`] answering from a [`Mocks`] table. Every hook is the `mock` hook: an answer
-/// in `answers` (by ask key, or bare ask id) is returned, otherwise the ask defers.
+/// A [`Host`] answering from a [`Mocks`] table. Every ask, whoever it asks, is answered
+/// from `answers` (by ask key, or bare ask id); otherwise it defers.
 pub struct MockHost {
     mocks: Arc<Mocks>,
     calls: Mutex<HashMap<String, usize>>,
-    /// Hook used for unanswered asks instead of deferring (e.g. the CLI prompt).
-    fallback_hook: Option<Arc<dyn Host>>,
 }
 
 impl MockHost {
     pub fn new(mocks: Arc<Mocks>) -> Self {
-        MockHost { mocks, calls: Mutex::new(HashMap::new()), fallback_hook: None }
-    }
-
-    pub fn with_fallback_hook(mut self, h: Arc<dyn Host>) -> Self {
-        self.fallback_hook = Some(h);
-        self
+        MockHost { mocks, calls: Mutex::new(HashMap::new()) }
     }
 }
 
@@ -137,9 +130,8 @@ impl Host for MockHost {
         Registry {
             tools: tools.into_iter().map(|name| ToolSignature { name, params: None }).collect(),
             handlers: m.handlers.keys().cloned().collect(),
-            // The `mock` hook is built in; it is installed with `all_hooks`, not
-            // advertised (a host may not register built-in hook names, D-23).
-            hooks: vec![],
+            // Mocked answers are installed with `answer_all`, not as a person.
+            humans: vec![],
             adapters: vec![],
         }
     }
@@ -183,15 +175,12 @@ impl Host for MockHost {
         }
     }
 
-    async fn ask_human(&self, hook: &str, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+    async fn ask_human(&self, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
         let a = &self.mocks.answers;
         if let Some(v) = a.get(&request.key).or_else(|| a.get(request.ask_id.as_str())) {
             return Ok(HumanReply::Answer(v.clone()));
         }
-        match &self.fallback_hook {
-            Some(h) => h.ask_human(hook, request, cx).await,
-            None => Ok(HumanReply::Defer),
-        }
+        Ok(HumanReply::Defer)
     }
 
     async fn custom_llm(&self, handler: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
@@ -486,7 +475,7 @@ pub async fn run_test(tf: &TestFile) -> Vec<String> {
         .env_map(env)
         .mocks(Arc::new(StepMockTable::new(mocks, !tf.live)))
         .host(host.clone())
-        .all_hooks(host)
+        .answer_all(host)
         .checkpoints(Checkpoints::Store(Arc::new(MemoryStore::new())))
         .skip_registration_check()
         .build();
@@ -777,8 +766,15 @@ pub fn run_invalid(path: &Path) -> TestReport {
     }
     let env = |k: &str| std::env::var(k).ok();
     let caps = |d: &GatewayDecl, m: &str| -> Option<Caps> { agenz_gateways::known_caps(d.adapter, m) };
-    let opts = LoadOptions { env: &env, caps: Some(&caps), strict_env: true, origin: Some(file.clone()) };
-    let diags = agenz_loader::validate(&src, &opts);
+    let prompts = crate::files::prompt_reader(crate::files::agent_dir(Path::new(&file)));
+    let opts = LoadOptions {
+        env: &env,
+        caps: Some(&caps),
+        strict_env: true,
+        origin: Some(file.clone()),
+        prompts: Some(&prompts),
+    };
+    let diags = crate::validate(&src, &opts);
     let mut failures = vec![];
     let mut all_warnings = true;
     for (code, p) in &expects {
@@ -792,7 +788,7 @@ pub fn run_invalid(path: &Path) -> TestReport {
         let found = diags.iter().any(|d| d.code == dc && p.as_ref().is_none_or(|p| &d.path == p));
         if !found {
             failures.push(format!(
-                "expected {code}{} but the loader reported: {}",
+                "expected {code}{} but validation reported: {}",
                 p.as_ref().map(|p| format!(" @ {p}")).unwrap_or_default(),
                 if diags.is_empty() {
                     "nothing".to_string()

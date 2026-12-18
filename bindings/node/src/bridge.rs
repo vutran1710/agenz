@@ -166,7 +166,7 @@ pub struct JsHost {
 }
 
 fn no_defer(what: &str, name: &str) -> HostError {
-    HostError::failed(format!("{what} `{name}` returned Defer; only human hooks may defer"))
+    HostError::failed(format!("{what} `{name}` returned Defer; only ask handlers may defer"))
 }
 
 #[async_trait]
@@ -194,9 +194,14 @@ impl Host for JsHost {
         }
     }
 
-    async fn ask_human(&self, hook: &str, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+    /// Asks go to the ask handler registered for `request.to` (`caller` for a plain
+    /// `ask(...)`). Without one, JavaScript has no say: the ask pauses the run.
+    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+        if !self.registry.has_human(&request.to) {
+            return Ok(HumanReply::Defer);
+        }
         let payload = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
-        match self.bridge.call("hook", hook, payload, cx).await {
+        match self.bridge.call("ask", &request.to, payload, cx).await {
             Ok(Reply::Value(v)) => Ok(HumanReply::Answer(v)),
             Ok(Reply::Defer) => Ok(HumanReply::Defer),
             Err(e) => Err(e.into_host()),

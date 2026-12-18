@@ -29,7 +29,7 @@ enum Command {
         #[arg(long)]
         lenient_env: bool,
     },
-    /// Run an agent with the `cli` human hook. Tools and handlers come from --mocks.
+    /// Run an agent; asks are answered in the terminal. Tools and handlers come from --mocks.
     Run {
         file: PathBuf,
         /// An input value: `key=value` (JSON, or text for `string` inputs).

@@ -1,0 +1,14 @@
+# expect: PromptConflict @ steps.greet.prompt
+#
+# `greet` has an inline `prompt` and `prompt-conflict.prompts/greet.md`: a step's
+# prompt is written in one place only.
+agenz: 1
+name: greeter
+inputs: { name: string }
+models:
+  default: { gateway: openrouter, model: anthropic/claude-haiku-5-5 }
+prompts: prompt-conflict.prompts
+steps:
+  greet:
+    type: llm
+    prompt: "Say hi to {{ $input.name }}"

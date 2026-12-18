@@ -75,13 +75,21 @@ pub struct Program {
     pub models: IndexMap<String, ModelDecl>,
     pub limits: Limits,
     pub checkpoints: Option<CheckpointConfig>,
-    pub human_hook: Option<String>,
+    pub humans: IndexMap<String, HumanDecl>,     // `humans:`; asked with ask:<name>(...)
     pub tools: IndexMap<String, ToolContract>,
     pub entry: StepId,
     pub steps: IndexMap<StepId, Step>,
     pub asks: IndexMap<AskId, AskDecl>,
     pub trace_content: bool,
-    pub requirements: Requirements,              // tools, handlers, hooks, custom adapters
+    pub requirements: Requirements,              // tools, handlers, custom adapters
+}
+
+pub const CALLER: &str = "caller";               // who a plain ask(...) asks
+pub struct HumanDecl { pub name: String, pub channel: Option<Channel> }
+pub struct Channel {                             // humans.<name>.<kind>: <config>
+    pub kind: String,                            // "http" (built in), "slack", ... (plugins)
+    pub config_src: Value,                       // as written (digest); opaque to the loader,
+    #[serde(skip)] pub config: Value,            // except that `http` needs a `url`; $env resolved
 }
 
 pub struct Step {
@@ -129,7 +137,7 @@ pub struct TemplateRef { pub id: TemplateId, pub src: String }
 
 pub struct AskDecl { pub id: AskId, pub step: StepId, pub question: TemplateRef,
     pub choices: ChoiceSource, pub select: SelectMode, pub min: u32, pub max: Option<u32>,
-    pub custom: bool, pub via: String, pub timeout: Option<Dur>, pub default: Option<Value>,
+    pub custom: bool, pub to: String /* CALLER or a declared name */, pub timeout: Option<Dur>, pub default: Option<Value>,
     pub choice_ty: Ty, pub answer_ty: Ty }
 pub enum ChoiceSource { Type(String), Expr(ExprRef) }
 
@@ -208,7 +216,7 @@ pub struct Usage { pub input_tokens: u64, pub output_tokens: u64, pub cost_usd: 
 ```rust
 pub struct AskRequest {
     pub ask_id: AskId, pub key: String,           // key = AskKey display (branch-qualified)
-    pub run_id: RunId, pub step: StepId, pub branch: Option<u32>, pub hook: String,
+    pub run_id: RunId, pub step: StepId, pub branch: Option<u32>, pub to: String,
     pub question: String, pub choices: Vec<Choice>, pub select: SelectMode,
     pub min: u32, pub max: Option<u32>, pub custom: bool,
     pub answer_schema: Value,                     // JSON Schema of a valid answer
@@ -281,10 +289,18 @@ pub trait Host: Send + Sync {
     fn registry(&self) -> Registry;               // names (and signatures) the host provides
     async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError>;
     async fn run_custom(&self, handler: &str, view: StateView, cx: &Cx) -> Result<StatePatch, HostError>;
-    async fn ask_human(&self, hook: &str, req: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
+    async fn ask_human(&self, req: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;  // req.to
     async fn custom_llm(&self, handler: &str, req: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError>;
 }
 pub enum HumanReply { Answer(Value), Defer }
+
+/// How questions reach people of one channel kind; `http` is built in (agenz-tools).
+#[async_trait]
+pub trait HumanChannel: Send + Sync {
+    fn kind(&self) -> &str;                                               // e.g. "slack"
+    fn check(&self, person: &HumanDecl) -> Result<(), String> { Ok(()) }  // at build
+    async fn ask(&self, person: &HumanDecl, req: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
+}
 pub struct StateView { pub state: Map<String, Value>, pub input: Map<String, Value>, pub run_id: RunId }
 
 #[async_trait]
@@ -349,7 +365,9 @@ pub enum EngineError { InvalidInput(String), UnknownRun(RunId), NotPaused { run_
 
 // agenz (facade)
 pub struct AgentBuilder;   // from_file | from_source(src, origin); checkpoints(Checkpoints); host(Arc<dyn Host>)…;
-                           // tool/handler/hook/llm(closure); all_hooks(host); builtin_hook(name, host);
+                           // tool/handler/ask/llm(closure); channel(Arc<dyn HumanChannel>);
+                           // answer_all(host); answer_first(host);
+                           // fallback_humans(host);
                            // env(EnvFn) | env_map(..); mocks(..); adapter(gateway, Arc<dyn LlmAdapter>);
                            // clock(..); skip_registration_check(); lenient_env(); poll_interval(..); build()
 pub struct Agent;          // cheap Clone: program, warnings, store, engine,
@@ -358,8 +376,9 @@ pub struct Agent;          // cheap Clone: program, warnings, store, engine,
 pub struct RunStream;      // futures::Stream<Item = EventEnvelope>; run_id(), cancel(), result().await
 pub enum Checkpoints { Default, Uri(String), Store(Arc<dyn CheckpointStore>) }
 pub enum AgentError { Io(String), Load(LoadErrors), Registration(RegistrationError), Config(String), Engine(EngineError) }
-pub struct RegistrationError { agent, missing_tools, missing_handlers, missing_hooks, missing_adapters, reserved_hooks }
-pub mod host;     // FnHost (closure table), CompositeHost (layers + built-in hooks), DeferHook, BUILTIN_HOOKS
+pub struct RegistrationError { agent, missing_tools, missing_handlers, missing_adapters, missing_channels, unknown_humans }
+pub mod host;     // FnHost (closure table), ChannelHost (people with a channel), CompositeHost (who answers each ask)
+pub mod files;    // prompt_reader(base), agent_dir(file): the `prompts:` directory
 pub mod testing;  // Mocks, StepMockTable, MockHost, TestFile, discover, run_all, run_case, matches, yaml_value
 // re-exports: model, ports, gateways, stores, tools, load/validate/mermaid, FILE_SCHEMA
 ```

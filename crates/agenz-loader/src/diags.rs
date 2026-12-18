@@ -57,6 +57,27 @@ impl<'s> Diags<'s> {
         self.push(code, path, Some(span), e.message.clone());
     }
 
+    /// An expression error in text read from another file (a `prompts:` file): reported
+    /// at `node`, with the file's line and column in the message when the error has a
+    /// narrower position than the whole text.
+    pub fn expr_in_file(&mut self, path: &str, node: &Node, file: &str, text: &str, e: &ExprDiag) {
+        let code = match e.kind {
+            DiagKind::Syntax => DiagCode::Parse,
+            DiagKind::UnknownField => DiagCode::UnknownField,
+            DiagKind::UnknownStep => DiagCode::UnknownStep,
+            DiagKind::TypeMismatch => DiagCode::TypeMismatch,
+        };
+        let at = if e.start == 0 && e.end >= text.len() {
+            file.to_string()
+        } else {
+            let before = text.get(..e.start.min(text.len())).unwrap_or("");
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+            format!("{file}:{line}:{column}")
+        };
+        self.push(code, path, Some(node.span), format!("{at}: {}", e.message));
+    }
+
     fn expr_span(&self, node: &Node, text: &str, start: usize, end: usize) -> Span {
         let NodeKind::Str(s) = &node.kind else { return node.span };
         if s != text || start > end || end > text.len() {

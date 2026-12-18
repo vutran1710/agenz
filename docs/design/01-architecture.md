@@ -37,7 +37,7 @@ runtime flows. Where the spec is silent or ambiguous, the resolution is recorded
 | `agenz-loader` | Application | YAML text → validated `Program` + compiled expressions; all validation rules; Mermaid graph |
 | `agenz-engine` | Application | Execute a `Program` on Tokio: scheduling, reducers, limits, timeouts, retries/fallback, pause/resume, events, tracing spans |
 | `agenz-gateways` | Adapters | `LlmAdapter` for `openai_compatible`, `anthropic`, `openrouter`, `cloudflare_ai_gateway` |
-| `agenz-tools` | Adapters | `Host` built from configuration: HTTP tools/handlers, MCP tools, `defer` and `webhook` hooks |
+| `agenz-tools` | Adapters | `Host`s over HTTP: tools/handlers from configuration, MCP tools, `HttpHumans`, the built-in `http` channel (POST the question, wait, retry) |
 | `agenz-stores` | Adapters | `CheckpointStore` for `memory` and `sqlite` |
 | `agenz` | Facade | Read files, resolve env, wire loader + engine + adapters, registration check, test runner, public Rust API |
 | `agenz-cli` | Delivery | `agenz validate/run/graph/test/resume/schema/codegen/serve` |
@@ -95,15 +95,17 @@ tool contracts, write compatibility) → `rules` (one function per `DiagCode`) �
 (builds the evaluation scope: state, `$input`, `$run`, `$env`, branch locals) → `limits`
 (step/run/wall deadlines, max_steps, visit counting) → `llm` (prompt assembly, tool-use
 loop, structured output parsing, retry + fallback + Retry-After) → `ask` (ask phase,
-hook calls, answer validation) → `steps/*` (one module per step kind) → `fork`
+putting each ask to whoever answers it, answer validation) → `steps/*` (one module per step kind) → `fork`
 (`parallel`/`map`: JoinSet, semaphore, snapshots, buffered writes, joins, per-branch
 pause) → `run` (main loop, cursor, call stack, checkpoints, events, spans) → `api`
 (`Engine`, `RunOptions`, `start`/`resume`/`cancel`/`get`/`wait`).
 
 **agenz (facade)**
 `env` (process env lookup) · `files` (read agent files, globbing for the server) ·
-`host` (`HostBuilder` callback table, built-in hooks `defer`/`mock`, composition with the
-configured host) · `adapters` (gateway resolution: built-ins + `custom` → `Host`) ·
+`host` (`FnHost` callback table; `ChannelHost`, people reached through a channel plugin;
+`CompositeHost`, which sends each ask to `answer_all`, then `answer_first`, then the layer
+answering for that person (code, then channels), then `fallback`, else defers) · `files`
+(the `prompts:` directory) · `adapters` (gateway resolution: built-ins + `custom` → `Host`) ·
 `stores` (`checkpoints` URI parsing: `memory`, `sqlite:///path`, host store) ·
 `agent` (`Agent`, `AgentBuilder`, registration check) · `testing` (test-file model,
 mocks, matchers, parallel runner) · `codegen` input model re-export.
@@ -116,7 +118,7 @@ messages; never import each other or `routes`) → facade. Plus `config` (server
 detach/cancel), `metrics`.
 
 **agenz-cli**
-`cmd/{validate,run,graph,test,resume,schema,codegen,serve}` · `cli_hook` (terminal `ask`) ·
+`cmd/{validate,run,graph,test,resume,schema,codegen,serve}` · `terminal` (asks answered in the terminal) ·
 `mocks` (`--mocks` file → host) · `codegen/{python,typescript}` · `output` (human/JSON).
 
 ## 3. Runtime data flow
@@ -145,7 +147,7 @@ loop:
       if step.loop and visits[step] == max_visits → follow loop.on_limit
       visits[step] += 1; steps_executed += 1
       ask phase: for each ask in the step (declaration order):
-          answered? use it : save checkpoint, call hook → Answer | Defer
+          answered? use it : save checkpoint, ask `to` (caller or a declared person) → Answer | Defer
           any Defer → save checkpoint (status paused, pending asks) → return Paused
       execute step under min(step deadline, run deadline) with Cx
           → StepOutcome { value, writes, next }
@@ -214,7 +216,7 @@ program digest (or `allow_upgrade` compatibility), validates answers against the
   with `code`, `level`, `message`, YAML `path` (e.g. `steps.route.cases.tech`) and `span`
   (line, column, byte offset, length).
 * Registration (facade): `RegistrationError { missing_tools, missing_handlers,
-  missing_hooks, missing_adapters, signature_conflicts }`.
+  missing_adapters, unknown_humans, signature_conflicts }`.
 * Run time: a failed run carries `RunError { kind, message, step }`; `kind` is one of
   `eval`, `host`, `gateway`, `timeout`, `limit`, `cancelled`, `invalid_output`,
   `invalid_answer`, `store`, `internal`.

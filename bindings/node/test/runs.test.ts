@@ -9,7 +9,7 @@ import type { Agent, CallContext, RunEvent, RunResult } from "../index.js";
 import { files, UNKNOWN_RUN } from "./files.js";
 import { abortedOrLate, deferred, sdk, sleep, tempDir } from "./helpers.js";
 
-const { agent, Defer } = sdk;
+const { agent } = sdk;
 
 /** The answer that lets the paused `slowAfterAsk` run go on to its slow tool. */
 const GO = { "wait.input.go.ask": "yes" };
@@ -32,7 +32,7 @@ async function slowAgent(paused: boolean) {
     const support = await agent(files.slowRun, { tools: { slow } });
     return { support, running: running.promise, seen, runId: undefined };
   }
-  const support = await agent(files.slowAfterAsk, { tools: { slow }, hooks: { gate: () => Defer } });
+  const support = await agent(files.slowAfterAsk, { tools: { slow } });
   const r = await support.run();
   expect(r.status).toBe("paused");
   expect(r.pending.map((p) => p.key)).toEqual(Object.keys(GO));
@@ -197,7 +197,7 @@ describe("cancellation", () => {
   });
 
   test("cancel(runId) stops a paused run", async () => {
-    const support = await agent(files.refund, { hooks: { review_queue: () => Defer } });
+    const support = await agent(files.refund);
     const r = await support.run({ order_id: "o6", amount: 1 });
     const c = await support.cancel(r.runId);
     expect(c).toMatchObject({ status: "stopped", meta: { stoppedBy: "cancelled" } });
@@ -289,7 +289,7 @@ describe("streaming", () => {
   });
 
   test("ask_pending is streamed and streamResume finishes the run", async () => {
-    const support = await agent(files.refund, { hooks: { review_queue: () => Defer } });
+    const support = await agent(files.refund);
     const events: RunEvent[] = [];
     const stream = support.stream({ order_id: "o7", amount: 5 });
     for await (const ev of stream) events.push(ev);
@@ -303,7 +303,7 @@ describe("streaming", () => {
   });
 
   test("a stream that cannot start throws when iterated", async () => {
-    const support = await agent(files.refund, { hooks: { review_queue: () => Defer } });
+    const support = await agent(files.refund);
     const s = support.streamResume(UNKNOWN_RUN, { "review.on.ask": "Approve" });
     await expect(s.next()).rejects.toMatchObject({ code: "UnknownRun" });
   });
@@ -312,16 +312,16 @@ describe("streaming", () => {
 describe("checkpoints, get and wait", () => {
   test("a sqlite run resumes in a second agent object", async () => {
     const uri = `sqlite://${path.join(tempDir(), "runs.db")}`;
-    const first = await agent(files.refund, { checkpoints: uri, hooks: { review_queue: () => Defer } });
+    const first = await agent(files.refund, { checkpoints: uri });
     const r = await first.run({ order_id: "o9", amount: 12 });
     expect(r.status).toBe("paused");
 
-    const second = await agent(files.refund, { checkpoints: uri, hooks: { review_queue: () => Defer } });
+    const second = await agent(files.refund, { checkpoints: uri });
     expect((await second.get(r.runId))?.status).toBe("paused");
     const r2 = await second.resume(r.runId, { "review.on.ask": { Partial: { amount: 6 } } });
     expect(r2.status).toBe("completed");
 
-    // A third object with nothing registered can still collect the result.
+    // A third object, never sealed (no run, no check), can still collect the result.
     const third = await agent(files.refund, { checkpoints: uri });
     expect(third.sealed).toBe(false);
     expect((await third.wait(r.runId, { timeoutMs: 1_000 }))?.output).toEqual({ status: "partial", refunded: 6 });
@@ -329,7 +329,7 @@ describe("checkpoints, get and wait", () => {
   });
 
   test("wait returns the paused result at its timeout, then the terminal one", async () => {
-    const support = await agent(files.refund, { pollIntervalMs: 20, hooks: { review_queue: () => Defer } });
+    const support = await agent(files.refund, { pollIntervalMs: 20 });
     const paused = await support.run({ order_id: "o10", amount: 3 });
     const started = Date.now();
     expect((await support.wait(paused.runId, { timeoutMs: 100 }))?.status).toBe("paused");

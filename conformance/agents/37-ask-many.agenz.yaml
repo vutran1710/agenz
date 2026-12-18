@@ -9,7 +9,6 @@ inputs:
 outputs:
   labels: json
   priority: list<string>
-human_hook: mock
 steps:
   finish:
     type: end

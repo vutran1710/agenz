@@ -201,16 +201,20 @@ impl NativeAgent {
         Ok(NativeAgent { inner: Arc::new(inner) })
     }
 
-    /// The program's name, version, requirements and load warnings (JSON).
+    /// The program's name, version, requirements and load warnings (JSON). The
+    /// requirements are `{tools, handlers, humans, adapters}`: `humans` are the people
+    /// declared under `humans:`, in file order, whom JavaScript may answer for.
     #[napi]
     pub fn info(&self) -> napi::Result<String> {
         let a = &self.inner.probe;
         let p = a.program();
+        let r = &p.requirements;
+        let humans: Vec<&String> = p.humans.keys().collect();
         to_json(&json!({
             "name": p.name,
             "version": p.version,
             "description": p.description,
-            "requirements": p.requirements,
+            "requirements": { "tools": r.tools, "handlers": r.handlers, "humans": humans, "adapters": r.adapters },
             "warnings": a.warnings(),
         }))
     }
@@ -221,7 +225,7 @@ impl NativeAgent {
     }
 
     /// Build the agent with the names registered in JavaScript and check them.
-    /// `registryJson` is `{tools, handlers, hooks, adapters}` (lists of names).
+    /// `registryJson` is `{tools, handlers, humans, adapters}` (lists of names).
     #[napi(async_runtime)]
     pub fn seal(&self, registry_json: String) -> napi::Result<()> {
         if self.sealed() {
@@ -231,10 +235,12 @@ impl NativeAgent {
         let registry = Registry {
             tools: strings(&v, "tools")?.into_iter().map(|name| ToolSignature { name, params: None }).collect(),
             handlers: strings(&v, "handlers")?,
-            hooks: strings(&v, "hooks")?,
+            humans: strings(&v, "humans")?,
             adapters: strings(&v, "adapters")?,
         };
-        // The facade's registration check also rejects built-in hook names (D-23).
+        // The facade's registration check also reports handlers for people the agent
+        // does not declare under `humans:` (`unknown_humans`), and people whose channel
+        // kind has no plugin and no handler here (`missing_channels`).
         let host = Arc::new(JsHost { bridge: self.inner.bridge.clone(), registry });
         let agent = self.inner.source.builder().host(host).build().map_err(agent_error)?;
         let mut g = self.inner.sealed.lock().map_err(|_| errors::internal("agent lock poisoned"))?;

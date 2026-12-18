@@ -18,11 +18,11 @@ from agenz import CallContext, RegistrationError
 from .agents import LLM, MULTI, PARALLEL, SLOW_TIMEOUT
 from .conftest import variant
 
-# MULTI runs one callback of each kind: tool t1 (step a), handler h1 (b), hook desk (c),
-# custom adapter proxy (d).
-KINDS = {"tool": ("t1", "a"), "handler": ("h1", "b"), "hook": ("desk", "c"), "llm": ("proxy", "d")}
-REPLIES: dict[str, Any] = {"tool": "x", "handler": None, "hook": "go", "llm": "done"}
-REGISTER = {"tool": "tools", "handler": "handlers", "hook": "hooks", "llm": "llms"}
+# MULTI runs one callback of each kind: tool t1 (step a), handler h1 (b), ask handler desk
+# (c, `ask:desk(...)`), custom adapter proxy (d).
+KINDS = {"tool": ("t1", "a"), "handler": ("h1", "b"), "ask": ("desk", "c"), "llm": ("proxy", "d")}
+REPLIES: dict[str, Any] = {"tool": "x", "handler": None, "ask": "go", "llm": "done"}
+REGISTER = {"tool": "tools", "handler": "handlers", "ask": "humans", "llm": "llms"}
 
 
 def _spy(kind: str, with_ctx: bool, seen: list[tuple[Any, Any]]):
@@ -66,7 +66,7 @@ def _multi(write, kind: str, mode: str, with_ctx: bool, seen: list) -> agenz.Age
     defaults = {
         "tools": {"t1": lambda: "x"},
         "handlers": {"h1": lambda state: None},
-        "hooks": {"desk": lambda req: "go"},
+        "humans": {"desk": lambda req: "go"},
         "llms": {"proxy": lambda request: "done"},
     }
     name, _ = KINDS[kind]
@@ -79,7 +79,7 @@ def _check(ctx: CallContext, kind: str, run_id: str, started: float) -> None:
     assert isinstance(ctx, CallContext)
     assert (ctx.kind, ctx.name, ctx.step, ctx.run_id) == (kind, name, step, run_id)
     assert (ctx.branch, ctx.attempt, ctx.cancelled, ctx.traceparent) == (None, 1, False, None)
-    if kind == "hook":
+    if kind == "ask":
         assert ctx.deadline is None  # an ask has a deadline only when it declares one
     else:
         assert isinstance(ctx.deadline, datetime) and ctx.deadline.tzinfo == timezone.utc

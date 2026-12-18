@@ -50,7 +50,8 @@ class Choice:
 
 @dataclass(frozen=True)
 class AskRequest:
-    """What a human hook receives, and what a paused run lists in `pending`."""
+    """What an ask handler (and a person's `http` channel) receives, and what a paused run
+    lists in `pending`."""
 
     ask_id: str
     """Stable id from the ask's position: `<step>.<field path>.ask`."""
@@ -58,7 +59,8 @@ class AskRequest:
     """Key to answer by in `resume`: the ask id, plus `#<branch>` inside a fork."""
     run_id: str
     step: str
-    hook: str
+    to: str
+    """Who is asked: `"caller"` (a plain `ask(...)`) or a name under `humans:`."""
     question: str
     choices: list[Choice]
     select: Literal["one", "many"]
@@ -78,7 +80,7 @@ class AskRequest:
             key=d["key"],
             run_id=d["run_id"],
             step=d["step"],
-            hook=d.get("hook", ""),
+            to=d.get("to", ""),
             question=d.get("question", ""),
             choices=[Choice._from_dict(c) for c in d.get("choices", [])],
             select=d.get("select", "one"),
@@ -96,7 +98,7 @@ class AskRequest:
             "key": self.key,
             "run_id": self.run_id,
             "step": self.step,
-            "hook": self.hook,
+            "to": self.to,
             "question": self.question,
             "choices": [c.to_dict() for c in self.choices],
             "select": self.select,

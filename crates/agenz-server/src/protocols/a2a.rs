@@ -505,7 +505,7 @@ mod tests {
 
     fn ask(run_id: RunId, key: &str) -> AskRequest {
         serde_json::from_value(json!({
-            "ask_id": key, "key": key, "run_id": run_id, "step": "s", "hook": "defer", "question": "ok?",
+            "ask_id": key, "key": key, "run_id": run_id, "step": "s", "to": "caller", "question": "ok?",
             "choices": [], "select": "one", "min": 0, "custom": false, "answer_schema": {"enum": ["yes", "no"]}
         }))
         .unwrap()

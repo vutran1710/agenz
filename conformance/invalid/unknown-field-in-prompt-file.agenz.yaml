@@ -1,0 +1,13 @@
+# expect: UnknownField @ steps.greet.prompt
+#
+# A prompt file is type-checked like an inline prompt: `$input.nickname` is not an
+# input. The message names the file.
+agenz: 1
+name: greeter
+inputs: { name: string }
+models:
+  default: { gateway: openrouter, model: anthropic/claude-haiku-5-5 }
+prompts: unknown-field-in-prompt-file.prompts
+steps:
+  greet:
+    type: llm

@@ -43,7 +43,6 @@ limits:
   timeout: { run: 5m, step: 60s }
 
 checkpoints: { store: sqlite, path: runs.db, retention: 30d }
-human_hook: cli
 
 requires:
   tools:

@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import type * as Api from "../index.js";
 import { toDiagnostics, toEvent, toRunResult } from "./convert.js";
-import { AgentError, RegistrationError, sync, toJson, wait } from "./errors.js";
-import { BUILTIN_HOOKS, CallbackTable } from "./host.js";
+import { AgentError, sync, toJson, wait } from "./errors.js";
+import { CallbackTable } from "./host.js";
 import { native, type NativeAgent, type NativeCancelToken, type NativeRunStream } from "./native.js";
 
 /**
@@ -159,14 +159,8 @@ class AgentImpl implements Api.Agent {
     return this.register(this.table.handlers, "handler", name, fn);
   }
 
-  human(name: string, fn: Api.HumanFn): this {
-    if (BUILTIN_HOOKS.includes(name)) {
-      throw new RegistrationError(
-        `agent \`${this.name}\` cannot register hook \`${name}\`: cli, mock, defer and webhook are built-in hooks`,
-        { agent: this.name, reservedHooks: [name] },
-      );
-    }
-    return this.register(this.table.hooks, "hook", name, fn);
+  ask(name: string, fn: Api.AskFn): this {
+    return this.register(this.table.humans, "ask handler", name, fn);
   }
 
   llm(name: string, fn: Api.LlmFn): this {
@@ -247,13 +241,13 @@ class AgentImpl implements Api.Agent {
 export async function agent(file: string | URL, options: Api.AgentOptions = {}): Promise<Api.Agent> {
   const p = typeof file === "string" ? path.resolve(file) : fileURLToPath(file);
   const a = new AgentImpl(p, options);
-  const { tools, handlers, hooks, llms } = options;
+  const { tools, handlers, humans, llms } = options;
   for (const [name, fn] of Object.entries(tools ?? {})) a.tool(name, fn);
   for (const [name, fn] of Object.entries(handlers ?? {})) a.step(name, fn);
-  for (const [name, fn] of Object.entries(hooks ?? {})) a.human(name, fn);
+  for (const [name, fn] of Object.entries(humans ?? {})) a.ask(name, fn);
   for (const [name, fn] of Object.entries(llms ?? {})) a.llm(name, fn);
   // D-20: registering up front checks immediately.
-  if (tools || handlers || hooks || llms) a.check();
+  if (tools || handlers || humans || llms) a.check();
   return a;
 }
 

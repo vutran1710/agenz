@@ -4,7 +4,7 @@
 use agenz_model::{DiagCode, Dur, Join, LoopSpec, OnError, OnLimit, Span, StepId, Target, Ty};
 use indexmap::{IndexMap, IndexSet};
 
-use crate::config::{expect_map, get_bool, get_dur, get_str, get_u32, known_keys, on_limit};
+use crate::config::{PromptDir, PromptFile, expect_map, get_bool, get_dur, get_str, get_u32, known_keys, on_limit};
 use crate::diags::{Diags, join};
 use crate::types::{Resolver, value_type};
 use crate::yaml::{Node, NodeKind};
@@ -32,6 +32,10 @@ pub(crate) enum DKind<'n> {
         model: Option<String>,
         system: Option<&'n Node>,
         prompt: Option<&'n Node>,
+        /// `<prompts>/<step>.md`, when the step has no inline `prompt`.
+        prompt_file: Option<PromptFile>,
+        /// `<prompts>/<step>.system.md`, when the step has no inline `system`.
+        system_file: Option<PromptFile>,
         input: Option<&'n Node>,
         tools: Vec<String>,
         max_tool_rounds: u32,
@@ -258,6 +262,28 @@ fn cases(node: &Node, path: &str, ids: &IndexSet<String>, d: &mut Diags) -> Vec<
     out
 }
 
+/// Warn about `.md` files in the `prompts:` directory that belong to no `llm` step (a
+/// renamed step, or a typo in the file name). `README.md` is left alone.
+pub(crate) fn unused_prompt_files(p: &PromptDir, drafts: &[Draft], d: &mut Diags) {
+    let llm: IndexSet<&str> =
+        drafts.iter().filter(|s| matches!(s.kind, DKind::Llm { .. })).map(|s| s.id.as_str()).collect();
+    for name in p.files.keys() {
+        if name.eq_ignore_ascii_case("readme.md") {
+            continue;
+        }
+        let step = name.strip_suffix(".system.md").or_else(|| name.strip_suffix(".md")).unwrap_or(name);
+        if !llm.contains(step) {
+            let dir = p.dir.trim_end_matches('/');
+            d.push(
+                DiagCode::UnusedPromptFile,
+                "prompts",
+                Some(p.span),
+                format!("`{dir}/{name}` is not used: there is no `llm` step named `{step}`"),
+            );
+        }
+    }
+}
+
 const COMMON: &[&str] = &["type", "timeout", "on_timeout", "loop", "next"];
 
 fn keys_for(kind: &str) -> &'static [&'static str] {
@@ -297,6 +323,7 @@ pub(crate) fn drafts<'n>(
     steps: &'n Node,
     state: &IndexSet<String>,
     resolver: &Resolver,
+    prompts: Option<&PromptDir>,
     d: &mut Diags,
 ) -> Vec<Draft<'n>> {
     let Some(entries) = expect_map(steps, "steps", d) else { return vec![] };
@@ -410,13 +437,37 @@ pub(crate) fn drafts<'n>(
                     },
                 };
                 let response = node.get("response").and_then(|r| value_type(r, &join(&path, "response"), resolver, d));
-                if node.get("prompt").is_none() && node.get("input").is_none() {
-                    d.at(DiagCode::Parse, &path, node, "an `llm` step needs `prompt` or `input`");
+                // A prompt is written inline or in `<prompts>/<step>.md`, never both.
+                let from_file = |field: &str, suffix: &str, d: &mut Diags| {
+                    let f = prompts?.file(&format!("{id}{suffix}"))?;
+                    match node.get(field) {
+                        Some(inline) => {
+                            d.at(
+                                DiagCode::PromptConflict,
+                                &join(&path, field),
+                                inline,
+                                format!("`{id}` has an inline `{field}` and the file `{}`; keep one of them", f.shown),
+                            );
+                            None
+                        }
+                        None => Some(f),
+                    }
+                };
+                let prompt_file = from_file("prompt", ".md", d);
+                let system_file = from_file("system", ".system.md", d);
+                if node.get("prompt").is_none() && prompt_file.is_none() && node.get("input").is_none() {
+                    let hint = match prompts {
+                        Some(p) => format!(" (inline, or in `{}/{id}.md`)", p.dir.trim_end_matches('/')),
+                        None => String::new(),
+                    };
+                    d.at(DiagCode::Parse, &path, node, format!("an `llm` step needs `prompt`{hint} or `input`"));
                 }
                 DKind::Llm {
                     model: get_str(node, "model", &path, d),
                     system: node.get("system"),
                     prompt: node.get("prompt"),
+                    prompt_file,
+                    system_file,
                     input: node.get("input"),
                     tools,
                     max_tool_rounds: get_u32(node, "max_tool_rounds", &path, d).unwrap_or(5),

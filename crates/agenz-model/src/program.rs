@@ -40,7 +40,10 @@ pub struct Program {
     pub models: IndexMap<String, ModelDecl>,
     pub limits: Limits,
     pub checkpoints: Option<CheckpointConfig>,
-    pub human_hook: Option<String>,
+    /// The people an agent can ask by name (`ask:<name>(...)`). A plain `ask(...)`
+    /// asks the run's caller, who needs no declaration.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub humans: IndexMap<String, HumanDecl>,
     pub tools: IndexMap<String, ToolContract>,
     pub entry: StepId,
     pub steps: IndexMap<StepId, Step>,
@@ -93,7 +96,6 @@ impl Program {
 pub struct Requirements {
     pub tools: Vec<String>,
     pub handlers: Vec<String>,
-    pub hooks: Vec<String>,
     pub adapters: Vec<String>,
 }
 
@@ -415,13 +417,59 @@ pub struct AskDecl {
     pub min: u32,
     pub max: Option<u32>,
     pub custom: bool,
-    pub via: String,
+    /// Who is asked: [`CALLER`] for a plain `ask(...)`, else a name from `humans:`.
+    pub to: String,
     pub timeout: Option<Dur>,
     pub default: Option<Value>,
     /// The type of one choice.
     pub choice_ty: Ty,
     /// The type of a valid answer.
     pub answer_ty: Ty,
+}
+
+/// Who a plain `ask(...)` asks: the caller of the run (whoever started or resumes it).
+pub const CALLER: &str = "caller";
+
+/// A person (or team, or system acting for people) declared under `humans:`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HumanDecl {
+    pub name: String,
+    /// How questions reach them: the one key under `humans.<name>`. `None`: the host
+    /// answers through a registered handler, or the run pauses until `resume` brings
+    /// the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<Channel>,
+}
+
+impl HumanDecl {
+    /// The channel kind (`http`, `slack`, ...), if the person has a channel.
+    pub fn channel_kind(&self) -> Option<&str> {
+        self.channel.as_ref().map(|c| c.kind.as_str())
+    }
+}
+
+/// How questions reach a person: `humans.<name>.<kind>: <config>`.
+///
+/// The config is opaque to the file format: the channel serving `kind` reads it and
+/// checks it when the agent is built. `http` is built in (its config holds the request
+/// options, named like Python requests' keyword arguments: `url`, `method`, `params`,
+/// `headers`, `timeout`, ...); any other kind
+/// (`slack`, `telegram`, `whatsapp`, `email`, ...) is a plugin the host registers.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Channel {
+    pub kind: String,
+    /// The config as written (`$env.X` unresolved); covered by the digest.
+    pub config_src: Value,
+    /// The config with `$env` resolved in every string. Never serialized (it may hold
+    /// secrets).
+    #[serde(skip, default)]
+    pub config: Value,
+}
+
+impl std::fmt::Debug for Channel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Channel").field("kind", &self.kind).field("config", &self.config_src).finish()
+    }
 }
 
 /// A built-in or custom gateway adapter.

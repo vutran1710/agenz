@@ -5,13 +5,14 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agenz::files::{agent_dir, prompt_reader};
 use agenz::model::{Caps, GatewayDecl, Ty};
 use agenz::testing::{MockHost, Mocks, Outcome, StepMockTable, discover, run_all};
 use agenz::{AgentBuilder, AgentError, Checkpoints, EventEnvelope, LoadOptions, RunId, RunOptions, RunStatus};
 use serde_json::{Map, Value, json};
 
-use crate::cli_hook::CliHook;
 use crate::output::{self, bold, dim, green, red, render_diagnostic, render_event, yellow};
+use crate::terminal::Terminal;
 
 /// Exit codes.
 pub const OK: i32 = 0;
@@ -48,8 +49,14 @@ pub fn validate(files: &[PathBuf], json_out: bool, lenient_env: bool) -> i32 {
                 continue;
             }
         };
-        let opts =
-            LoadOptions { env: &env_fn, caps: Some(&caps_fn), strict_env: !lenient_env, origin: Some(name.clone()) };
+        let prompts = prompt_reader(agent_dir(f));
+        let opts = LoadOptions {
+            env: &env_fn,
+            caps: Some(&caps_fn),
+            strict_env: !lenient_env,
+            origin: Some(name.clone()),
+            prompts: Some(&prompts),
+        };
         let diags = agenz::validate(&src, &opts);
         let errors = diags.iter().filter(|d| d.is_error()).count();
         any_error |= errors > 0;
@@ -87,7 +94,14 @@ pub fn graph(file: &Path) -> i32 {
             return FAILED;
         }
     };
-    let opts = LoadOptions { env: &env_fn, caps: None, strict_env: false, origin: Some(file.display().to_string()) };
+    let prompts = prompt_reader(agent_dir(file));
+    let opts = LoadOptions {
+        env: &env_fn,
+        caps: None,
+        strict_env: false,
+        origin: Some(file.display().to_string()),
+        prompts: Some(&prompts),
+    };
     match agenz::load(&src, &opts) {
         Ok(l) => {
             println!("{}", agenz::mermaid::graph(&l.program));
@@ -200,11 +214,11 @@ fn build_cli_agent(file: &Path, mocks: Option<&Path>, checkpoints: Option<&str>)
         None => Mocks::default(),
     };
     let mocks = Arc::new(mocks);
-    // Mocked answers first, then the terminal.
-    let hooks = Arc::new(MockHost::new(mocks.clone()).with_fallback_hook(Arc::new(CliHook)));
+    // Mocked answers first, then `http` channels, then the terminal.
     let mut b = AgentBuilder::from_file(file)
         .host(Arc::new(MockHost::new(mocks.clone())))
-        .all_hooks(hooks)
+        .answer_first(Arc::new(MockHost::new(mocks.clone())))
+        .fallback_humans(Arc::new(Terminal))
         .mocks(Arc::new(StepMockTable::new(mocks, false)));
     if let Some(c) = checkpoints {
         b = b.checkpoints(Checkpoints::Uri(c.to_string()));
@@ -393,7 +407,14 @@ pub fn codegen(file: &Path, lang: &str, out: Option<&Path>) -> i32 {
             return FAILED;
         }
     };
-    let opts = LoadOptions { env: &env_fn, caps: None, strict_env: false, origin: Some(file.display().to_string()) };
+    let prompts = prompt_reader(agent_dir(file));
+    let opts = LoadOptions {
+        env: &env_fn,
+        caps: None,
+        strict_env: false,
+        origin: Some(file.display().to_string()),
+        prompts: Some(&prompts),
+    };
     let program = match agenz::load(&src, &opts) {
         Ok(l) => l.program,
         Err(e) => {

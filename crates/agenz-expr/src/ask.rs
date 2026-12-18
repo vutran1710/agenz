@@ -1,8 +1,9 @@
-//! Extraction of `ask(...)` calls from expression text.
+//! Extraction of `ask(...)` and `ask:<human>(...)` calls from expression text.
 //!
-//! `ask` is not CEL: it has named arguments (`select: many`). Before an expression is
-//! parsed, every `ask(...)` call is cut out, parsed here, and replaced by a reference
-//! `$__askN` that the engine binds to the answer.
+//! `ask` is not CEL: it names who is asked (`ask:admin(...)`; a plain `ask(...)` asks the
+//! run's caller) and has named arguments (`select: many`). Before an expression is
+//! parsed, every call is cut out, parsed here, and replaced by a reference `$__askN`
+//! that the engine binds to the answer.
 
 use serde_json::Value;
 
@@ -33,14 +34,15 @@ pub struct AskCall {
     pub min: Option<i64>,
     pub max: Option<i64>,
     pub custom: Option<bool>,
-    pub via: Option<String>,
+    /// The human named after `ask:`; `None` for a plain `ask(...)` (the caller).
+    pub to: Option<String>,
     pub timeout: Option<String>,
     pub default: Option<Value>,
     /// Named arguments that are not known (reported by the loader).
     pub unknown_args: Vec<String>,
 }
 
-/// Whether `src` contains an `ask(` call.
+/// Whether `src` contains an `ask(` or `ask:<name>(` call.
 pub fn has_ask(src: &str) -> bool {
     match lex(src) {
         Ok(toks) => find_asks(&toks).next().is_some(),
@@ -51,9 +53,24 @@ pub fn has_ask(src: &str) -> bool {
 fn find_asks(toks: &[Token]) -> impl Iterator<Item = usize> + '_ {
     (0..toks.len()).filter(move |&i| {
         matches!(&toks[i].tok, Tok::Ident(n) if n == "ask")
-            && toks.get(i + 1).is_some_and(|t| t.tok == Tok::LParen)
             && (i == 0 || toks[i - 1].tok != Tok::Dot)
+            && open_paren(toks, i).is_some()
     })
+}
+
+/// For an `ask` at token `i`: the index of its `(`, and the human it names, if any.
+/// `ask(` asks the caller; `ask:name(` asks `name`.
+fn open_paren(toks: &[Token], i: usize) -> Option<(usize, Option<String>)> {
+    match toks.get(i + 1).map(|t| &t.tok) {
+        Some(Tok::LParen) => Some((i + 1, None)),
+        Some(Tok::Colon) => match (toks.get(i + 2).map(|t| &t.tok), toks.get(i + 3).map(|t| &t.tok)) {
+            (Some(Tok::Ident(name)), Some(Tok::LParen)) if toks[i + 2].start == toks[i + 1].end => {
+                Some((i + 3, Some(name.clone())))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Cut every `ask(...)` out of `src`. Placeholders are numbered from `first_index`.
@@ -72,11 +89,12 @@ pub fn extract_asks(src: &str, first_index: usize) -> Result<(String, Vec<AskCal
         if i < skip_until {
             return Err(ExprDiag::new("`ask(...)` cannot be nested in another ask", toks[i].start, toks[i].end));
         }
+        let (open, to) = open_paren(&toks, i).expect("found by find_asks");
         // Find the matching close paren.
         let mut depth = 0i32;
-        let mut j = i + 1;
+        let mut j = open;
         let mut arg_bounds: Vec<(usize, usize)> = vec![];
-        let mut arg_start = i + 2;
+        let mut arg_start = open + 1;
         loop {
             let t = &toks[j];
             match t.tok {
@@ -105,7 +123,8 @@ pub fn extract_asks(src: &str, first_index: usize) -> Result<(String, Vec<AskCal
         let call_start = toks[i].start;
         let call_end = toks[j].end;
         let placeholder = format!("__ask{}", first_index + n);
-        let call = parse_call(src, &toks, &arg_bounds, call_start, call_end, placeholder.clone())?;
+        let mut call = parse_call(src, &toks, &arg_bounds, call_start, call_end, placeholder.clone())?;
+        call.to = to;
         out.push_str(&src[last..call_start]);
         out.push('$');
         out.push_str(&placeholder);
@@ -116,7 +135,7 @@ pub fn extract_asks(src: &str, first_index: usize) -> Result<(String, Vec<AskCal
     Ok((out, calls))
 }
 
-const NAMED: &[&str] = &["select", "min", "max", "custom", "via", "timeout", "default"];
+const NAMED: &[&str] = &["select", "min", "max", "custom", "timeout", "default"];
 
 fn parse_call(
     src: &str,
@@ -137,7 +156,7 @@ fn parse_call(
         min: None,
         max: None,
         custom: None,
-        via: None,
+        to: None,
         timeout: None,
         default: None,
         unknown_args: vec![],
@@ -146,7 +165,7 @@ fn parse_call(
         let is_named =
             b - a >= 2 && matches!(&toks[a].tok, Tok::Ident(_)) && matches!(toks[a + 1].tok, Tok::Colon | Tok::Assign);
         if !is_named {
-            if call.select.is_some() || call.min.is_some() || call.custom.is_some() || call.via.is_some() {
+            if call.select.is_some() || call.min.is_some() || call.custom.is_some() {
                 return Err(ExprDiag::new(
                     "positional arguments must come before named ones",
                     toks[a].start,
@@ -175,7 +194,14 @@ fn parse_call(
                     _ => return Err(bad("true or false")),
                 })
             }
-            "via" => call.via = Some(text.trim_matches(|c| c == '"' || c == '\'').to_string()),
+            "via" => {
+                let who = text.trim_matches(|c| c == '"' || c == '\'');
+                return Err(ExprDiag::new(
+                    format!("`via:` is gone: name who is asked after `ask:`, as in `ask:{who}(...)`"),
+                    toks[a].start,
+                    ve,
+                ));
+            }
             "timeout" => call.timeout = Some(text.trim_matches(|c| c == '"' || c == '\'').to_string()),
             "default" => call.default = Some(literal(text).ok_or_else(|| bad("a literal value"))?),
             other => {
@@ -240,13 +266,13 @@ mod tests {
     #[test]
     fn type_choices_and_defaults() {
         let (out, calls) = extract_asks(
-            r#"size($x) > 0 && ask("How?", RefundChoice, via: review_queue, timeout: 2h, default: Approve) == "Approve""#,
+            r#"size($x) > 0 && ask:review_queue("How?", RefundChoice, timeout: 2h, default: Approve) == "Approve""#,
             3,
         )
         .unwrap();
         assert_eq!(out, r#"size($x) > 0 && $__ask3 == "Approve""#);
         assert_eq!(calls[0].choices, AskChoices::Type("RefundChoice".into()));
-        assert_eq!(calls[0].via.as_deref(), Some("review_queue"));
+        assert_eq!(calls[0].to.as_deref(), Some("review_queue"));
         assert_eq!(calls[0].timeout.as_deref(), Some("2h"));
         assert_eq!(calls[0].default, Some(json!("Approve")));
     }
@@ -261,9 +287,21 @@ mod tests {
     }
 
     #[rstest]
+    #[case::caller("ask(\"q\", R)", None)]
+    #[case::named("ask:admin(\"q\", R)", Some("admin"))]
+    #[case::named_in_expr("$ok && ask:moderator(\"q\", R) == \"A\"", Some("moderator"))]
+    fn who_is_asked(#[case] src: &str, #[case] to: Option<&str>) {
+        let (out, calls) = extract_asks(src, 0).unwrap();
+        assert!(out.contains("$__ask0"), "{out}");
+        assert_eq!(calls[0].to.as_deref(), to);
+    }
+
+    #[rstest]
     #[case::non_literal_question("ask($q, X)")]
     #[case::missing_choices("ask(\"q\")")]
     #[case::unclosed_call("ask(\"q\", X")]
+    #[case::via_is_gone("ask(\"q\", X, via: admin)")]
+    #[case::unclosed_named_call("ask:admin(\"q\", X")]
     fn rejects_bad_calls(#[case] src: &str) {
         assert!(extract_asks(src, 0).is_err());
     }
@@ -271,6 +309,8 @@ mod tests {
     #[rstest]
     #[case::ref_named_like_ask("$task(1)")]
     #[case::ask_method("$x.ask(1)")]
+    #[case::spaced_colon("ask : admin(1)")]
+    #[case::no_call("ask:admin")]
     fn has_ask_ignores_lookalikes(#[case] src: &str) {
         assert!(!has_ask(src));
     }

@@ -139,7 +139,7 @@ impl LlmAdapter for ScriptedLlm {
 
 type ToolFn = Arc<dyn Fn(Value) -> Result<Value, HostError> + Send + Sync>;
 type HandlerFn = Arc<dyn Fn(StateView) -> Result<StatePatch, HostError> + Send + Sync>;
-type HookFn = Arc<dyn Fn(&AskRequest) -> Result<HumanReply, HostError> + Send + Sync>;
+type AskFn = Arc<dyn Fn(&AskRequest) -> Result<HumanReply, HostError> + Send + Sync>;
 
 /// A recorded host call.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,7 +154,7 @@ pub enum HostCall {
 pub struct FnHost {
     tools: HashMap<String, ToolFn>,
     handlers: HashMap<String, HandlerFn>,
-    hooks: HashMap<String, HookFn>,
+    humans: HashMap<String, AskFn>,
     tool_delay: HashMap<String, Duration>,
     pub calls: Arc<Mutex<Vec<HostCall>>>,
 }
@@ -185,12 +185,14 @@ impl FnHost {
         self.handlers.insert(name.into(), Arc::new(f));
         self
     }
-    pub fn hook(
+    /// Answer `ask:<name>(...)` (`caller` for a plain `ask(...)`). Asks to anyone
+    /// else defer.
+    pub fn ask(
         mut self,
         name: &str,
         f: impl Fn(&AskRequest) -> Result<HumanReply, HostError> + Send + Sync + 'static,
     ) -> Self {
-        self.hooks.insert(name.into(), Arc::new(f));
+        self.humans.insert(name.into(), Arc::new(f));
         self
     }
     pub fn recorded(&self) -> Vec<HostCall> {
@@ -204,7 +206,7 @@ impl Host for FnHost {
         Registry {
             tools: self.tools.keys().map(|n| ToolSignature { name: n.clone(), params: None }).collect(),
             handlers: self.handlers.keys().cloned().collect(),
-            hooks: self.hooks.keys().cloned().collect(),
+            humans: self.humans.keys().cloned().collect(),
             adapters: vec![],
         }
     }
@@ -228,9 +230,9 @@ impl Host for FnHost {
             None => Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() }),
         }
     }
-    async fn ask_human(&self, hook: &str, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
-        self.calls.lock().unwrap().push(HostCall::Ask(hook.into(), request.clone()));
-        match self.hooks.get(hook) {
+    async fn ask_human(&self, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
+        self.calls.lock().unwrap().push(HostCall::Ask(request.to.clone(), request.clone()));
+        match self.humans.get(&request.to) {
             Some(f) => f(request),
             None => Ok(HumanReply::Defer),
         }

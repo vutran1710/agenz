@@ -168,14 +168,22 @@ pub(crate) fn prepare_asks(
     Ok(if reqs.is_empty() { Prepared::Ready } else { Prepared::Ask(reqs) })
 }
 
-/// Ask phase, part 2: call the hooks. Returns the deferred requests.
-pub(crate) async fn call_hooks(
+/// What asking produced.
+pub(crate) enum Asked {
+    /// Every ask was answered, or these were deferred (the run pauses on them).
+    Deferred(Vec<AskRequest>),
+    /// Nobody answered in time and the ask has no `default`.
+    TimedOut,
+}
+
+/// Ask phase, part 2: put each question to whoever it asks.
+pub(crate) async fn call_humans(
     sh: &Arc<Shared>,
     step: &Step,
     branch: Option<u32>,
     reqs: Vec<AskRequest>,
     answers: &mut IndexMap<String, Value>,
-) -> Result<Vec<AskRequest>, RunError> {
+) -> Result<Asked, RunError> {
     let p = &sh.inner.program;
     let mut deferred = vec![];
     for req in reqs {
@@ -183,14 +191,25 @@ pub(crate) async fn call_hooks(
         cx.branch = branch;
         cx.cancel = sh.cancel.child_token();
         cx.deadline_ms = req.deadline_ms;
+        cx.deadline = req
+            .deadline_ms
+            .map(|d| std::time::Instant::now() + std::time::Duration::from_millis(d.saturating_sub(sh.now_ms())));
         let started = std::time::Instant::now();
-        let span = tracing::info_span!("agenz.host", agenz.step = %step.id, callback = "hook", hook = %req.hook);
+        let span = tracing::info_span!("agenz.host", agenz.step = %step.id, callback = "ask", to = %req.to);
         let reply = {
             use tracing::Instrument;
-            sh.inner.host.ask_human(&req.hook, &req, &cx).instrument(span).await
+            sh.inner.host.ask_human(&req, &cx).instrument(span).await
         };
         sh.extend_deadline(started.elapsed());
-        match reply.map_err(|e| RunError::from(e).in_step(&step.id))? {
+        let reply = match reply {
+            // Nobody answered in time (the ask's `timeout`, or every delivery attempt).
+            Err(agenz_model::HostError::Timeout) => match &p.asks[&req.ask_id].default {
+                Some(v) => HumanReply::Answer(v.clone()),
+                None => return Ok(Asked::TimedOut),
+            },
+            r => r.map_err(|e| RunError::from(e).in_step(&step.id))?,
+        };
+        match reply {
             HumanReply::Answer(v) => {
                 let decl = &p.asks[&req.ask_id];
                 let v = crate::ask::validate_answer(p, decl, &req, v).map_err(|m| {
@@ -204,7 +223,7 @@ pub(crate) async fn call_hooks(
             }
         }
     }
-    Ok(deferred)
+    Ok(Asked::Deferred(deferred))
 }
 
 /// Bind a step's answers to their expression placeholders.
@@ -876,22 +895,23 @@ impl Run {
             Ok(Prepared::TimedOut) => return self.step_timeout(step, stack).await,
             Ok(Prepared::Ready) => {}
             Ok(Prepared::Ask(reqs)) => {
-                // Save before calling hooks, so a hook may resume the run elsewhere.
+                // Save before asking, so whoever answers may resume the run elsewhere.
                 self.cp.pending = reqs.clone();
                 if let Err(e) = self.save().await {
                     return Flow::Return(self.fail(e, None).await);
                 }
                 self.cp.pending.clear();
                 let mut answers = std::mem::take(&mut self.cp.answers);
-                let r = call_hooks(&self.sh, step, None, reqs, &mut answers).await;
+                let r = call_humans(&self.sh, step, None, reqs, &mut answers).await;
                 self.cp.answers = answers;
                 match r {
                     Err(e) => return Flow::Return(self.fail(e, None).await),
-                    Ok(deferred) if !deferred.is_empty() => {
+                    Ok(Asked::TimedOut) => return self.step_timeout(step, stack).await,
+                    Ok(Asked::Deferred(deferred)) if !deferred.is_empty() => {
                         self.cp.cursor = Cursor::Step { step: id.clone(), stack };
                         return Flow::Return(self.pause(deferred).await);
                     }
-                    Ok(_) => {}
+                    Ok(Asked::Deferred(_)) => {}
                 }
             }
         }

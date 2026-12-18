@@ -1,4 +1,4 @@
-// Host callbacks with real JavaScript functions: tools, custom steps, human hooks
+// Host callbacks with real JavaScript functions: tools, custom steps, ask handlers
 // (answer shapes, Defer), parallel branches and custom model adapters.
 
 import { describe, expect, test } from "vitest";
@@ -80,7 +80,7 @@ describe("tools", () => {
     },
     { name: "a result breaking the output contract", lookup: () => ({ amount: "lots" }), kind: "invalid_output", message: "lookup_invoice" },
     { name: "a result that is not JSON", lookup: () => ({ amount: 10n }), kind: "host", message: "not JSON-serializable" },
-    { name: "Defer from a tool", lookup: () => Defer, kind: "host", message: "only human hooks may return Defer" },
+    { name: "Defer from a tool", lookup: () => Defer, kind: "host", message: "only ask handlers may return Defer" },
   ])("$name fails the step ($kind)", async ({ lookup, kind, message }) => {
     const support = await agent(files.tools, { tools: { lookup_invoice: lookup, make_receipt: () => "x" } });
     const r = await support.run({ invoice_id: "inv-1" });
@@ -165,13 +165,15 @@ describe("custom steps", () => {
   });
 });
 
-describe("human hooks", () => {
+// `files.refund` asks with a plain `ask(...)`: the caller answers, through a `caller`
+// handler or through `resume`.
+describe("ask handlers", () => {
   const input = { order_id: "o1", amount: 40 };
 
-  test("a hook receives the AskRequest", async () => {
+  test("a handler receives the AskRequest", async () => {
     const requests: AskRequest[] = [];
     const support = await agent(files.refund);
-    support.human("review_queue", (req, ctx) => {
+    support.ask("caller", (req, ctx) => {
       requests.push(req);
       expect(ctx.step).toBe("review");
       expect(ctx.deadlineMs).toBeUndefined();
@@ -183,7 +185,7 @@ describe("human hooks", () => {
       key: "review.on.ask",
       runId: r.runId,
       step: "review",
-      hook: "review_queue",
+      to: "caller",
       question: "Refund 40 for order o1?",
       select: "one",
       min: 0,
@@ -198,14 +200,14 @@ describe("human hooks", () => {
   test("Defer pauses the run with the pending request", async () => {
     let calls = 0;
     const support = await agent(files.refund);
-    support.human("review_queue", async () => {
+    support.ask("caller", async () => {
       calls++;
       return Defer;
     });
     const r = await support.run({ order_id: "o2", amount: 40 });
     expect(r.status).toBe("paused");
     expect(r.pending).toHaveLength(1);
-    expect(r.pending[0]).toMatchObject({ key: "review.on.ask", question: "Refund 40 for order o2?", hook: "review_queue" });
+    expect(r.pending[0]).toMatchObject({ key: "review.on.ask", question: "Refund 40 for order o2?", to: "caller" });
     expect(r.output).toBeUndefined();
     expect((await support.get(r.runId))?.status).toBe("paused");
     await support.resume(r.runId, { "review.on.ask": "Approve" });
@@ -232,10 +234,10 @@ describe("human hooks", () => {
     rejects: (answer: Answer) => Promise<void>;
   }>([
     {
-      mode: "answered by the hook",
-      answer: async (answer) => (await agent(files.refund, { hooks: { review_queue: () => answer } })).run(input),
+      mode: "answered by the caller's handler",
+      answer: async (answer) => (await agent(files.refund, { humans: { caller: () => answer } })).run(input),
       rejects: async (answer) => {
-        const r = await (await agent(files.refund, { hooks: { review_queue: () => answer } })).run(input);
+        const r = await (await agent(files.refund, { humans: { caller: () => answer } })).run(input);
         expect(r.status).toBe("failed");
         expect(r.error).toMatchObject({ kind: "invalid_answer", step: "review" });
       },
@@ -243,13 +245,13 @@ describe("human hooks", () => {
     {
       mode: "answered through resume",
       answer: async (answer) => {
-        const support = await agent(files.refund, { hooks: { review_queue: () => Defer } });
+        const support = await agent(files.refund);
         const paused = await support.run(input);
         expect(paused.status).toBe("paused");
         return support.resume(paused.runId, { "review.on.ask": answer });
       },
       rejects: async (answer) => {
-        const support = await agent(files.refund, { hooks: { review_queue: () => Defer } });
+        const support = await agent(files.refund);
         const paused = await support.run(input);
         await expect(support.resume(paused.runId, { "review.on.ask": answer })).rejects.toMatchObject({
           code: "InvalidAnswer",
@@ -270,18 +272,18 @@ describe("human hooks", () => {
     });
   });
 
-  test.each<{ name: string; hook: () => unknown; message: string }>([
+  test.each<{ name: string; handler: () => unknown; message: string }>([
     {
       name: "throws",
-      hook: () => {
+      handler: () => {
         throw new Error("queue offline");
       },
       message: "queue offline",
     },
-    { name: "rejects", hook: () => Promise.reject(new Error("queue full")), message: "queue full" },
-    { name: "returns undefined", hook: () => undefined, message: "returned undefined" },
-  ])("a hook that $name fails the run", async ({ hook, message }) => {
-    const support = await agent(files.refund, { hooks: { review_queue: hook as never } });
+    { name: "rejects", handler: () => Promise.reject(new Error("queue full")), message: "queue full" },
+    { name: "returns undefined", handler: () => undefined, message: "returned undefined" },
+  ])("a handler that $name fails the run", async ({ handler, message }) => {
+    const support = await agent(files.refund, { humans: { caller: handler as never } });
     const r = await support.run(input);
     expect(r.status).toBe("failed");
     expect(r.error).toMatchObject({ kind: "host", step: "review" });
@@ -290,7 +292,8 @@ describe("human hooks", () => {
 });
 
 describe("parallel", () => {
-  function host(hook: () => unknown) {
+  /** `triage` (declared under `humans:`) answers with `triage`. */
+  function host(triage: () => unknown) {
     const calls = { lookup: 0, branches: new Set<number | undefined>() };
     const options = {
       tools: {
@@ -308,12 +311,12 @@ describe("parallel", () => {
           return { sources: [ctx.step === "note_crm" ? "crm" : "history"] };
         },
       },
-      hooks: { triage: hook as never },
+      humans: { triage: triage as never },
     };
     return { calls, options };
   }
 
-  test("branches run tools, handlers and hooks", async () => {
+  test("branches run tools, handlers and ask handlers", async () => {
     const { calls, options } = host(() => "bug");
     const r = await (await agent(files.parallel, options)).run({ ticket_id: "t1" });
     expect(r.status).toBe("completed");
@@ -327,7 +330,7 @@ describe("parallel", () => {
     const r = await support.run({ ticket_id: "t2" });
     expect(r.status).toBe("paused");
     expect(r.pending.map((p) => p.key)).toEqual(["labeling.input.text.ask#2"]);
-    expect(r.pending[0]!.branch).toBe(2);
+    expect(r.pending[0]).toMatchObject({ branch: 2, to: "triage" });
     expect(calls.lookup).toBe(1);
     const r2 = await support.resume(r.runId, { "labeling.input.text.ask": "question" });
     expect(r2.status).toBe("completed");

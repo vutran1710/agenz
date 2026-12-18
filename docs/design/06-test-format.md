@@ -31,7 +31,7 @@ mock:
     load_customer: { customer: { id: c1, tier: gold } }
   delays:                                # step or tool -> added latency (real time; keep small)
     slow_tool: 200ms
-  answers:                               # ask key -> answer (hook `mock`); absent key => Defer
+  answers:                               # ask key -> answer, whoever is asked; absent key => Defer
     handle.on.ask: { Reject: { reason: duplicate } }
 
 expect:
@@ -58,9 +58,9 @@ then:                                    # optional resume phases, in order
 * Every `llm` and `classify` step reached without a mock (`mock.steps` / `mock.sequences`) fails
   the test, unless `live: true`.
 * Mocked step values are type-checked exactly like real model results.
-* Asks use the agent's hook unless it is `cli`; the runner substitutes the `mock` hook: an answer in
-  `mock.answers` is returned immediately, otherwise the ask defers (the run pauses). Answers given in
-  `then[*].answers` are applied with `resume`.
+* Every ask, to the caller or to a declared person, is answered from `mock.answers` only: an answer
+  there is returned immediately, otherwise the ask defers (the run pauses). `http` channels are never
+  called. Answers given in `then[*].answers` are applied with `resume`.
 * Tools, handlers and custom adapters not mocked fail the step with `HostError::NotRegistered`.
 * Each test runs with a fresh `memory` store; tests run in parallel.
 

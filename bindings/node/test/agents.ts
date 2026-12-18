@@ -53,6 +53,7 @@ steps:
     handler: flag_customer
 `;
 
+/** A plain `ask(...)`: it asks the run's caller. */
 export const REFUND = `
 agenz: 1
 name: refund-review
@@ -62,7 +63,6 @@ inputs: { order_id: string, amount: number }
 outputs: { status: string, refunded: number }
 state:
   decision: RefundChoice
-human_hook: review_queue
 entry: review
 steps:
   review:
@@ -97,6 +97,8 @@ state:
   customer: Customer
   sources: set<string>
   label: string
+humans:
+  triage:
 requires:
   tools:
     lookup_customer:
@@ -126,7 +128,7 @@ steps:
   labeling:
     type: tool
     tool: echo
-    input: { text: 'ask("Label for {{ $input.ticket_id }}?", ["bug", "question"], via: triage)' }
+    input: { text: 'ask:triage("Label for {{ $input.ticket_id }}?", ["bug", "question"])' }
     output: $label
 `;
 
@@ -225,6 +227,70 @@ steps:
   wait:
     type: tool
     tool: slow
-    input: { go: 'ask("Start?", ["yes", "no"], via: gate)' }
+    input: { go: 'ask("Start?", ["yes", "no"])' }
     output: $out
+`;
+
+/**
+ * One ask: `call` is `ask` (the caller) or `ask:<name>`. `moderator` is declared without
+ * a channel, so only a registered handler or `resume` answers them.
+ */
+const publish = (call: string) => `
+agenz: 1
+name: publish
+inputs: { title: string }
+outputs: { verdict: string }
+humans:
+  moderator:
+steps:
+  review:
+    type: end
+    output:
+      verdict: '${call}("Publish {{ $input.title }}?", ["publish", "reject"])'
+`;
+
+export const ASK_CALLER = publish("ask");
+export const ASK_MODERATOR = publish("ask:moderator");
+
+/**
+ * An ask to `admin`, reached over HTTP: `ASK_URL` and `OPS_TOKEN` come from the `env`
+ * option. One retry, after the fixed 500 ms pause.
+ */
+export const ASK_HTTP = `
+agenz: 1
+name: refund-admin
+inputs: { amount: number }
+outputs: { verdict: string }
+humans:
+  admin:
+    http:
+      url: $env.ASK_URL
+      headers: { Authorization: "Bearer {{ $env.OPS_TOKEN }}" }
+      timeout: 5s
+      retry: { attempts: 1, backoff: fixed }
+steps:
+  review:
+    type: end
+    output:
+      verdict: 'ask:admin("Refund {{ $input.amount }}?", ["Approve", "Reject"])'
+`;
+
+/**
+ * `oncall` is reached through a `slack` channel, which only a plugin registered in Rust
+ * serves. `lead` (no channel, never asked) is declared after them, out of name order.
+ */
+export const ASK_SLACK = `
+agenz: 1
+name: incident
+inputs: { service: string }
+outputs: { action: string }
+humans:
+  oncall:
+    slack: { channel: "#ops" }
+  lead:
+steps:
+  page:
+    type: end
+    output:
+      action: 'ask:oncall("{{ $input.service }} is down. Roll back?", ["rollback", "wait"])'
 `;

@@ -1,4 +1,5 @@
-"""Loading and the registration check (D-20, D-23)."""
+"""Loading and the registration check (D-20). Names the host answers for are covered in
+`test_humans.py`."""
 
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ def test_missing_file_is_a_load_error(tmp_path: Path) -> None:
 def test_agent_metadata(write) -> None:
     a = agenz.agent(write("multi", MULTI))
     assert a.name == "needs-everything"
-    assert a.requirements == {"tools": ["t1"], "handlers": ["h1"], "hooks": ["desk"], "adapters": ["proxy"]}
+    assert a.requirements == {"tools": ["t1"], "handlers": ["h1"], "humans": ["desk"], "adapters": ["proxy"]}
     assert not a.sealed
     assert isinstance(a.warnings, list)
     assert "needs-everything" in repr(a)
@@ -44,9 +45,8 @@ def test_check_lists_everything_missing(write) -> None:
     assert e.agent == "needs-everything"
     assert e.missing_tools == ["t1"]
     assert e.missing_handlers == ["h1"]
-    assert e.missing_hooks == ["desk"]
     assert e.missing_adapters == ["proxy"]
-    assert e.reserved_hooks == [] and e.signature_conflicts == []
+    assert e.unknown_humans == [] and e.signature_conflicts == []
     assert "missing tools: t1" in str(e)
     assert not a.sealed
 
@@ -55,10 +55,9 @@ def test_check_lists_everything_missing(write) -> None:
     a.add_handler("h1", lambda s: None)
     with pytest.raises(RegistrationError) as ei:
         a.check()
-    assert ei.value.missing_tools == [] and ei.value.missing_hooks == ["desk"]
-    a.add_hook("desk", lambda r: "go")
+    assert ei.value.missing_tools == [] and ei.value.missing_adapters == ["proxy"]
     a.add_llm("proxy", lambda r: "ok")
-    a.check()
+    a.check()  # `desk` needs no callback: without one, its asks pause the run
     assert a.sealed
     a.check()  # idempotent
 
@@ -66,13 +65,13 @@ def test_check_lists_everything_missing(write) -> None:
 async def test_first_run_checks_registration(write) -> None:
     a = agenz.agent(write("refund", REFUND))
 
-    @a.tool("issue_refund")
-    def issue_refund(order_id: str, amount: float) -> dict:
-        return {"amount": amount, "refund_id": "r"}
+    @a.ask("caller")
+    def caller(req):  # pragma: no cover - never called
+        return "Approve"
 
     with pytest.raises(RegistrationError) as ei:
         await a.run(order_id="o", amount=1)
-    assert ei.value.missing_hooks == ["desk"]
+    assert ei.value.missing_tools == ["issue_refund"]
     with pytest.raises(RegistrationError):
         async for _ in a.stream(order_id="o", amount=1):
             pass
@@ -84,14 +83,13 @@ def test_registering_up_front_checks_immediately(write) -> None:
         agenz.agent(path, tools={"t1": lambda: "x"})
     assert ei.value.missing_tools == []
     assert ei.value.missing_handlers == ["h1"]
-    assert ei.value.missing_hooks == ["desk"]
     assert ei.value.missing_adapters == ["proxy"]
 
     a = agenz.agent(
         path,
         tools={"t1": lambda: "x"},
         handlers={"h1": lambda s: None},
-        hooks={"desk": lambda r: "go"},
+        humans={"desk": lambda r: "go"},
         llms={"proxy": lambda r: "ok"},
     )
     assert a.sealed
@@ -101,26 +99,13 @@ def test_registering_after_seal_raises(write) -> None:
     a = agenz.agent(write("multi", MULTI))
     a.add_tool("t1", lambda: "x")
     a.add_handler("h1", lambda s: None)
-    a.add_hook("desk", lambda r: "go")
+    a.add_ask("desk", lambda r: "go")
     a.add_llm("proxy", lambda r: "ok")
     a.check()
     with pytest.raises(AgentError, match="sealed"):
         a.add_tool("t2", lambda: "y")
-
-
-@pytest.mark.parametrize("name", ["cli", "mock", "defer", "webhook"])
-def test_builtin_hook_names_are_reserved(write, name: str) -> None:
-    a = agenz.agent(write("refund", REFUND))
-    with pytest.raises(RegistrationError) as ei:
-
-        @a.human(name)
-        def hook(req):  # pragma: no cover - never called
-            return "Approve"
-
-    assert ei.value.reserved_hooks == [name]
-    with pytest.raises(RegistrationError) as ei:
-        agenz.agent(write("refund2", REFUND), hooks={name: lambda r: "Approve"})
-    assert ei.value.reserved_hooks == [name]
+    with pytest.raises(AgentError, match="sealed"):
+        a.add_ask("caller", lambda r: "go")
 
 
 def test_tool_signatures_are_checked_against_the_contract(write) -> None:

@@ -43,9 +43,14 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    /// Open (or create) the database file at `path`.
+    /// Open the database file at `path`, creating it (and any missing parent
+    /// directories) when it does not exist.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty() && !d.exists()) {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| StoreError::Io(format!("cannot create the directory `{}`: {e}", dir.display())))?;
+        }
         let conn = Connection::open(path).map_err(|e| StoreError::Io(format!("open `{}`: {e}", path.display())))?;
         Self::init(conn, true)
     }

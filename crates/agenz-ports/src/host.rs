@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Cx;
 
-/// A human hook's reply.
+/// The reply to an `ask`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HumanReply {
     /// An answer; validated and used immediately.
@@ -53,7 +53,8 @@ pub struct ToolSignature {
 pub struct Registry {
     pub tools: Vec<ToolSignature>,
     pub handlers: Vec<String>,
-    pub hooks: Vec<String>,
+    /// Humans the host answers for (names from `humans:`, or `caller`).
+    pub humans: Vec<String>,
     pub adapters: Vec<String>,
 }
 
@@ -64,8 +65,8 @@ impl Registry {
     pub fn has_handler(&self, n: &str) -> bool {
         self.handlers.iter().any(|t| t == n)
     }
-    pub fn has_hook(&self, n: &str) -> bool {
-        self.hooks.iter().any(|t| t == n)
+    pub fn has_human(&self, n: &str) -> bool {
+        self.humans.iter().any(|t| t == n)
     }
     pub fn has_adapter(&self, n: &str) -> bool {
         self.adapters.iter().any(|t| t == n)
@@ -74,7 +75,7 @@ impl Registry {
     pub fn merge(mut self, other: Registry) -> Registry {
         self.tools.extend(other.tools);
         self.handlers.extend(other.handlers);
-        self.hooks.extend(other.hooks);
+        self.humans.extend(other.humans);
         self.adapters.extend(other.adapters);
         self
     }
@@ -94,8 +95,9 @@ pub trait Host: Send + Sync {
     /// `custom` steps: return field writes.
     async fn run_custom(&self, handler: &str, view: StateView, cx: &Cx) -> Result<StatePatch, HostError>;
 
-    /// `ask(...)`: answer now or defer.
-    async fn ask_human(&self, hook: &str, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
+    /// `ask(...)` and `ask:<name>(...)`: answer now, or defer (pause the run until the
+    /// answer comes through `resume`). `request.to` says who is asked.
+    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError>;
 
     /// `adapter: custom` gateways.
     async fn custom_llm(&self, handler: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError>;
@@ -116,8 +118,9 @@ impl Host for NoHost {
     async fn run_custom(&self, handler: &str, _view: StateView, _cx: &Cx) -> Result<StatePatch, HostError> {
         Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() })
     }
-    async fn ask_human(&self, hook: &str, _request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
-        Err(HostError::NotRegistered { what: "hook".into(), name: hook.into() })
+    /// Nobody answers here: every ask pauses the run.
+    async fn ask_human(&self, _request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
+        Ok(HumanReply::Defer)
     }
     async fn custom_llm(&self, handler: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
         Err(GatewayError::Config(format!("custom adapter `{handler}` is not registered")))

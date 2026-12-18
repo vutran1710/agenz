@@ -80,7 +80,6 @@ outputs:
 state:
   decision: RefundChoice
   refund: Refund
-human_hook: desk
 requires:
   tools:
     issue_refund:
@@ -153,7 +152,7 @@ steps:
 """
 
 PARALLEL_ASK = PARALLEL.replace("name: fan-out", "name: fan-out-ask").replace(
-    "input: { text: from b }", """input: { text: 'ask("Text for b?", ["x", "y"], via: desk)' }"""
+    "input: { text: from b }", """input: { text: 'ask("Text for b?", ["x", "y"])' }"""
 )
 
 SLOW = """
@@ -236,6 +235,8 @@ gateways:
     handler: proxy
 models:
   main: { gateway: internal, model: m }
+humans:
+  desk:
 requires:
   tools:
     t1: { input: {}, output: string }
@@ -253,7 +254,7 @@ steps:
     next: c
   c:
     type: match
-    on: 'ask("Go?", Go, via: desk)'
+    on: 'ask:desk("Go?", Go)'
     cases:
       go: d
       stop: d
@@ -297,10 +298,75 @@ inputs:
   suggested: list<string>
 outputs:
   answer: json
-human_hook: desk
 steps:
   finish:
     type: end
     output:
       answer: '{expr}'
+"""
+
+
+def people_agent(expr: str) -> str:
+    """An agent that declares `moderator` (no channel) and outputs the answer to `expr`:
+    `ask(...)` (the caller) or `ask:moderator(...)`."""
+    return f"""
+agenz: 1
+name: people
+types:
+  Verdict: Approve | Reject
+outputs:
+  verdict: Verdict
+humans:
+  moderator:
+steps:
+  decide:
+    type: end
+    output:
+      verdict: '{expr}'
+"""
+
+
+def http_agent(url: str) -> str:
+    """An agent that asks `admin`, who is reached by POSTing to `url` (with the query
+    `?team=ops`; the bearer token comes from `$env.OPS_TOKEN`; one retry, 500 ms apart).
+    The options are named like Python `requests` arguments, plus `retry`."""
+    return (
+        """
+agenz: 1
+name: http-people
+types:
+  Verdict: Approve | Reject
+outputs:
+  verdict: Verdict
+humans:
+  admin:
+    http:
+      url: "URL"
+      params: { team: ops }
+      headers: { Authorization: "Bearer {{ $env.OPS_TOKEN }}" }
+      timeout: 5s
+      retry: { attempts: 1, backoff: fixed }
+steps:
+  decide:
+    type: end
+    output:
+      verdict: 'ask:admin("Refund?", Verdict)'
+"""
+    ).replace("URL", url)
+
+
+ONCALL = """
+agenz: 1
+name: oncall
+types:
+  Verdict: Approve | Reject
+outputs:
+  verdict: Verdict
+humans:
+  oncall: { slack: { channel: "#ops" } }
+steps:
+  decide:
+    type: end
+    output:
+      verdict: 'ask:oncall("Page the team?", Verdict)'
 """

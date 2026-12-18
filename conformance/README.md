@@ -5,9 +5,9 @@ Test files and invalid fixtures use the formats in `docs/design/06-test-format.m
 
 ```
 conformance/
-  agents/    NN-topic.agenz.yaml               44 valid agents, one or two features each
-  tests/     NN-topic-<case>.agenz-test.yaml   104 tests; every agent has at least one
-  invalid/   <code>-<case>.agenz.yaml          50 agents that must fail to load (or warn)
+  agents/    NN-topic.agenz.yaml               45 valid agents, one or two features each
+  tests/     NN-topic-<case>.agenz-test.yaml   105 tests; every agent has at least one
+  invalid/   <code>-<case>.agenz.yaml          58 agents that must fail to load (or warn)
 ```
 
 Run it with `agenz test conformance/`. Every `llm` and `classify` step is mocked. The gateways
@@ -20,6 +20,8 @@ through `env:`.
 - Each `# expect: <Code> @ <path>` line must match a diagnostic exactly, by code and by YAML path.
   Other diagnostics, such as cascades, are allowed. A fixture whose expectations are all warnings
   must load.
+- Fixtures are checked as `agenz validate` does: the loader, then the options of built-in
+  channels (`http`), as creating the agent would (`parse-human-http-unknown-option`).
 - **A line without `@ <path>`** (`# expect: Parse`) matches that code at any path. YAML syntax errors
   carry no path, because the parser reports only a position. This extends 06-test-format.md.
 - `# skip: <reason>` on its own line: the runner reports the fixture as skipped. It is used only by
@@ -118,9 +120,9 @@ Each agent's tests share its `NN-` prefix.
 | `map`: `max_concurrency`, group timeout | 33 |
 | `ask`: sum-type choices with payloads, pause and resume via `then:` | 34 |
 | `ask` with `custom: true` (D-14) | 35 |
-| `ask`: dynamic list choices, an ask in tool input, the `cli` hook | 36 |
+| `ask:<name>`: dynamic list choices, an ask in tool input, a person with an `http` channel (never called by the runner) | 36 |
 | `ask`: `select: many` with min and max, several asks in one step | 37 |
-| Two asks in one expression (`.ask`, `.ask.2`, D-16), `via=` | 38 |
+| Two asks in one expression (`.ask`, `.ask.2`, D-16): the caller and `ask:<name>`, `name=value` arguments | 38 |
 | Asks inside map branches (`#<branch>`, D-15) | 39 |
 | CEL: operators, `in`, `size`, `contains`, `startsWith`, `matches`, `all`/`exists`/`map`/`filter`, `has`, ternary, `??` | 40 |
 | Templates: interpolation, `json`/`yaml`/`bullet`, non-strings as compact JSON, `$$` | 41 |
@@ -165,7 +167,8 @@ Implementers: these are choices. Check them and push back where you disagree.
 
 **Asks**
 
-10. The test runner substitutes `mock` for every hook (`human_hook: cli` included).
+10. The test runner answers every ask from `answers:`, to the caller or to a declared person;
+    `http` channels are never called.
 11. On resume, the step re-runs its ask phase. Earlier answers hold. All asks of a step's ask phase
     are requested before the run pauses.
 12. `pending` order: the source order of the asks, then the branch index.

@@ -13,7 +13,6 @@ outputs:
   note: string
 state:
   handling: json
-human_hook: mock
 entry: handle
 steps:
   handle:

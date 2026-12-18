@@ -11,7 +11,7 @@ The raw research, with sources and examples, is in
 | out | OpenRouter | `/api/v1`, OpenAI-compatible plus extras | `agenz-gateways::openrouter` |
 | out | Cloudflare AI Gateway | provider-native endpoints | `agenz-gateways::cloudflare` |
 | out | MCP Streamable HTTP | 2026-07-28, with fallback to 2025-11-25 / 06-18 / 03-26 | `agenz-tools::mcp` |
-| out | HTTP tools, handlers and webhooks | Agenz-defined (below) | `agenz-tools::http`, `::host` |
+| out | HTTP tools, handlers and people's `http` channels | Agenz-defined (below) | `agenz-tools::http`, `::host`, `::human` |
 | in | Native REST + SSE | Agenz v1 | `agenz-server::rest` |
 | in | AG-UI over HTTP + SSE | AG-UI 1.0 (`@ag-ui/core` 1.0.x) | `agenz-server::agui` |
 | in | A2A JSON-RPC + SSE | A2A v1.0 (v1.0.1) | `agenz-server::a2a` |
@@ -77,7 +77,7 @@ Streamable HTTP.
 - **Cancellation.** A cancelled call sends `notifications/cancelled` (legacy) or drops the
   request stream (modern).
 
-## 3. HTTP tools, handlers and webhooks (server mode)
+## 3. HTTP tools, handlers (server mode) and people with an `http` channel
 
 - **Tools.** `POST {url}` (or the configured method) with the tool input as the JSON body.
   `GET` sends scalar inputs as the query string.
@@ -89,8 +89,18 @@ Streamable HTTP.
   is a `StatePatch`: `{ field: value, … }` (each value written through the field's reducer),
   `{ "writes": [{field, value}] }`, or that list alone. It is applied with type checks
   (`state` errors, D-40). `null` means no change.
-- **Webhook hooks.** `POST` with the body `AskRequest`, then defer: the answer arrives
-  later through `resume`. A failed notification is logged, and the ask still defers.
+- **People** (`humans.<name>.http`, in the agent file; embedded and served alike). The
+  config is `url` plus optional extras named like Python `requests` kwargs (`method`,
+  default POST; `params`, `headers`, `cookies`, `auth`, `timeout`, `allow_redirects`,
+  `verify`, `cert`, `proxies`; and Agenz's `retry`). The request carries the body
+  `AskRequest` (`to` names the person) and the `Idempotency-Key: <run_id>/<ask key>`
+  header, the same on every attempt. The step waits for the response:
+  - 2xx with `{"answer": <value>}`: the answer, validated like a `resume` answer.
+  - A timed-out attempt (`http.timeout`, default 5m), 408, 429, 5xx or a connection error:
+    retried per `http.retry` (default 3 retries, exponential backoff from 500 ms), never
+    past the ask's own `timeout`. When attempts run out on timeouts, the ask has timed out
+    (`default`, else `on_timeout`); on other errors the step fails (`host`).
+  - Any other status, or a 2xx without `answer`: the step fails (`host`).
 - **Headers on every call.**
   - `x-agenz-run-id`, `x-agenz-step` and W3C `traceparent`.
   - Configured headers; values may use `$env.X`.

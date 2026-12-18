@@ -22,7 +22,7 @@ export interface NativeAgent {
   /** `{ name, version, description, requirements, warnings }` (JSON). */
   info(): string;
   readonly sealed: boolean;
-  /** Build with the registered names (`{ tools, handlers, hooks, adapters }` JSON) and check them. */
+  /** Build with the registered names (`{ tools, handlers, humans, adapters }` JSON) and check them. */
   seal(registryJson: string): void;
   run(inputJson: string, token: NativeCancelToken): Promise<string>;
   stream(inputJson: string, token: NativeCancelToken): NativeRunStream;

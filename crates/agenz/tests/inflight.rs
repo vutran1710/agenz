@@ -1,11 +1,10 @@
 //! Runs executing in this process are visible to `wait` and `cancel` before their
-//! first checkpoint, and host hooks may not take a built-in hook name.
+//! first checkpoint.
 
 use std::time::Duration;
 
 use agenz::model::HostError;
-use agenz::{AgentBuilder, AgentError, HumanReply, RunStatus};
-use rstest::rstest;
+use agenz::{AgentBuilder, RunStatus};
 use serde_json::{Value, json};
 
 /// One slow tool step on the memory store: nothing is checkpointed until it ends.
@@ -99,40 +98,4 @@ async fn unknown_runs_are_none() {
     let id = agenz::model::RunId::new();
     assert_eq!(agent.wait(id, Duration::from_millis(10)).await.unwrap(), None);
     assert_eq!(agent.get(id).await.unwrap(), None);
-}
-
-const ASKS: &str = r#"
-agenz: 1
-name: asks
-outputs: { ok: bool }
-state: { ok: bool }
-human_hook: review
-entry: confirm
-steps:
-  confirm:
-    type: match
-    on: 'ask("Proceed?", [true, false])'
-    output: $ok
-    cases: { true: done, false: done }
-  done:
-    type: end
-    output: { ok: $ok }
-"#;
-
-#[rstest]
-#[case::cli("cli")]
-#[case::mock("mock")]
-#[case::defer("defer")]
-#[case::webhook("webhook")]
-fn host_hooks_may_not_use_builtin_names(#[case] name: &str) {
-    let err = AgentBuilder::from_source(ASKS, None)
-        .env_map(std::iter::empty())
-        .hook("review", |_, _| async { Ok(HumanReply::Defer) })
-        .hook(name, |_, _| async { Ok(HumanReply::Defer) })
-        .build()
-        .unwrap_err();
-    match err {
-        AgentError::Registration(r) => assert_eq!(r.reserved_hooks, vec![name.to_string()]),
-        other => panic!("{other:?}"),
-    }
 }

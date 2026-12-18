@@ -34,6 +34,10 @@ use crate::yaml::NodeKind;
 /// Known capabilities of a model on a gateway.
 pub type CapsFn = dyn Fn(&GatewayDecl, &str) -> Option<Caps>;
 
+/// Reads a `prompts:` directory, given as written in the file: every `.md` file directly
+/// in it, as (file name, text), or a message saying why it cannot be read.
+pub type PromptsFn = dyn Fn(&str) -> Result<Vec<(String, String)>, String>;
+
 /// What the loader needs from the outside world.
 pub struct LoadOptions<'a> {
     /// Environment variables, for `$env.X` in config values.
@@ -46,6 +50,9 @@ pub struct LoadOptions<'a> {
     pub strict_env: bool,
     /// Shown in error reports (usually the file path).
     pub origin: Option<String>,
+    /// Reads the `prompts:` directory. Without it an agent that sets `prompts:` fails to
+    /// load (there is nowhere to read the files from).
+    pub prompts: Option<&'a PromptsFn>,
 }
 
 fn no_env(_: &str) -> Option<String> {
@@ -54,7 +61,7 @@ fn no_env(_: &str) -> Option<String> {
 
 impl Default for LoadOptions<'_> {
     fn default() -> Self {
-        LoadOptions { env: &no_env, caps: None, strict_env: true, origin: None }
+        LoadOptions { env: &no_env, caps: None, strict_env: true, origin: None, prompts: None }
     }
 }
 
@@ -81,7 +88,9 @@ const TOP_KEYS: &[&str] = &[
     "models",
     "limits",
     "checkpoints",
-    "human_hook",
+    "prompts",
+    "humans",
+    "human_hook", // gone; reported with a pointer to `humans:` below
     "requires",
     "entry",
     "steps",
@@ -190,7 +199,15 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
             }
         },
     };
-    let human_hook = get_str(&root, "human_hook", "", d);
+    if let Some(h) = root.get("human_hook") {
+        d.at(
+            DiagCode::Parse,
+            "human_hook",
+            h,
+            "`human_hook` is gone: a plain `ask(...)` asks the run's caller; declare other people under `humans:` and ask them with `ask:<name>(...)`",
+        );
+    }
+    let humans = config::humans(root.get("humans"), opts, d);
 
     // Types and state.
     let table = types::declare_types(root.get("types"), d);
@@ -243,13 +260,17 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
     let limits = config::limits(root.get("limits"), d);
     let checkpoints = config::checkpoints(root.get("checkpoints"), opts, d);
     let tools = config::requires(root.get("requires"), &resolver, d);
+    let prompt_dir = config::prompts(&root, opts, d);
 
     // Steps: structure.
     let Some(steps_node) = root.get("steps") else {
         d.at(DiagCode::Parse, "steps", &root, "`steps` is required");
         return None;
     };
-    let drafts = steps::drafts(steps_node, &state_names, &resolver, d);
+    let drafts = steps::drafts(steps_node, &state_names, &resolver, prompt_dir.as_ref(), d);
+    if let Some(p) = &prompt_dir {
+        steps::unused_prompt_files(p, &drafts, d);
+    }
     let step_ids: IndexSet<String> = drafts.iter().map(|s| s.id.to_string()).collect();
     for (key, lim) in [("limits.on_limit", &limits.on_limit), ("limits.on_timeout", &limits.on_timeout)] {
         if let OnLimit::Goto(s) = lim
@@ -308,7 +329,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
         tools: &tools,
         models: &models,
         gateways: &gateways,
-        human_hook: human_hook.as_deref(),
+        humans: &humans,
         asks: IndexMap::new(),
         ask_counter: 0,
         opts,
@@ -334,9 +355,6 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
             _ => {}
         }
     }
-    for a in asks.values() {
-        add(&mut req.hooks, &a.via);
-    }
     for m in models.values() {
         for t in m.targets() {
             if let Some(gw) = gateways.get(&t.gateway)
@@ -361,7 +379,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
         models: models.clone(),
         limits,
         checkpoints,
-        human_hook,
+        humans,
         tools: tools.clone(),
         entry: drafts[entry].id.clone(),
         steps,
@@ -369,7 +387,9 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
         trace_content,
         requirements: req,
     };
-    if program.can_pause() && program.checkpoints.as_ref().is_none_or(|c| c.store == StoreKind::Memory) {
+    // Without a `checkpoints:` block the host chooses the store (memory by default, which
+    // is enough for one process); only a file that pins `memory` itself is warned.
+    if program.can_pause() && program.checkpoints.as_ref().is_some_and(|c| c.store == StoreKind::Memory) {
         let first = program.asks.values().next().map(|a| a.id.to_string()).unwrap_or_default();
         d.push(
             DiagCode::PausableWithMemoryStore,
@@ -700,7 +720,18 @@ fn build_kind(
     let path = s.path.as_str();
     let node = s.node;
     match &s.kind {
-        DKind::Llm { model, system, prompt, input, tools, max_tool_rounds, response, output } => {
+        DKind::Llm {
+            model,
+            system,
+            prompt,
+            prompt_file,
+            system_file,
+            input,
+            tools,
+            max_tool_rounds,
+            response,
+            output,
+        } => {
             let alias = c.model_for(model.as_deref(), path, node);
             let mut ok = alias.is_some();
             for t in tools {
@@ -714,21 +745,31 @@ fn build_kind(
                     ok = false;
                 }
             }
-            let system = match system {
-                Some(n) => {
+            let system = match (system, system_file) {
+                (Some(n), _) => {
                     let t = c.template(env, n, &join(path, "system"));
                     ok &= t.is_some();
                     t
                 }
-                None => None,
+                (None, Some(f)) => {
+                    let t = c.template_file(env, f, &join(path, "system"), node);
+                    ok &= t.is_some();
+                    t
+                }
+                (None, None) => None,
             };
-            let prompt = match prompt {
-                Some(n) => {
+            let prompt = match (prompt, prompt_file) {
+                (Some(n), _) => {
                     let t = c.template(env, n, &join(path, "prompt"));
                     ok &= t.is_some();
                     t
                 }
-                None => None,
+                (None, Some(f)) => {
+                    let t = c.template_file(env, f, &join(path, "prompt"), node);
+                    ok &= t.is_some();
+                    t
+                }
+                (None, None) => None,
             };
             let input = match input {
                 Some(n) => match c.value(env, n, &join(path, "input"), "input", &s.id, asks) {

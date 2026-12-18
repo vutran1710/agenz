@@ -1,5 +1,6 @@
-//! The `cli` human hook: asks in the terminal. When stdin is not a terminal, or the
-//! user enters an empty line, the ask defers and the run pauses.
+//! Asks put to the person at the terminal: `agenz run` answers, in the terminal, every
+//! ask that no mocked answer or `http` channel answers. When stdin is not a terminal,
+//! or the user enters an empty line, the ask defers and the run pauses.
 
 use std::io::{BufRead, IsTerminal, Write};
 
@@ -8,14 +9,14 @@ use agenz::ports::{Registry, async_trait};
 use agenz::{Cx, Host, HumanReply, StateView};
 use serde_json::{Map, Value, json};
 
-/// Terminal prompts for `ask(...)`.
+/// Terminal prompts for asks.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CliHook;
+pub struct Terminal;
 
 #[async_trait]
-impl Host for CliHook {
+impl Host for Terminal {
     fn registry(&self) -> Registry {
-        Registry { hooks: vec!["cli".into()], ..Default::default() }
+        Registry::default()
     }
     async fn call_tool(&self, name: &str, _: Value, _: &Cx) -> Result<Value, HostError> {
         Err(HostError::NotRegistered { what: "tool".into(), name: name.into() })
@@ -23,7 +24,7 @@ impl Host for CliHook {
     async fn run_custom(&self, handler: &str, _: StateView, _: &Cx) -> Result<StatePatch, HostError> {
         Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() })
     }
-    async fn ask_human(&self, _hook: &str, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
+    async fn ask_human(&self, request: &AskRequest, _cx: &Cx) -> Result<HumanReply, HostError> {
         if !std::io::stdin().is_terminal() {
             return Ok(HumanReply::Defer);
         }
@@ -82,7 +83,11 @@ fn fill_form(form: &Value, input: &mut dyn BufRead, out: &mut dyn Write) -> Opti
 
 /// Prompt for one ask. Exposed for tests.
 pub fn prompt(req: &AskRequest, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<HumanReply, HostError> {
-    let _ = writeln!(out, "\n? {}", req.question);
+    if req.to == agenz::model::CALLER {
+        let _ = writeln!(out, "\n? {}", req.question);
+    } else {
+        let _ = writeln!(out, "\n? {}  (for {})", req.question, req.to);
+    }
     for (i, c) in req.choices.iter().enumerate() {
         let form = if c.form.is_some() { " …" } else { "" };
         let _ = writeln!(out, "  {}) {}{form}", i + 1, c.label);

@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::exec::{Hop, StepCtx};
-use crate::run::{Exec, Gate, Prepared, Shared, bind_answers, call_hooks, exec_timed, gate, prepare_asks};
+use crate::run::{Asked, Exec, Gate, Prepared, Shared, bind_answers, call_humans, exec_timed, gate, prepare_asks};
 use crate::scope::eval_value;
 use crate::{ask_key, state};
 
@@ -162,21 +162,28 @@ async fn run_branch(
         };
         match prepared {
             Err(e) => return fail(b, e),
-            Ok(Prepared::TimedOut) => match step.on_timeout.clone().unwrap_or_else(|| p.limits.on_timeout.clone()) {
-                OnLimit::Goto(s) if s != at => {
+            Ok(Prepared::TimedOut) => match ask_timed_out(step, &p, &at) {
+                Ok(s) => {
                     b.at = Some(s);
                     continue;
                 }
-                _ => return fail(b, RunError::new(ErrorKind::Timeout, "an ask timed out").in_step(&at)),
+                Err(e) => return fail(b, e),
             },
             Ok(Prepared::Ready) => {}
-            Ok(Prepared::Ask(reqs)) => match call_hooks(&sh, step, branch, reqs, &mut b.answers).await {
+            Ok(Prepared::Ask(reqs)) => match call_humans(&sh, step, branch, reqs, &mut b.answers).await {
                 Err(e) => return fail(b, e),
-                Ok(deferred) if !deferred.is_empty() => {
+                Ok(Asked::TimedOut) => match ask_timed_out(step, &p, &at) {
+                    Ok(s) => {
+                        b.at = Some(s);
+                        continue;
+                    }
+                    Err(e) => return fail(b, e),
+                },
+                Ok(Asked::Deferred(deferred)) if !deferred.is_empty() => {
                     b.status = BranchStatus::Paused;
                     return (b, deferred);
                 }
-                Ok(_) => {}
+                Ok(Asked::Deferred(_)) => {}
             },
         }
         let locals = bind_answers(&sh, step, branch, &b.locals, &b.answers);
@@ -404,4 +411,17 @@ pub(crate) async fn run(
         writes.push(Write::new(o.field.clone(), value.clone()));
     }
     Outcome::Done { value, writes }
+}
+
+/// Where a branch goes when an ask in `step` timed out without a default: the step's
+/// (or the agent's) `on_timeout` target, else the branch fails.
+fn ask_timed_out(
+    step: &Step,
+    p: &agenz_model::Program,
+    at: &agenz_model::StepId,
+) -> Result<agenz_model::StepId, RunError> {
+    match step.on_timeout.clone().unwrap_or_else(|| p.limits.on_timeout.clone()) {
+        OnLimit::Goto(s) if &s != at => Ok(s),
+        _ => Err(RunError::new(ErrorKind::Timeout, "an ask timed out").in_step(at)),
+    }
 }

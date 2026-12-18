@@ -229,11 +229,13 @@ outputs: { decision: string }
 types:
   Decision: Approve | Reject
 state: { decision: Decision }
+humans:
+  desk:
 entry: review
 steps:
   review:
     type: match
-    on: 'ask("Refund {{ $input.amount }}?", Decision, via: desk, timeout: 1h, default: Reject)'
+    on: 'ask:desk("Refund {{ $input.amount }}?", Decision, timeout: 1h, default: Reject)'
     output: $decision
     cases:
       Approve: done
@@ -248,11 +250,7 @@ steps:
 async fn ask_timeout_uses_the_default_answer() {
     let clock = FakeClock::at(1_000_000);
     let llm = ScriptedLlm::new([]);
-    let agent = builder(REVIEW, &llm)
-        .clock(clock.clone())
-        .hook("desk", |_req, _cx| async { Ok(HumanReply::Defer) })
-        .build()
-        .unwrap();
+    let agent = builder(REVIEW, &llm).clock(clock.clone()).build().unwrap();
     let r = agent.run(json!({"amount": 40})).await.unwrap();
     assert_eq!(r.status, RunStatus::Paused);
     assert_eq!(r.pending[0].deadline_ms, Some(1_000_000 + 3_600_000));
@@ -272,7 +270,7 @@ async fn ask_timeout_uses_the_default_answer() {
 #[tokio::test]
 async fn invalid_answers_are_rejected_and_the_run_stays_paused(#[case] answers: Value) {
     let llm = ScriptedLlm::new([]);
-    let agent = builder(REVIEW, &llm).hook("desk", |_r, _c| async { Ok(HumanReply::Defer) }).build().unwrap();
+    let agent = builder(REVIEW, &llm).build().unwrap();
     let r = agent.run(json!({"amount": 40})).await.unwrap();
     let e = agent.resume(r.run_id, obj(answers)).await.unwrap_err();
     assert!(matches!(e, AgentError::Engine(EngineError::InvalidAnswer { .. })), "{e}");
@@ -282,7 +280,7 @@ async fn invalid_answers_are_rejected_and_the_run_stays_paused(#[case] answers: 
 #[tokio::test]
 async fn a_bare_ask_id_is_accepted_and_a_finished_run_is_not_paused() {
     let llm = ScriptedLlm::new([]);
-    let agent = builder(REVIEW, &llm).hook("desk", |_r, _c| async { Ok(HumanReply::Defer) }).build().unwrap();
+    let agent = builder(REVIEW, &llm).build().unwrap();
     let r = agent.run(json!({"amount": 40})).await.unwrap();
     // A bare ask id is accepted when unambiguous.
     let r2 = agent.resume(r.run_id, obj(json!({"review.on.ask": "Approve"}))).await.unwrap();
@@ -292,10 +290,10 @@ async fn a_bare_ask_id_is_accepted_and_a_finished_run_is_not_paused() {
 }
 
 #[tokio::test]
-async fn hook_answers_immediately() {
+async fn a_handler_answers_immediately() {
     let llm = ScriptedLlm::new([]);
     let agent = builder(REVIEW, &llm)
-        .hook("desk", |req, _cx| async move {
+        .ask("desk", |req, _cx| async move {
             assert_eq!(req.question, "Refund 40?");
             assert_eq!(req.choices.len(), 2);
             Ok(HumanReply::Answer(json!("Approve")))
@@ -306,19 +304,29 @@ async fn hook_answers_immediately() {
     assert_eq!(r.status, RunStatus::Completed);
 }
 
-#[rstest]
-#[case::tool(TOOLS_AGENT, &["lookup_order"], &[])]
-#[case::hook(REVIEW, &[], &["desk"])]
 #[tokio::test]
-async fn registration_lists_everything_missing(#[case] body: &str, #[case] tools: &[&str], #[case] hooks: &[&str]) {
+async fn registration_lists_everything_missing() {
     let llm = ScriptedLlm::new([]);
-    let e = builder(body, &llm).build().unwrap_err();
+    let e = builder(TOOLS_AGENT, &llm).build().unwrap_err();
     match e {
-        AgentError::Registration(r) => {
-            assert_eq!(r.missing_tools, tools);
-            assert_eq!(r.missing_hooks, hooks);
-        }
+        AgentError::Registration(r) => assert_eq!(r.missing_tools, ["lookup_order"]),
         other => panic!("{other}"),
+    }
+}
+
+/// Answering for someone the agent does not declare is most likely a typo.
+#[rstest]
+#[case::declared("desk", &[])]
+#[case::the_caller("caller", &[])]
+#[case::undeclared("dsek", &["dsek"])]
+#[tokio::test]
+async fn registration_rejects_answers_for_unknown_people(#[case] name: &str, #[case] unknown: &[&str]) {
+    let llm = ScriptedLlm::new([]);
+    let r = builder(REVIEW, &llm).ask(name, |_r, _c| async { Ok(HumanReply::Defer) }).build();
+    match r {
+        Ok(_) => assert!(unknown.is_empty()),
+        Err(AgentError::Registration(r)) => assert_eq!(r.unknown_humans, unknown),
+        Err(other) => panic!("{other}"),
     }
 }
 
@@ -340,7 +348,7 @@ steps:
   b:
     type: tool
     tool: echo
-    input: { text: 'ask("Text for b?", ["x", "y"], via: desk)' }
+    input: { text: 'ask("Text for b?", ["x", "y"])' }
   done:
     type: end
     output:
@@ -362,7 +370,6 @@ async fn ask_in_a_parallel_branch_pauses_only_that_branch() {
             c2.lock().unwrap().push(v.clone());
             async move { Ok(v["text"].clone()) }
         })
-        .hook("desk", |_r, _c| async { Ok(HumanReply::Defer) })
         .build()
         .unwrap();
     let r = agent.run(Value::Null).await.unwrap();
@@ -418,13 +425,7 @@ async fn sqlite_runs_resume_in_another_agent_instance() {
     let dir = tempfile::tempdir().unwrap();
     let uri = format!("sqlite://{}", dir.path().join("runs.db").display());
     let llm = ScriptedLlm::new([]);
-    let make = || {
-        builder(REVIEW, &llm)
-            .checkpoints(Checkpoints::Uri(uri.clone()))
-            .hook("desk", |_r, _c| async { Ok(HumanReply::Defer) })
-            .build()
-            .unwrap()
-    };
+    let make = || builder(REVIEW, &llm).checkpoints(Checkpoints::Uri(uri.clone())).build().unwrap();
     let a1 = make();
     let r = a1.run(json!({"amount": 5})).await.unwrap();
     assert_eq!(r.status, RunStatus::Paused);
@@ -442,18 +443,10 @@ async fn sqlite_runs_resume_in_another_agent_instance() {
 async fn changed_agents_need_allow_upgrade() {
     let llm = ScriptedLlm::new([]);
     let store: Arc<dyn agenz::CheckpointStore> = Arc::new(agenz_stores::MemoryStore::new());
-    let a1 = builder(REVIEW, &llm)
-        .checkpoints(Checkpoints::Store(store.clone()))
-        .hook("desk", |_r, _c| async { Ok(HumanReply::Defer) })
-        .build()
-        .unwrap();
+    let a1 = builder(REVIEW, &llm).checkpoints(Checkpoints::Store(store.clone())).build().unwrap();
     let r = a1.run(json!({"amount": 5})).await.unwrap();
     let changed = REVIEW.replace("Refund {{", "Refund now {{");
-    let a2 = builder(&changed, &llm)
-        .checkpoints(Checkpoints::Store(store.clone()))
-        .hook("desk", |_r, _c| async { Ok(HumanReply::Defer) })
-        .build()
-        .unwrap();
+    let a2 = builder(&changed, &llm).checkpoints(Checkpoints::Store(store.clone())).build().unwrap();
     let answers = obj(json!({"review.on.ask": "Approve"}));
     let e = a2.resume(r.run_id, answers.clone()).await.unwrap_err();
     assert!(matches!(e, AgentError::Engine(EngineError::IncompatibleCheckpoint(_))), "{e}");
@@ -467,11 +460,7 @@ async fn wall_timeout_applies_to_paused_runs() {
     let body = REVIEW.replace("name: review", "name: review\nlimits:\n  timeout: { wall: 1m }");
     let clock = FakeClock::at(0);
     let llm = ScriptedLlm::new([]);
-    let agent = builder(&body, &llm)
-        .clock(clock.clone())
-        .hook("desk", |_r, _c| async { Ok(HumanReply::Defer) })
-        .build()
-        .unwrap();
+    let agent = builder(&body, &llm).clock(clock.clone()).build().unwrap();
     let r = agent.run(json!({"amount": 5})).await.unwrap();
     assert_eq!(r.status, RunStatus::Paused);
     clock.advance(120_000);

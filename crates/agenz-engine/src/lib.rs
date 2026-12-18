@@ -1,7 +1,7 @@
 //! Agenz engine: executes a [`Program`] on Tokio.
 //!
 //! The engine reaches the outside world only through the ports: [`LlmAdapter`]s for
-//! model calls, the [`Host`] for tools, custom steps and human hooks, and a
+//! model calls, the [`Host`] for tools, custom steps and asks to people, and a
 //! [`CheckpointStore`] for persistence.
 
 mod ask;

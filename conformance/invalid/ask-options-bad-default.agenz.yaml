@@ -5,7 +5,6 @@ agenz: 1
 name: release-gate
 types:
   Confirm: ship | hold
-human_hook: mock
 outputs:
   shipped: bool
 entry: confirm

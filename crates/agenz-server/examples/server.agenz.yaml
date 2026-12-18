@@ -68,13 +68,10 @@ handlers:
   score_lead:
     http: { url: "https://crm.internal/score" }
 
-# Human hooks. Every hook of a served agent resolves to `defer` (the ask shows up on
-# the run's pending list and is answered through resume) unless mapped to a webhook
-# here, which is notified and then defers.
-hooks:
-  review_queue:
-    webhook: { url: "https://reviews.internal/agenz", headers: { X-Token: $env.REVIEW_TOKEN ?? "dev" } }
-human_hook: defer   # what an agent's default human hook resolves to
+# People are declared in each agent file, under `humans:`. A person with an `http`
+# channel gets the question POSTed and answers in the response; every other ask (a
+# plain `ask(...)` to the run's caller, or someone without a channel) pauses the run:
+# it shows up on the run's pending list and is answered through resume.
 
 # Wait this long for running runs on SIGTERM / Ctrl-C, then cancel the rest
 # (they checkpoint as stopped).

@@ -27,9 +27,6 @@ use crate::store::PyStore;
 use crate::stream::EventStream;
 use pyo3_async_runtimes::TaskLocals;
 
-/// Built-in hook names a host may not register (D-23).
-const RESERVED_HOOKS: &[&str] = &["cli", "mock", "defer", "webhook"];
-
 /// The value of an awaitable: converted to Python (or raised) once attached.
 pub(crate) struct Out<T>(pub Result<T, Failure>);
 
@@ -186,14 +183,6 @@ impl NativeAgent {
         if !func.is_callable() {
             return Err(PyTypeError::new_err(format!("{} `{name}` must be callable", kind.noun())));
         }
-        if kind == Kind::Hook && RESERVED_HOOKS.contains(&name.as_str()) {
-            let core = CoreRegistration {
-                agent: self.current().program().name.clone(),
-                reserved_hooks: vec![name],
-                ..Default::default()
-            };
-            return Err(Failure::Registration(Registration { core, signature_conflicts: vec![] }).into_pyerr(func.py()));
-        }
         let st = self.lock();
         if matches!(&*st, State::Sealed(_)) {
             return Err(AgentError::new_err(format!(
@@ -293,13 +282,16 @@ impl NativeAgent {
         Ok(pythonize::pythonize(py, self.current().warnings())?)
     }
 
-    /// What the agent needs from the host: `{tools, handlers, hooks, adapters}`.
+    /// What the agent needs from the host: `{tools, handlers, adapters}`, plus `humans`:
+    /// the people it declares under `humans:` (in file order), whom the host may answer for.
     #[getter]
     fn requirements<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let a = self.current();
-        let r = &a.program().requirements;
+        let p = a.program();
+        let r = &p.requirements;
+        let humans: Vec<String> = p.humans.keys().cloned().collect();
         let m: HashMap<&str, &Vec<String>> =
-            [("tools", &r.tools), ("handlers", &r.handlers), ("hooks", &r.hooks), ("adapters", &r.adapters)].into();
+            [("tools", &r.tools), ("handlers", &r.handlers), ("humans", &humans), ("adapters", &r.adapters)].into();
         Ok(pythonize::pythonize(py, &m)?)
     }
 
@@ -331,9 +323,12 @@ impl NativeAgent {
         self.register(Kind::Handler, name, func, ctx, None)
     }
 
+    /// Register an ask handler: it answers the asks to `name`, a person declared under
+    /// `humans:` (whose channel it then replaces), or `caller` for a plain `ask(...)`. Any
+    /// other name fails the registration check (`unknown_humans`).
     #[pyo3(signature = (name, func, *, ctx = false))]
-    fn register_hook(&self, name: String, func: Bound<'_, PyAny>, ctx: bool) -> PyResult<()> {
-        self.register(Kind::Hook, name, func, ctx, None)
+    fn register_ask(&self, name: String, func: Bound<'_, PyAny>, ctx: bool) -> PyResult<()> {
+        self.register(Kind::Ask, name, func, ctx, None)
     }
 
     #[pyo3(signature = (name, func, *, ctx = false))]

@@ -44,7 +44,7 @@ export function toAskRequest(w: Obj): Api.AskRequest {
     runId: w.run_id,
     step: w.step,
     branch: w.branch ?? undefined,
-    hook: w.hook,
+    to: w.to,
     question: w.question,
     choices: ((w.choices ?? []) as Obj[]).map((c) =>
       defined({ value: c.value, label: c.label, description: c.description ?? undefined, form: c.form ?? undefined }),

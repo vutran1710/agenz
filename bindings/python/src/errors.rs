@@ -23,8 +23,9 @@ create_exception!(
     agenz,
     RegistrationError,
     AgentError,
-    "The host does not provide what the agent needs: see `missing_tools`, `missing_handlers`, \
-     `missing_hooks`, `missing_adapters`, `reserved_hooks` and `signature_conflicts`."
+    "The host does not provide what the agent needs, or answers for people the agent does not \
+     declare: see `missing_tools`, `missing_handlers`, `missing_adapters`, `missing_channels`, \
+     `unknown_humans` and `signature_conflicts`."
 );
 create_exception!(agenz, ConfigError, AgentError, "Invalid configuration (checkpoint store, environment).");
 create_exception!(agenz, InvalidInputError, AgentError, "The run input does not match the agent's declared inputs.");
@@ -126,9 +127,9 @@ pub(crate) fn registration_error(py: Python<'_>, r: &Registration) -> PyErr {
         ("agent", c.agent.clone().into_pyobject(py).map(|s| s.into_any()).unwrap_or_else(|_| py.None().into_bound(py))),
         ("missing_tools", strings(py, &c.missing_tools)),
         ("missing_handlers", strings(py, &c.missing_handlers)),
-        ("missing_hooks", strings(py, &c.missing_hooks)),
         ("missing_adapters", strings(py, &c.missing_adapters)),
-        ("reserved_hooks", strings(py, &c.reserved_hooks)),
+        ("missing_channels", strings(py, &c.missing_channels)),
+        ("unknown_humans", strings(py, &c.unknown_humans)),
         ("signature_conflicts", strings(py, &r.signature_conflicts)),
     ];
     with_attrs(py, RegistrationError::new_err(r.message()), &attrs)

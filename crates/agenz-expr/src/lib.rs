@@ -63,7 +63,7 @@ pub(crate) fn ids_like(s: &str) -> bool {
     agenz_model::ids::is_ident(s)
 }
 
-/// D-5: whether a string in a value position is an expression: it contains an `ask(`
+/// D-5: whether a string in a value position is an expression: it contains an `ask(` or `ask:name(`
 /// call, or a `$` reference outside `{{ }}`. (Otherwise a string with `{{` is a
 /// template, and anything else a literal.)
 pub fn is_expression_text(s: &str) -> bool {

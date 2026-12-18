@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::ids::{AskId, RunId, StepId};
 pub use crate::program::SelectMode;
 
-/// What a human hook receives, and what a paused run reports as pending.
+/// What the person asked receives, and what a paused run reports as pending.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AskRequest {
     pub ask_id: AskId,
@@ -16,7 +16,8 @@ pub struct AskRequest {
     pub step: StepId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<u32>,
-    pub hook: String,
+    /// Who is asked: `caller` (a plain `ask(...)`) or a name from the agent's `humans:`.
+    pub to: String,
     pub question: String,
     pub choices: Vec<Choice>,
     pub select: SelectMode,

@@ -1,5 +1,5 @@
-// Registration (D-20, D-23), options, and how every error reaches JavaScript: the
-// class, `code` and details for each kind the core reports.
+// Registration (D-20, handlers for undeclared people), options, and how every error
+// reaches JavaScript: the class, `code` and details for each kind the core reports.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -11,7 +11,7 @@ import { REFUND } from "./agents.js";
 import { files, UNKNOWN_RUN } from "./files.js";
 import { sdk, tempDir } from "./helpers.js";
 
-const { agent, Defer, AgentError, LoadError, RegistrationError, agentSwarm } = sdk;
+const { agent, AgentError, LoadError, RegistrationError, agentSwarm } = sdk;
 
 const invoiceTools = { lookup_invoice: () => ({ amount: 1, status: "paid" }), make_receipt: () => "r" };
 const toolsAgent = () => agent(files.tools, { tools: invoiceTools });
@@ -22,12 +22,12 @@ async function pausedThenChanged() {
   const { runId } = await pausedRefund(uri);
   const file = path.join(tempDir(), "refund.agenz.yaml");
   fs.writeFileSync(file, REFUND.replace("Refund {{", "Refund now {{"));
-  const changed = await agent(file, { checkpoints: uri, hooks: { review_queue: () => Defer } });
+  const changed = await agent(file, { checkpoints: uri });
   return { changed, runId };
 }
 
 async function pausedRefund(checkpoints?: string) {
-  const support = await agent(files.refund, { checkpoints, hooks: { review_queue: () => Defer } });
+  const support = await agent(files.refund, { checkpoints });
   const r = await support.run({ order_id: "o", amount: 1 });
   return { support, runId: r.runId };
 }
@@ -48,10 +48,10 @@ describe("errors", () => {
     { name: "a non-string env value", code: "Config", cls: "AgentError", act: () => agent(files.tools, { env: { A: 1 as never } }) },
     { name: "a missing tool", code: "Registration", cls: "RegistrationError", act: () => agent(files.tools, { tools: {} }) },
     {
-      name: "a reserved hook name",
+      name: "a handler for a person the agent does not declare",
       code: "Registration",
       cls: "RegistrationError",
-      act: () => agent(files.refund, { hooks: { cli: () => "Approve" } }),
+      act: () => agent(files.refund, { humans: { reviewer: () => "Approve" } }),
     },
     { name: "input of the wrong type", code: "InvalidInput", cls: "AgentError", act: async () => (await toolsAgent()).run({ invoice_id: 3 }) },
     { name: "input that is not JSON", code: "InvalidInput", cls: "AgentError", act: async () => (await toolsAgent()).run({ invoice_id: 1n }) },
@@ -183,7 +183,8 @@ describe("registration", () => {
   test("check() and the first run list everything missing", async () => {
     const support = await agent(files.parallel);
     expect(support.sealed).toBe(false);
-    expect(support.requirements).toEqual({ tools: ["lookup_customer", "echo"], handlers: ["note_source"], hooks: ["triage"], adapters: [] });
+    // `triage` is listed, not missing: an ask to them with no handler pauses the run.
+    expect(support.requirements).toEqual({ tools: ["lookup_customer", "echo"], handlers: ["note_source"], humans: ["triage"], adapters: [] });
     expect(() => support.check()).toThrow(RegistrationError);
     try {
       support.check();
@@ -193,9 +194,9 @@ describe("registration", () => {
         agent: "enrich",
         missingTools: ["lookup_customer", "echo"],
         missingHandlers: ["note_source"],
-        missingHooks: ["triage"],
         missingAdapters: [],
-        reservedHooks: [],
+        missingChannels: [],
+        unknownHumans: [],
       });
       expect((e as Error).message).toContain("missing tools: lookup_customer, echo");
     }
@@ -206,7 +207,7 @@ describe("registration", () => {
     });
     expect(() => support.stream({ ticket_id: "t" })).toThrow(RegistrationError);
     expect(support.sealed).toBe(false);
-    support.tool("lookup_customer", () => ({ id: "c", tier: "t" })).step("note_source", () => ({})).human("triage", () => "bug");
+    support.tool("lookup_customer", () => ({ id: "c", tier: "t" })).step("note_source", () => ({})).ask("triage", () => "bug");
     support.check();
     support.check();
     expect(support.sealed).toBe(true);
@@ -226,15 +227,51 @@ describe("registration", () => {
     expect((await toolsAgent()).sealed).toBe(true);
   });
 
-  describe.each<{ form: string; register: (name: string) => Promise<unknown> }>([
+  // `askModerator` declares `moderator` under `humans:`. A handler for any other name
+  // than `caller` and the declared ones is most likely a typo: the check reports it.
+  describe.each<{ form: string; register: (names: string[]) => Promise<Agent> }>([
     {
-      form: "human()",
-      register: async (name) => (await agent(files.refund)).human(name, () => "Approve"),
+      form: "ask() and check()",
+      register: async (names) => {
+        const a = await agent(files.askModerator);
+        for (const name of names) a.ask(name, () => "publish");
+        a.check();
+        return a;
+      },
     },
-    { form: "the options", register: (name) => agent(files.refund, { hooks: { [name]: () => "Approve" } }) },
-  ])("built-in hook names through $form", ({ register }) => {
-    test.each(["cli", "mock", "defer", "webhook"])("%s is reserved", async (name) => {
-      await expect(register(name)).rejects.toMatchObject({ name: "RegistrationError", code: "Registration", reservedHooks: [name] });
+    {
+      form: "the options",
+      register: (names) => agent(files.askModerator, { humans: Object.fromEntries(names.map((n) => [n, () => "publish"])) }),
+    },
+  ])("handlers by person, through $form", ({ register }) => {
+    test.each<{ name: string; names: string[] }>([
+      { name: "the caller", names: ["caller"] },
+      { name: "a declared person", names: ["moderator"] },
+      { name: "both", names: ["caller", "moderator"] },
+    ])("a handler for $name passes the check", async ({ names }) => {
+      expect((await register(names)).sealed).toBe(true);
+    });
+
+    test.each<{ name: string; names: string[]; unknown: string[] }>([
+      { name: "a misspelt person", names: ["modrator"], unknown: ["modrator"] },
+      { name: "a misspelt person among valid ones", names: ["caller", "modrator", "moderator"], unknown: ["modrator"] },
+      { name: "two undeclared people", names: ["zed", "amy"], unknown: ["amy", "zed"] },
+    ])("a handler for $name fails with unknownHumans", async ({ names, unknown }) => {
+      const e = await register(names).then(
+        () => expect.fail("the check passed"),
+        (x: unknown) => x,
+      );
+      expect(e).toBeInstanceOf(RegistrationError);
+      expect(e).toMatchObject({
+        code: "Registration",
+        agent: "publish",
+        unknownHumans: unknown,
+        missingTools: [],
+        missingHandlers: [],
+        missingAdapters: [],
+        missingChannels: [],
+      });
+      for (const name of unknown) expect((e as Error).message).toContain(name);
     });
   });
 
@@ -242,7 +279,7 @@ describe("registration", () => {
     { name: "an empty tool name", call: (a) => a.tool("", () => 1) },
     { name: "a non-string handler name", call: (a) => a.step(3 as never, () => ({})) },
     { name: "a tool that is not a function", call: (a) => a.tool("x", 3 as never) },
-    { name: "a hook that is not a function", call: (a) => a.human("x", "Approve" as never) },
+    { name: "an ask handler that is not a function", call: (a) => a.ask("x", "Approve" as never) },
     { name: "an adapter that is not a function", call: (a) => a.llm("x", {} as never) },
   ])("$name is a TypeError", async ({ call }) => {
     const support = await agent(files.tools);

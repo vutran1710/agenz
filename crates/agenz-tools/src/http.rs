@@ -1,4 +1,4 @@
-//! HTTP plumbing shared by tools, handlers, webhooks and the MCP client: prepared
+//! HTTP plumbing shared by tools, handlers, `http` humans and the MCP client: prepared
 //! targets, context headers, deadlines and cancellation, and error mapping.
 
 use std::future::Future;

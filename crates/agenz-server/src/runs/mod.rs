@@ -24,7 +24,8 @@ use crate::metrics::Metrics;
 use crate::registry::ServedAgent;
 
 /// How long a resume waits for the previous invocation of the same run to finish (a
-/// webhook may notify before the paused checkpoint is saved).
+/// person may be asked, and answer through resume, before the paused checkpoint is
+/// saved).
 const RESUME_SETTLE: Duration = Duration::from_secs(1);
 /// How long a cancel waits for the cancelled invocation to checkpoint.
 const CANCEL_WAIT: Duration = Duration::from_secs(15);
@@ -411,8 +412,8 @@ impl Supervisor {
     }
 }
 
-/// Resume, retrying briefly while the run still looks `running`: a webhook hook notifies
-/// before the engine saves the paused checkpoint, so a fast external resume can race it.
+/// Resume, retrying briefly while the run still looks `running`: whoever is asked may
+/// answer through resume before the engine saves the paused checkpoint.
 async fn resume_settled(
     served: &ServedAgent,
     run_id: RunId,

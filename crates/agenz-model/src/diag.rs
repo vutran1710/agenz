@@ -46,12 +46,14 @@ pub enum DiagCode {
     BranchReachesEnd,
     MissingCapability,
     AskOptionsInvalid,
-    MissingHook,
+    UnknownHuman,
+    PromptConflict,
     OutputsMismatch,
     UnreachableStep,
     WildcardHidesVariants,
     PausableWithMemoryStore,
     UnknownModelCaps,
+    UnusedPromptFile,
 }
 
 impl DiagCode {
@@ -60,7 +62,8 @@ impl DiagCode {
             DiagCode::UnreachableStep
             | DiagCode::WildcardHidesVariants
             | DiagCode::PausableWithMemoryStore
-            | DiagCode::UnknownModelCaps => Level::Warning,
+            | DiagCode::UnknownModelCaps
+            | DiagCode::UnusedPromptFile => Level::Warning,
             _ => Level::Error,
         }
     }
@@ -83,12 +86,14 @@ impl DiagCode {
             DiagCode::BranchReachesEnd => "BranchReachesEnd",
             DiagCode::MissingCapability => "MissingCapability",
             DiagCode::AskOptionsInvalid => "AskOptionsInvalid",
-            DiagCode::MissingHook => "MissingHook",
+            DiagCode::UnknownHuman => "UnknownHuman",
+            DiagCode::PromptConflict => "PromptConflict",
             DiagCode::OutputsMismatch => "OutputsMismatch",
             DiagCode::UnreachableStep => "UnreachableStep",
             DiagCode::WildcardHidesVariants => "WildcardHidesVariants",
             DiagCode::PausableWithMemoryStore => "PausableWithMemoryStore",
             DiagCode::UnknownModelCaps => "UnknownModelCaps",
+            DiagCode::UnusedPromptFile => "UnusedPromptFile",
         }
     }
 
@@ -111,12 +116,14 @@ impl DiagCode {
             BranchReachesEnd,
             MissingCapability,
             AskOptionsInvalid,
-            MissingHook,
+            UnknownHuman,
+            PromptConflict,
             OutputsMismatch,
             UnreachableStep,
             WildcardHidesVariants,
             PausableWithMemoryStore,
             UnknownModelCaps,
+            UnusedPromptFile,
         ]
     }
 

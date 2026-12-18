@@ -19,17 +19,15 @@ class DeferSentinel {
 
 /**
  * The `Defer` sentinel: a frozen object compared by identity. (Not a symbol: TypeScript
- * widens a `unique symbol` returned from an async hook to `symbol`.) The global registry
- * keeps it identical across copies of the package.
+ * widens a `unique symbol` returned from an async handler to `symbol`.) The global
+ * registry keeps it identical across copies of the package.
  */
 const registry = globalThis as { [key: symbol]: unknown };
 const DEFER_KEY = Symbol.for("agenz.Defer");
 export const Defer = (registry[DEFER_KEY] ??= Object.freeze(new DeferSentinel())) as Api.Defer;
 
-/** Hook names resolved by the core itself (D-23); hosts may not register them. */
-export const BUILTIN_HOOKS: readonly string[] = ["cli", "mock", "defer", "webhook"];
-
-type Kind = "tool" | "handler" | "hook" | "llm";
+/** `ask`: an ask to the person named by the call's `name` (`caller` for a plain `ask`). */
+type Kind = "tool" | "handler" | "ask" | "llm";
 
 interface WireContext {
   runId: string;
@@ -76,7 +74,7 @@ function stateView(payload: { state?: Record<string, Api.Json>; input?: Record<s
 }
 
 function ok(value: unknown): string {
-  if (value === Defer) throw new TypeError("only human hooks may return Defer");
+  if (value === Defer) throw new TypeError("only ask handlers may return Defer");
   try {
     return JSON.stringify({ ok: true, value: value === undefined ? null : value });
   } catch (e) {
@@ -105,7 +103,8 @@ function cancelledReason(): Error {
 export class CallbackTable {
   readonly tools = new Map<string, Api.ToolFn>();
   readonly handlers = new Map<string, Api.StepFn>();
-  readonly hooks = new Map<string, Api.HumanFn>();
+  /** Ask handlers, by the name of the person they answer for (`caller` or a `humans:` name). */
+  readonly humans = new Map<string, Api.AskFn>();
   readonly llms = new Map<string, Api.LlmFn>();
   private readonly inflight = new Map<number, AbortController>();
 
@@ -114,7 +113,7 @@ export class CallbackTable {
     return JSON.stringify({
       tools: [...this.tools.keys()],
       handlers: [...this.handlers.keys()],
-      hooks: [...this.hooks.keys()],
+      humans: [...this.humans.keys()],
       adapters: [...this.llms.keys()],
     });
   }
@@ -156,12 +155,12 @@ export class CallbackTable {
           const fn = this.lookup(this.handlers, "handler", m.name);
           return ok(await fn(stateView(m.payload), ctx));
         }
-        case "hook": {
-          const fn = this.lookup(this.hooks, "hook", m.name);
+        case "ask": {
+          const fn = this.lookup(this.humans, "ask handler", m.name);
           const answer = await fn(toAskRequest(m.payload), ctx);
           if (answer === Defer) return DEFERRED;
           if (answer === undefined) {
-            throw new TypeError(`hook \`${m.name}\` returned undefined: return an answer or Defer`);
+            throw new TypeError(`ask handler \`${m.name}\` returned undefined: return an answer or Defer`);
           }
           return ok(answer);
         }

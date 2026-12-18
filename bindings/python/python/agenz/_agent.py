@@ -41,7 +41,7 @@ def _result(d: Mapping[str, Any] | None) -> RunResult | None:
 class Agent:
     """A loaded agent. Create it with `agent(...)`.
 
-    Register callbacks with the decorators (`tool`, `step`, `human`, `llm`) before the
+    Register callbacks with the decorators (`tool`, `step`, `ask`, `llm`) before the
     first run: the registration check runs when the agent is sealed, on the first
     `run`/`stream`/`resume` or on `check()` (D-20). Registering after that raises.
     """
@@ -70,7 +70,8 @@ class Agent:
 
     @property
     def requirements(self) -> dict[str, list[str]]:
-        """What the agent needs from the host: tools, handlers, hooks, adapters."""
+        """What the agent needs from the host (`tools`, `handlers`, `adapters`), and the
+        people it declares under `humans:` (`humans`), whom the host may answer for."""
         return self._native.requirements
 
     @property
@@ -97,9 +98,9 @@ class Agent:
         """Register a `custom` step handler: `fn(state[, ctx]) -> {field: value}`."""
         self._native.register_handler(name, _callbacks.handler(fn), ctx=_callbacks.takes_ctx(fn))
 
-    def add_hook(self, name: str, fn: Callable[..., Any]) -> None:
-        """Register a human hook: `fn(request[, ctx]) -> answer | Defer()`."""
-        self._native.register_hook(name, _callbacks.hook(fn), ctx=_callbacks.takes_ctx(fn))
+    def add_ask(self, name: str, fn: Callable[..., Any]) -> None:
+        """Register an ask handler for `name`: `fn(request[, ctx]) -> answer | Defer()`. See `ask`."""
+        self._native.register_ask(name, _callbacks.ask(fn), ctx=_callbacks.takes_ctx(fn))
 
     def add_llm(self, name: str, fn: Callable[..., Any]) -> None:
         """Register a custom adapter (`adapter: custom`, `handler: <name>`): `fn(request[, ctx])`."""
@@ -139,15 +140,20 @@ class Agent:
     handler = step
 
     @overload
-    def human(self, name: F, /) -> F: ...
+    def ask(self, name: F, /) -> F: ...
     @overload
-    def human(self, name: str | None = None, /) -> Callable[[F], F]: ...
-    def human(self, name: Any = None, /) -> Any:
-        """Decorator: register a human hook. It receives an `AskRequest` and returns the
-        answer now, or `Defer()` to pause the run until `resume`."""
-        return self._decorator(self.add_hook, name)
+    def ask(self, name: str | None = None, /) -> Callable[[F], F]: ...
+    def ask(self, name: Any = None, /) -> Any:
+        """Decorator: register an ask handler. It answers the asks to `name`, a person
+        declared under `humans:` (asked with `ask:<name>(...)`), or `"caller"` for a plain
+        `ask(...)`. It receives an `AskRequest` and returns the answer now, or `Defer()` to
+        pause the run until `resume`.
 
-    hook = human
+        An ask handler takes precedence over the person's channel in the agent file
+        (`humans.<name>.http`, ...). Without either, the run pauses. Registering a name the
+        agent does not declare (other than `caller`) fails the registration check
+        (`RegistrationError.unknown_humans`)."""
+        return self._decorator(self.add_ask, name)
 
     @overload
     def llm(self, name: F, /) -> F: ...
@@ -224,7 +230,7 @@ def agent(
     env: Mapping[str, str] | None = None,
     tools: Mapping[str, Callable[..., Any]] | None = None,
     handlers: Mapping[str, Callable[[StateView], Any]] | None = None,
-    hooks: Mapping[str, Callable[[AskRequest], Any]] | None = None,
+    humans: Mapping[str, Callable[[AskRequest], Any]] | None = None,
     llms: Mapping[str, Callable[[dict[str, Any]], Any]] | None = None,
     poll_interval: float | None = None,
 ) -> Agent:
@@ -234,8 +240,9 @@ def agent(
       `"sqlite://rel/runs.db"`) or an object implementing `CheckpointStore`; default:
       the file's `checkpoints` block (memory if none).
     - `env`: the variables `$env.X` reads (only these; default: the process environment).
-    - `tools`, `handlers`, `hooks`, `llms`: register callbacks up front; when any is
-      given the registration check runs immediately.
+    - `tools`, `handlers`, `humans`, `llms`: register callbacks up front (`humans`: ask
+      handlers by the name of the person asked, `"caller"` or a name under `humans:`);
+      when any is given the registration check runs immediately.
     - `poll_interval`: how often `wait` polls the store, in seconds (default 0.5).
 
     Raises `LoadError` (with `diagnostics`) when the file does not load.
@@ -251,11 +258,11 @@ def agent(
         a.add_tool(name, fn)
     for name, h in (handlers or {}).items():
         a.add_handler(name, h)
-    for name, k in (hooks or {}).items():
-        a.add_hook(name, k)
+    for name, k in (humans or {}).items():
+        a.add_ask(name, k)
     for name, m in (llms or {}).items():
         a.add_llm(name, m)
-    if any(x is not None for x in (tools, handlers, hooks, llms)):
+    if any(x is not None for x in (tools, handlers, humans, llms)):
         a.check()
     return a
 

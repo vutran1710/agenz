@@ -1,4 +1,4 @@
-use agenz_model::{Caps, DiagCode, StepKind, Ty};
+use agenz_model::{Caps, DiagCode, StepKind, Ty, Value, json};
 use rstest::rstest;
 
 use super::*;
@@ -8,6 +8,8 @@ fn env(name: &str) -> Option<String> {
         "CF_ACCOUNT_ID" => Some("acct".into()),
         "ANTHROPIC_API_KEY" => Some("sk-ant".into()),
         "OPENROUTER_API_KEY" => Some("sk-or".into()),
+        "QUEUE_TOKEN" => Some("q-secret".into()),
+        "QUEUE_TOKEN_URL" => Some("https://q.example/asks".into()),
         _ => None,
     }
 }
@@ -23,7 +25,7 @@ fn caps(_g: &GatewayDecl, model: &str) -> Option<Caps> {
 }
 
 fn opts() -> LoadOptions<'static> {
-    LoadOptions { env: &env, caps: Some(&caps), strict_env: true, origin: None }
+    LoadOptions { env: &env, caps: Some(&caps), strict_env: true, origin: None, prompts: None }
 }
 
 fn ok(src: &str) -> Loaded {
@@ -78,6 +80,131 @@ fn minimal_agent_loads() {
     assert!(l.program.digest.0.starts_with("sha256:"));
 }
 
+/// `HELLO` with its prompt moved out: `prompts: prompts`, and no inline `prompt`.
+fn prompted(inline: &str) -> String {
+    HELLO
+        .replace("name: hello\n", "name: hello\ninputs: { name: string }\nprompts: prompts/\n")
+        .replace("    prompt: \"Say hi to {{ $input.name }}\"\n", inline)
+}
+
+/// Load `src` with a `prompts:` directory holding `files`.
+fn load_with_prompts(src: &str, files: &[(&str, &str)]) -> Result<Loaded, LoadErrors> {
+    let files: Vec<(String, String)> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+    let read = move |dir: &str| -> Result<Vec<(String, String)>, String> {
+        assert_eq!(dir, "prompts/");
+        Ok(files.clone())
+    };
+    load(src, &LoadOptions { prompts: Some(&read), ..opts() })
+}
+
+#[rstest]
+#[case::prompt_file(&[("greet.md", "Hi {{ $input.name }}")], "", Some("Hi {{ $input.name }}"), None)]
+#[case::prompt_and_system_files(
+    &[("greet.md", "Hi {{ $input.name }}"), ("greet.system.md", "Be brief.")],
+    "",
+    Some("Hi {{ $input.name }}"),
+    Some("Be brief.")
+)]
+#[case::inline_prompt_file_system(
+    &[("greet.system.md", "Be brief.")],
+    "    prompt: \"Hello {{ $input.name }}\"\n",
+    Some("Hello {{ $input.name }}"),
+    Some("Be brief.")
+)]
+#[case::input_only(&[], "    input: $input.name\n", None, None)]
+fn prompts_from_files(
+    #[case] files: &[(&str, &str)],
+    #[case] inline: &str,
+    #[case] prompt: Option<&str>,
+    #[case] system: Option<&str>,
+) {
+    let l = load_with_prompts(&prompted(inline), files).unwrap_or_else(|e| panic!("{e}"));
+    let StepKind::Llm(llm) = &l.program.steps["greet"].kind else { panic!("not an llm step") };
+    assert_eq!(llm.prompt.as_ref().map(|t| t.src.as_str()), prompt);
+    assert_eq!(llm.system.as_ref().map(|t| t.src.as_str()), system);
+    assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+}
+
+#[rstest]
+#[case::inline_prompt_and_file(
+    &[("greet.md", "Hi")],
+    "    prompt: \"Hello\"\n",
+    DiagCode::PromptConflict,
+    "steps.greet.prompt",
+    "inline `prompt` and the file `prompts/greet.md`"
+)]
+#[case::inline_system_and_file(
+    &[("greet.md", "Hi"), ("greet.system.md", "Be brief.")],
+    "    system: \"Be kind.\"\n",
+    DiagCode::PromptConflict,
+    "steps.greet.system",
+    "`prompts/greet.system.md`"
+)]
+#[case::no_prompt_anywhere(&[], "", DiagCode::Parse, "steps.greet", "inline, or in `prompts/greet.md`")]
+#[case::unknown_field_in_file(
+    &[("greet.md", "Hi\n  {{ $input.nope }}")],
+    "",
+    DiagCode::UnknownField,
+    "steps.greet.prompt",
+    "prompts/greet.md: in template: no field `nope`"
+)]
+#[case::syntax_error_in_file(&[("greet.md", "Hi {{ $input.name ")], "", DiagCode::Parse, "steps.greet.prompt", "prompts/greet.md")]
+#[case::file_for_no_step(
+    &[("greet.md", "Hi"), ("gret.md", "Hi")],
+    "",
+    DiagCode::UnusedPromptFile,
+    "prompts",
+    "`prompts/gret.md` is not used: there is no `llm` step named `gret`"
+)]
+#[case::system_file_for_no_step(
+    &[("greet.md", "Hi"), ("other.system.md", "x")],
+    "",
+    DiagCode::UnusedPromptFile,
+    "prompts",
+    "no `llm` step named `other`"
+)]
+fn prompt_file_errors(
+    #[case] files: &[(&str, &str)],
+    #[case] inline: &str,
+    #[case] code: DiagCode,
+    #[case] path: &str,
+    #[case] needle: &str,
+) {
+    let diags = match load_with_prompts(&prompted(inline), files) {
+        Ok(l) => l.warnings,
+        Err(e) => e.diagnostics,
+    };
+    assert!(
+        diags.iter().any(|d| d.code == code && d.path == path && d.message.contains(needle)),
+        "expected {code} at {path} containing {needle:?}, got:\n{}",
+        diags.iter().map(|d| format!("  {d}\n")).collect::<String>()
+    );
+}
+
+#[test]
+fn readme_in_the_prompts_directory_is_ignored() {
+    let l = load_with_prompts(&prompted(""), &[("greet.md", "Hi"), ("README.md", "# Prompts")]).unwrap();
+    assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+}
+
+#[rstest]
+#[case::no_reader(None, "load the agent from a file")]
+#[case::unreadable(Some("cannot read the directory"), "cannot read the directory")]
+fn prompts_directory_must_be_readable(#[case] read_error: Option<&str>, #[case] needle: &str) {
+    let msg = read_error.unwrap_or_default().to_string();
+    let read = move |_: &str| -> Result<Vec<(String, String)>, String> { Err(msg.clone()) };
+    let o = LoadOptions { prompts: read_error.map(|_| &read as &PromptsFn), ..opts() };
+    let e = load(&prompted(""), &o).err().unwrap();
+    assert!(e.diagnostics.iter().any(|d| d.path == "prompts" && d.message.contains(needle)), "{e}");
+}
+
+#[test]
+fn prompt_files_are_in_the_digest() {
+    let a = load_with_prompts(&prompted(""), &[("greet.md", "Hi {{ $input.name }}")]).unwrap().program;
+    let b = load_with_prompts(&prompted(""), &[("greet.md", "Hello {{ $input.name }}")]).unwrap().program;
+    assert_ne!(a.digest, b.digest);
+}
+
 const SUPPORT: &str = r#"
 agenz: 1
 name: support-answer
@@ -121,7 +248,13 @@ limits:
   max_steps: 50
   timeout: { run: 5m, step: 60s }
 checkpoints: { store: sqlite, path: runs.db }
-human_hook: review_queue
+humans:
+  review_queue:
+    http:
+      url: https://queue.example.com/asks
+      headers: { Authorization: "Bearer {{ $env.QUEUE_TOKEN }}" }
+      retry: { attempts: 5 }
+  moderator:
 requires:
   tools:
     lookup_invoice:
@@ -170,7 +303,7 @@ steps:
       on_limit: fallback
   decide:
     type: match
-    on: 'ask("How to handle {{ $input.customer_id }}?", Decision, timeout: 1h)'
+    on: 'ask:review_queue("How to handle {{ $input.customer_id }}?", Decision, timeout: 1h)'
     output: $decision
     cases:
       Approve: done
@@ -206,12 +339,18 @@ fn support_agent_loads() {
     assert_eq!(decide.asks.len(), 1);
     assert_eq!(decide.asks[0].as_str(), "decide.on.ask");
     let a = &p.asks["decide.on.ask"];
-    assert_eq!(a.via, "review_queue");
+    assert_eq!(a.to, "review_queue");
     assert_eq!(a.answer_ty, Ty::Named("Decision".into()));
     assert_eq!(p.gateways["cf"].config["account_id"], "acct");
     assert_eq!(p.gateways["cf"].config_src["account_id"], "$env.CF_ACCOUNT_ID");
     assert!(p.requirements.tools.contains(&"lookup_invoice".to_string()));
-    assert_eq!(p.requirements.hooks, vec!["review_queue".to_string()]);
+    let q = p.humans["review_queue"].channel.as_ref().expect("a channel");
+    assert_eq!(q.kind, "http");
+    assert_eq!(q.config["url"], "https://queue.example.com/asks");
+    assert_eq!(q.config["headers"]["Authorization"], "Bearer q-secret");
+    assert_eq!(q.config_src["headers"]["Authorization"], "Bearer {{ $env.QUEUE_TOKEN }}");
+    assert_eq!(q.config["retry"], json!({"attempts": 5}));
+    assert_eq!(p.humans["moderator"].channel, None);
     let StepKind::Classify(c) = &p.steps["route"].kind else { panic!() };
     assert_eq!(c.min_confidence, Some(0.7));
     assert!(l.warnings.is_empty(), "{:?}", l.warnings);
@@ -223,7 +362,7 @@ fn support_agent_loads() {
 fn digest_is_stable_across_key_rotation() {
     let a = ok(SUPPORT).program.digest;
     let other = |n: &str| if n == "ANTHROPIC_API_KEY" { Some("rotated".into()) } else { env(n) };
-    let o = LoadOptions { env: &other, caps: Some(&caps), strict_env: true, origin: None };
+    let o = LoadOptions { env: &other, caps: Some(&caps), strict_env: true, origin: None, prompts: None };
     let b = load(SUPPORT, &o).unwrap().program.digest;
     assert_eq!(a, b);
 }
@@ -247,7 +386,24 @@ fn payload_outside_case_is_rejected() {
 #[case::reserved_state_name(&[("  tags: set<string>", "  run: string")], DiagCode::ReservedName)]
 #[case::sum_reducer_of_string(&[("  attempts: sum<int>", "  attempts: sum<string>")], DiagCode::InvalidReducer)]
 #[case::unknown_state_type(&[("  critique: Critique", "  critique: Critic")], DiagCode::UnknownType)]
-#[case::ask_without_human_hook(&[("human_hook: review_queue\n", "")], DiagCode::MissingHook)]
+#[case::ask_unknown_human(&[("ask:review_queue(", "ask:reviewer(")], DiagCode::UnknownHuman)]
+#[case::ask_without_humans(&[("  review_queue:\n", "  queue:\n")], DiagCode::UnknownHuman)]
+#[case::old_human_hook(&[("humans:\n", "human_hook: review_queue\nhumans:\n")], DiagCode::Parse)]
+#[case::old_via(&[("ask:review_queue(", "ask("), ("timeout: 1h)", "timeout: 1h, via: review_queue)")], DiagCode::Parse)]
+#[case::human_named_caller(&[("  moderator:\n", "  caller:\n")], DiagCode::Parse)]
+#[case::two_channels(
+    &[("  moderator:\n", "  moderator: { http: { url: https://a.example }, slack: { channel: x } }\n")],
+    DiagCode::Parse
+)]
+#[case::http_without_url(&[("      url: https://queue.example.com/asks\n", "")], DiagCode::Parse)]
+#[case::http_url_not_http(&[("https://queue.example.com/asks", "ftp://queue.example.com/asks")], DiagCode::Parse)]
+#[case::http_url_not_a_string(&[("url: https://queue.example.com/asks", "url: [a]")], DiagCode::Parse)]
+#[case::http_shorthand_not_http(&[("  moderator:\n", "  moderator: { http: mailto:x }\n")], DiagCode::Parse)]
+#[case::bad_channel_kind(&[("  moderator:\n", "  moderator: { Slack!: { channel: x } }\n")], DiagCode::Parse)]
+#[case::plugin_config_missing_env(
+    &[("  moderator:\n", "  moderator: { slack: { token: $env.NOPE } }\n")],
+    DiagCode::UnknownField
+)]
 #[case::end_output_mismatch(
     &[("    output: { reply: $answer }", "    output: { answer: $answer }")],
     DiagCode::OutputsMismatch
@@ -265,7 +421,7 @@ fn payload_outside_case_is_rejected() {
     DiagCode::UnreachableStep
 )]
 #[case::pausable_with_memory_store(
-    &[("checkpoints: { store: sqlite, path: runs.db }\n", "")],
+    &[("checkpoints: { store: sqlite, path: runs.db }\n", "checkpoints: { store: memory }\n")],
     DiagCode::PausableWithMemoryStore
 )]
 #[case::model_missing_capability(&[("model: claude-sonnet-5-5", "model: tiny-model")], DiagCode::MissingCapability)]
@@ -284,6 +440,69 @@ fn payload_outside_case_is_rejected() {
 )]
 fn spec_errors(#[case] edits: &[(&str, &str)], #[case] code: DiagCode) {
     has(&edit(SUPPORT, edits), code);
+}
+
+/// Memory is the default store and needs no warning; only a file that pins it while
+/// it can pause is warned.
+#[rstest]
+#[case::no_checkpoints_block("", false)]
+#[case::pinned_memory("checkpoints: { store: memory }\n", true)]
+#[case::sqlite_without_path("checkpoints: { store: sqlite }\n", false)]
+fn memory_store_warning(#[case] checkpoints: &str, #[case] warned: bool) {
+    let src = edit(SUPPORT, &[("checkpoints: { store: sqlite, path: runs.db }\n", checkpoints)]);
+    assert_eq!(codes(&src).contains(&DiagCode::PausableWithMemoryStore), warned);
+}
+
+#[rstest]
+#[case::plain_ask_asks_the_caller(&[("ask:review_queue(", "ask(")], "caller")]
+#[case::host_answered_human(&[("ask:review_queue(", "ask:moderator(")], "moderator")]
+fn who_is_asked(#[case] edits: &[(&str, &str)], #[case] to: &str) {
+    let l = ok(&edit(SUPPORT, edits));
+    assert_eq!(l.program.asks["decide.on.ask"].to, to);
+}
+
+/// The key under a person names its channel kind; the config is opaque to the loader
+/// (the channel checks it when the agent is built), kept as written and with `$env`
+/// resolved. `http` is no different.
+#[rstest]
+#[case::http_url_and_extras(
+    "http: { url: $env.QUEUE_TOKEN_URL, method: PUT, params: { team: ops }, timeout: 30 }",
+    "http",
+    json!({"url": "https://q.example/asks", "method": "PUT", "params": {"team": "ops"}, "timeout": 30}),
+    json!({"url": "$env.QUEUE_TOKEN_URL", "method": "PUT", "params": {"team": "ops"}, "timeout": 30})
+)]
+#[case::http_shorthand(
+    "http: $env.QUEUE_TOKEN_URL",
+    "http",
+    json!({"url": "https://q.example/asks"}),
+    json!({"url": "$env.QUEUE_TOKEN_URL"})
+)]
+#[case::map_config("slack: { channel: \"#ops\", token: $env.QUEUE_TOKEN }", "slack", json!({"channel": "#ops", "token": "q-secret"}), json!({"channel": "#ops", "token": "$env.QUEUE_TOKEN"}))]
+#[case::template_in_config("telegram: { chat: \"ops-{{ $env.QUEUE_TOKEN }}\" }", "telegram", json!({"chat": "ops-q-secret"}), json!({"chat": "ops-{{ $env.QUEUE_TOKEN }}"}))]
+#[case::scalar_config("whatsapp: \"+15550100\"", "whatsapp", json!("+15550100"), json!("+15550100"))]
+#[case::no_config("email:", "email", Value::Null, Value::Null)]
+fn plugin_channels(#[case] channel: &str, #[case] kind: &str, #[case] config: Value, #[case] src: Value) {
+    let p = ok(&edit(SUPPORT, &[("  moderator:\n", &format!("  moderator:\n    {channel}\n"))])).program;
+    let m = &p.humans["moderator"];
+    assert_eq!(m.channel_kind(), Some(kind));
+    let c = m.channel.as_ref().expect("a channel");
+    assert_eq!((&c.config, &c.config_src), (&config, &src));
+}
+
+#[test]
+fn channel_secrets_stay_out_of_the_digest() {
+    let src = edit(SUPPORT, &[("  moderator:\n", "  moderator:\n    slack: { token: $env.QUEUE_TOKEN }\n")]);
+    let a = ok(&src).program;
+    let other = |n: &str| if n == "QUEUE_TOKEN" { Some("rotated".into()) } else { env(n) };
+    let o = LoadOptions { env: &other, caps: Some(&caps), strict_env: true, origin: None, prompts: None };
+    let b = load(&src, &o).unwrap().program;
+    for who in ["review_queue", "moderator"] {
+        assert_ne!(a.humans[who].channel, b.humans[who].channel, "{who}");
+    }
+    assert_eq!(a.digest, b.digest);
+    let shown = format!("{:?}", a.humans);
+    assert!(!shown.contains("q-secret"), "{shown}");
+    assert!(!serde_json::to_string(&a).unwrap().contains("q-secret"));
 }
 
 #[test]

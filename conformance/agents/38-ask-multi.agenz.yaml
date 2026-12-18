@@ -1,14 +1,17 @@
 # Two asks in one field get ids `plan.output.route.ask` and
-# `plan.output.route.ask.2`, in source order (D-16). Each names its hook with
-# `via` (there is no human_hook), using the `name=value` argument spelling.
+# `plan.output.route.ask.2`, in source order (D-16). The first asks the run's
+# caller, the second a declared person (`ask:planner`), both using the
+# `name=value` argument spelling.
 agenz: 1
 name: trip-route
 inputs:
   cities: list<string>
 outputs:
   route: string
+humans:
+  planner:
 steps:
   plan:
     type: end
     output:
-      route: 'ask("Origin?", $input.cities, via=mock) + " -> " + ask("Destination?", $input.cities, via=mock)'
+      route: 'ask("Origin?", $input.cities, select=one) + " -> " + ask:planner("Destination?", $input.cities, select=one)'

@@ -16,6 +16,7 @@ dependencies = [
  "agenz-testkit",
  "agenz-tools",
  "async-trait",
+ "axum",
  "futures",
  "indexmap",
  "regex",

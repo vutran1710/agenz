@@ -1,6 +1,6 @@
 [package]
 name = "agenz-tools"
-description = "Agenz Host built from configuration (server mode): HTTP tools and handlers, MCP tools, defer and webhook hooks"
+description = "Agenz hosts over HTTP: tools and handlers from configuration (server mode), MCP tools, and asks to people with an http channel"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

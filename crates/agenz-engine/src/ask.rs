@@ -68,7 +68,7 @@ pub(crate) fn build_request(
         run_id,
         step: step.clone(),
         branch,
-        hook: decl.via.clone(),
+        to: decl.to.clone(),
         question,
         choices,
         select: decl.select,

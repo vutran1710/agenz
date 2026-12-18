@@ -99,7 +99,7 @@ treated as `fail` (no active time is left to run it).
 **D-20 Registration check timing.** Python decorators (`@support.tool`) register *after*
 `agent(...)` returns, so the check runs when the agent is sealed: on the first
 `run`/`stream`/`resume`, or explicitly with `agent.check()`. `agent(..., tools={...},
-handlers={...}, hooks={...})` registers up front and checks immediately. **(review)**
+handlers={...}, humans={...})` registers up front and checks immediately. **(review)**
 
 **D-21 `StateView`** holds state fields and run inputs; bindings expose it as a read-only
 mapping that looks up state first, then inputs (so `state["customer_id"]` works for an
@@ -110,7 +110,8 @@ included because AG-UI's `STATE_DELTA` and tool-call events need them. OpenTelem
 stay content-free unless `trace_content: true`.
 
 **D-23 Built-in hooks** `cli`, `mock`, `defer` and `webhook` are resolved by the facade
-before host hooks; a host may not register these names.
+before host hooks; a host may not register these names. *Superseded by D-55: there are no
+hooks.*
 
 ## Architecture
 
@@ -125,7 +126,8 @@ library. That is the only delivery → delivery edge and it is listed explicitly
 
 **D-26 Server hooks.** Served agents resolve every hook to `defer` unless the server config
 maps it to a `webhook` (`hooks: { review_queue: { webhook: { url } } }`). Missing tools or
-handlers refuse startup; missing hooks do not.
+handlers refuse startup; missing hooks do not. *Superseded by D-55: people and their
+channels are declared in the agent file; the server config has no `hooks` or `human_hook`.*
 
 **D-27 Unknown model capabilities.** Each adapter has a small table of known model
 families; OpenRouter's `/models` metadata is used when reachable at startup. Unknown models
@@ -231,7 +233,7 @@ step, only that step may run past the limit. The next execution fails with `limi
 |---|---|
 | `limit` | Loop or `max_steps` failures; too many tool rounds; call depth over 16; `at_least` not reached |
 | `timeout` | Step, run or wall timeouts whose action is `fail` |
-| `host` | A tool, handler or hook failure, or an unregistered one |
+| `host` | A tool or handler failure, or an unregistered one; a failed ask to a person (a handler error, or an `http` channel refusing) |
 | `invalid_output` | A model or tool result, or a mocked value, that fails its type; a model reply that is not JSON |
 | `eval` | Reading an unset field; a missing `$env` at run time; `match` with no case |
 | `state` | A patch that names an unknown field or fails its type; a bad map key; two branches writing a non-commutative field |
@@ -240,10 +242,10 @@ step, only that step may run past the limit. The next execution fails with `limi
 ### Human input
 
 **D-41 Ask phase.**
-- Every ask of a step is requested (hooks called) before the run pauses. `pending` is in
+- Every ask of a step is requested (put to whoever answers it) before the run pauses. `pending` is in
   the asks' source order, then branch index.
 - On resume, the step re-runs its ask phase. Answers already given hold, and unanswered
-  asks call their hook again.
+  asks are put to their person again.
 - An ask's deadline is fixed when it is first requested and stored in the checkpoint.
 - Once the deadline has passed, `default` is used if there is one. Otherwise the step's
   `on_timeout` applies.
@@ -295,20 +297,21 @@ carrying the `paused` result.
 - Checkpoints come from the agent's `checkpoints` block unless the host overrides them.
 - `store: host` requires `Checkpoints::Store`.
 - `persist_every_step` is on unless the store is `memory`.
-- Hosts compose in order: registered closures, then hosts in the order added. Built-in
-  hooks resolve before host hooks (D-23).
+- Hosts compose in order: registered closures, then hosts in the order added, then
+  `HttpHumans` for the people with an `http` channel (D-55).
 - `Agent::cancel` cancels an in-process run through its token and returns its final
   result; a paused run is stopped in the store.
 - The facade tracks the runs executing in-process. `wait` and `cancel` see them before their
   first checkpoint (on a memory store, that is the whole run); `get` reads the store only.
-- The reserved-name check (D-23) covers all four built-in hooks, including `defer`, and
-  looks only at hooks the host registered.
+- The registration check reports answers registered for people the agent does not
+  declare (`unknown_humans`, D-55); `caller` is always allowed.
 
 **D-48 CLI.**
 - `agenz run` checks registration against the `--mocks` host and fails up front listing
   unmocked tools and handlers.
-- Asks use mocked answers first, then a terminal prompt. Without a TTY, or on an empty
-  line, the ask defers.
+- Asks use mocked answers first (`answer_first`), then `http` channels, then a terminal
+  prompt (`fallback_humans`) that names the person when it is not the caller. Without a
+  TTY, or on an empty line, the ask defers.
 - `agenz resume` needs `--agent <file>` (a checkpoint stores the agent's name, not its
   path) and a persistent store.
 - Exit codes: 0 completed or paused, 1 failed, stopped or invalid, 2 usage error.
@@ -316,7 +319,8 @@ carrying the `paused` result.
 **D-49 Test runner.**
 - The environment is hermetic: only the test's `env:`, for load-time config and `$env`
   alike.
-- Every hook is the `mock` hook.
+- Every ask is answered from the test's `answers:` only (`answer_all`); `http` channels are
+  never called.
 - `visited`/`not_visited` look at all phases so far; `events` looks at the current phase
   only; `state` is read from the stored checkpoint.
 - Invalid fixtures may use `# expect: Code` without a path (any path matches) and
@@ -351,3 +355,77 @@ machine"):
 
 Each app's smoke test races resumes across processes and checks the side effect runs
 once. CI runs all three.
+
+**D-55. People instead of hooks.** Asking a person should be as simple as answering the
+query giver. A plain `ask(...)` asks the run's caller and needs no setup: the run pauses
+and the caller answers with `resume`. Other people are declared in the agent file and
+asked by name:
+```yaml
+humans:
+  admin:
+    http: { url: $env.OPS_URL, headers: { Authorization: "Bearer {{ $env.OPS_TOKEN }}" } }
+  moderator:
+```
+`ask:admin(...)`, `ask:moderator(...)`. (The channel model and the `http` options were
+refined in D-56.) This replaces `human_hook`, `via:`, the built-in
+hooks (D-23) and the server's `hooks`/`human_hook` (D-26), which now fail to load with a
+pointer to the new form.
+- Who answers, in order: a handler the host registers for the person (`caller` for a
+  plain ask); the person's `http` channel; otherwise the run pauses. The pending request's
+  `to` says who it is for, and `resume` accepts the answer whoever it was for.
+- `http` channel: POST the `AskRequest`, **wait** for `{"answer": ...}` in the response,
+  and retry a failed delivery (timed-out attempt, 408, 429, 5xx, connection error) with the
+  same `Idempotency-Key: <run_id>/<ask key>`. Defaults: `timeout: 5m` per attempt,
+  `retry: { attempts: 3, backoff: exponential }`. The wait never runs past the ask's
+  `timeout`. Running out of attempts on timeouts is an ask timeout (`default`, else
+  `on_timeout`); any other failure fails the step. The user chose "post, then wait, with
+  retries" over "notify, then pause".
+- `caller` is reserved. `ask:<name>` must name a declared person (`UnknownHuman`); the
+  name follows the colon with no space, so `ask : x` stays ordinary CEL.
+- URLs and headers keep their `$env` source in the digest and are never serialized
+  resolved, so rotating a token does not invalidate checkpoints or leak through
+  `GET /v1/agents/{agent}`, which lists only `{name, channel}` (the kind) per person.
+- Without host code every ask pauses, so nothing is required at registration time. The
+  check instead reports handlers registered for undeclared people (`unknown_humans`), the
+  likely typo.
+
+**D-56. Channels are plugins; `http` options follow `requests`.**
+- A person has at most one channel: `humans.<name>.<kind>: <config>`. The config is opaque
+  to the file format (`Channel { kind, config_src, config }`), which only resolves `$env`
+  and requires `http` to have a `url`. The channel checks the rest when the agent is
+  built (`HumanChannel::check`), so a bad option fails `agent(...)`, `agenz run` and
+  `agenz serve` at startup, not mid-run.
+- `http` is built in. Its config is `url` (`http: <url>` is a shorthand) plus optional
+  extras named like the keyword arguments of Python's `requests`, as the user asked
+  ("think of python request framework"): `method`, `params`, `headers`, `cookies`, `auth`,
+  `timeout`, `allow_redirects`, `verify`, `cert`, `proxies`, and Agenz's `retry`.
+  `data`, `json` and `files` are refused: the body is always the question. Unknown
+  extras are errors, as `requests` rejects unknown keyword arguments. Connection
+  options (`allow_redirects`, `verify`, `cert`, `proxies`, a connect timeout) give that
+  person a client of their own, built once.
+- Other kinds (Slack, Telegram, WhatsApp, e-mail, ...) are `HumanChannel` plugins the
+  host registers with `AgentBuilder::channel`; registering `http` replaces the built-in.
+  A kind nobody registered is a registration error (`missing_channels`, `name (kind)`)
+  unless something else answers that person: a handler in code, `answer_all` (tests) or
+  a `fallback` (the CLI's terminal). The server has no plugins yet, so such an agent
+  refuses startup. Bindings cannot register plugins yet.
+- Answering in code is `ask(name, fn)`: `@agent.ask("admin")` in Python,
+  `agent.ask("admin", fn)` in Node, `.ask("admin", f)` in Rust (renamed from `human`,
+  to read like `ask:admin(...)`). The `humans={name: fn}` option keeps its name, like the
+  YAML block.
+
+**D-57. Prompt files.** `prompts: <dir>` (relative to the agent file; to the working
+directory for an agent loaded from a string) holds `<step>.md` (an `llm` step's `prompt`)
+and `<step>.system.md` (its `system`). Step ids are unique, so files never collide between
+steps; within a step, inline and file are exclusive (`PromptConflict`). Files are templates,
+type-checked at load like inline prompts, with errors naming the file; their text is in the
+digest. A `.md` file matching no `llm` step is `UnusedPromptFile` (a warning; `README.md` is
+ignored). The loader stays free of I/O: the facade passes `LoadOptions::prompts`, a reader.
+
+**D-58. Memory by default; sqlite without a path.** Without `checkpoints:` runs are kept
+in memory, which is enough for one process (a demo, a test, a request handler), and the
+quick-start samples no longer pass a store. `PausableWithMemoryStore` now fires only when
+the file pins `store: memory` itself; `agenz serve` with a memory store logs its own
+warning instead. `store: sqlite` without `path` (and the URIs `sqlite`, `sqlite://`) uses
+`agenz.db` in the working directory (next to the config for the server), creating the
+file and any missing directories.

@@ -1,0 +1,26 @@
+# expect: Parse @ humans.release_manager.http
+#
+# An `http` channel needs the `url` the question is posted to.
+agenz: 1
+name: release-gate
+types:
+  Confirm: ship | hold
+outputs:
+  shipped: bool
+humans:
+  release_manager:
+    http: { headers: { X-Token: t } }
+entry: confirm
+steps:
+  confirm:
+    type: match
+    on: ask:release_manager("Ship the release?", Confirm)
+    cases:
+      ship: shipped
+      hold: held
+  shipped:
+    type: end
+    output: { shipped: true }
+  held:
+    type: end
+    output: { shipped: false }

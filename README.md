@@ -4,7 +4,10 @@ Agenz runs agents written as YAML inside your application. Each agent file decla
 - typed state with reducers;
 - steps (`llm`, `classify`, `match`, `tool`, `custom`, `parallel`, `map`, `end`);
 - bounded loops, limits and timeouts;
-- human input through `ask(...)`.
+- questions for people: `ask(...)` asks whoever started the run, `ask:admin(...)` asks
+  someone declared under `humans:`, reached through a channel (`http: <url>` built in;
+  Slack and the like as plugins), by your code (`ask("admin", fn)`), or by pausing the run;
+- prompts inline, or as `<step>.md` files in a `prompts:` directory.
 
 A Rust core loads and validates the file, then executes it on Tokio. Python and
 TypeScript bindings, a CLI and an HTTP server (REST + SSE, AG-UI, A2A v1.0) sit on top of
@@ -58,14 +61,14 @@ human decision, plus its tests and mocks.
 ## Embedding (Rust)
 
 ```rust
-use agenz::{Agent, Checkpoints, HumanReply};
+use agenz::{Agent, HumanReply};
 use serde_json::json;
 
-let support = Agent::from_file("support.agenz.yaml")
-    .checkpoints(Checkpoints::Uri("sqlite:///var/lib/app/runs.db".into()))
+let support = Agent::from_file("support.agenz.yaml")      // runs kept in memory by default
     .tool("lookup_invoice", |input, _cx| async move { Ok(json!({"amount": 40, "status": "paid"})) })
-    .hook("review_queue", |req, _cx| async move { /* enqueue req */ Ok(HumanReply::Defer) })
-    .build()?;                                     // fails listing every missing tool/handler/hook
+    // Optional: answer `ask:moderator(...)` here. Without it the run pauses on that ask.
+    .ask("moderator", |req, _cx| async move { Ok(HumanReply::Answer(json!("Approve"))) })
+    .build()?;                                     // fails listing every missing tool/handler
 
 let result = support.run(json!({"message": "refund order 123", "customer_id": "c1"})).await?;
 // result.status: completed | paused | failed | stopped; result.output / pending / error / meta
@@ -77,7 +80,10 @@ the same operations: load, register, run, stream, resume, cancel, get and wait.
 
 ## In a web app
 
-With the sqlite checkpoint store, any number of processes share runs: one starts a run,
+Runs are kept in memory by default, which is enough for one process. With the sqlite
+checkpoint store (`checkpoints: { store: sqlite }` in the file, or `checkpoints="sqlite"`
+from the host; both mean `agenz.db`, created if missing), any number of processes share
+runs: one starts a run,
 another resumes it, and when two try to resume the same pause exactly one does. Each of
 these apps runs the same agent, and CI runs its smoke test:
 
@@ -98,7 +104,7 @@ crates/
   agenz-loader    YAML -> validated Program, all validation rules, Mermaid
   agenz-engine    execution on Tokio: steps, call/return, loops, limits, asks, forks, checkpoints
   agenz-gateways  OpenAI-compatible, Anthropic, OpenRouter, Cloudflare AI Gateway adapters
-  agenz-tools     Host from configuration (HTTP, MCP, defer, webhook) for server mode
+  agenz-tools     Host from configuration (HTTP, MCP) for server mode; asks over `http` channels
   agenz-stores    memory and sqlite checkpoint stores
   agenz           facade: AgentBuilder/Agent, host composition, test runner
   agenz-cli       the `agenz` command

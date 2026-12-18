@@ -94,6 +94,16 @@ mod tests {
         "Registration",
         Some(("/registration/missing_tools", json!(["t"])))
     )]
+    #[case::unknown_humans(
+        AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), unknown_humans: vec!["modrator".into()], ..Default::default() })),
+        "Registration",
+        Some(("/registration/unknown_humans", json!(["modrator"])))
+    )]
+    #[case::missing_channels(
+        AgentError::Registration(Box::new(RegistrationError { agent: "a".into(), missing_channels: vec!["oncall (slack)".into()], ..Default::default() })),
+        "Registration",
+        Some(("/registration/missing_channels", json!(["oncall (slack)"])))
+    )]
     #[case::invalid_input(EngineError::InvalidInput("q: expected string".into()).into(), "InvalidInput", None)]
     #[case::unknown_run(EngineError::UnknownRun(run()).into(), "UnknownRun", Some(("/runId", json!(run().to_string()))))]
     #[case::not_paused(

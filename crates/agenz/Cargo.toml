@@ -33,3 +33,4 @@ tokio = { workspace = true, features = ["full", "test-util"] }
 agenz-testkit.workspace = true
 tempfile = "3"
 rstest.workspace = true
+axum.workspace = true

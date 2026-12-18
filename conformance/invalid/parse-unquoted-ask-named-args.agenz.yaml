@@ -8,7 +8,6 @@ agenz: 1
 name: refund-handling
 types:
   RefundChoice: "Approve | Reject { reason: string }"
-human_hook: mock
 outputs: { action: string }
 entry: handle
 steps:

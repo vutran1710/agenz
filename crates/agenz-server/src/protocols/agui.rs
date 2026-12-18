@@ -397,7 +397,7 @@ mod tests {
     fn result(status: RunStatus, stopped_by: Option<&str>) -> RunResult {
         let run_id = RunId::new();
         let ask: AskRequest = serde_json::from_value(json!({
-            "ask_id": "s.on.ask", "key": "s.on.ask", "run_id": run_id, "step": "s", "hook": "defer", "question": "ok?",
+            "ask_id": "s.on.ask", "key": "s.on.ask", "run_id": run_id, "step": "s", "to": "caller", "question": "ok?",
             "choices": [], "select": "one", "min": 0, "custom": false, "answer_schema": {"enum": ["yes"]}, "deadline_ms": 0
         }))
         .unwrap();

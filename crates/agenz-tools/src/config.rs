@@ -1,5 +1,6 @@
-//! The configuration a [`ConfigHost`](crate::ConfigHost) is built from: the `tools`,
-//! `handlers` and `hooks` sections of the server config, already `$env`-resolved.
+//! The configuration a [`ConfigHost`](crate::ConfigHost) is built from: the `tools` and
+//! `handlers` sections of the server config, already `$env`-resolved. (People are
+//! declared in the agent file, under `humans:`.)
 //!
 //! ```yaml
 //! tools:
@@ -10,18 +11,13 @@
 //! handlers:
 //!   load_customer:
 //!     http: { url: "https://crm.internal/agenz/load_customer" }
-//! hooks:
-//!   review_queue:
-//!     webhook: { url: "https://queue.internal/asks" }
-//!   quiet: defer
-//! default_hook: defer
 //! ```
 
 use agenz_model::Dur;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-/// Tools, handlers and hooks for server mode.
+/// Tools and handlers for server mode.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolsConfig {
     /// Tool name -> where it is served.
@@ -30,13 +26,6 @@ pub struct ToolsConfig {
     /// `custom` step handler name -> where it is served.
     #[serde(default)]
     pub handlers: IndexMap<String, HandlerSource>,
-    /// Human hook name -> how it is delivered.
-    #[serde(default)]
-    pub hooks: IndexMap<String, HookSource>,
-    /// The hook used for every hook name not in `hooks`: `defer` (the default) or the
-    /// name of a configured hook.
-    #[serde(default)]
-    pub default_hook: Option<String>,
 }
 
 /// Where a tool is served.
@@ -55,16 +44,6 @@ pub enum ToolSource {
 pub enum HandlerSource {
     /// An HTTP endpoint that takes `{ state, input, run_id }` and returns a state patch.
     Http(HttpTarget),
-}
-
-/// How a human hook is delivered.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum HookSource {
-    /// Always defer: the ask shows up on the run's pending list.
-    Defer,
-    /// POST the `AskRequest` to a URL (notify only), then defer.
-    Webhook(WebhookTarget),
 }
 
 fn default_method() -> String {
@@ -103,18 +82,6 @@ pub struct McpTarget {
     pub tool: String,
     #[serde(default)]
     pub headers: IndexMap<String, String>,
-    #[serde(default)]
-    pub timeout: Option<Dur>,
-}
-
-/// A URL notified of every ask routed to the hook.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WebhookTarget {
-    pub url: String,
-    #[serde(default)]
-    pub headers: IndexMap<String, String>,
-    /// Default 10s; the step deadline still applies when it is sooner.
     #[serde(default)]
     pub timeout: Option<Dur>,
 }

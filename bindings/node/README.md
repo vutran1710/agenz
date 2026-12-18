@@ -14,13 +14,15 @@ npm installs only the one for your platform (`agenz-<platform>`).
 ```ts
 import { agent, Defer } from "agenz";
 
-const support = await agent("support.agenz.yaml", { checkpoints: "sqlite:///runs.db" });
+const support = await agent("support.agenz.yaml"); // runs kept in memory; { checkpoints: "sqlite" } to share them
 support.tool("lookup_invoice", async ({ invoice_id }, ctx) => db.invoice(invoice_id, { signal: ctx.signal }));
 support.step("load_customer", async (state) => ({ customer: await crm.get(state.customer_id) }));
-support.human("review_queue", async (req) => { await queue.push(req); return Defer; });
+// `ask:moderator(...)`, with `moderator` declared under `humans:` in the agent file.
+support.ask("moderator", async (req) => { await queue.push(req); return Defer; });
 
 const result = await support.run({ message: "Refund order 42", customer_id: "c1" });
 if (result.status === "paused") {
+  // A plain `ask(...)` asks the caller: this code. `pending[0].to` says who is asked.
   await support.resume(result.runId, { [result.pending[0].key]: "Approve" });
 }
 
@@ -71,14 +73,20 @@ first. The test files are:
   per `conformance/invalid/*.agenz.yaml` fixture, each titled by its file stem and run
   through the native `runTests`. Fixtures with a `# skip:` header are reported as skipped.
 - `test/callbacks.test.ts`: tools (sync, async, failing), custom steps and their write
-  shapes, human hooks (each answer shape, answered by the hook and through `resume`, plus
-  `Defer`), parallel branches, and custom model adapters.
+  shapes, ask handlers (each answer shape, answered by the `caller` handler and through
+  `resume`, plus `Defer`), parallel branches, and custom model adapters.
+- `test/humans.test.ts`: who answers an ask. `requirements.humans` lists the declared
+  people in file order. A plain `ask` and an `ask:moderator` each pause with no handler
+  (`pending[0].to`), are answered by their own person's handler and not by anyone else's.
+  An `http` person is asked through a local `node:http` server: answered at once, retried
+  after a 503, skipped when a handler answers, failed on a 400. A `slack` person fails the
+  check (`missingChannels`) unless an `oncall` ask handler answers for them.
 - `test/runs.test.ts`: every way of cancelling a run or a resume, step timeouts aborting
   `ctx.signal`, `cancel`/`wait` on runs in flight on each store, stream event order,
   `streamResume`, and checkpoints read through `get`/`wait`.
 - `test/errors.test.ts`: each error kind mapped to its JS class and `code`, `allowUpgrade`
-  through `resume` and `streamResume`, registration (D-20), the built-in hook names
-  (D-23), and `env`.
+  through `resume` and `streamResume`, registration (D-20), handlers for people the agent
+  does not declare (`unknownHumans`), and `env`.
 
 Shared cases are written as `test.each`/`describe.each` tables with `$name` titles.
 
@@ -105,7 +113,7 @@ index.js, index.d.ts      package entry point and public types
 
 **Threading.** The core runs on the multi-threaded Tokio runtime that napi-rs owns
 (`tokio_rt` feature). JavaScript callbacks always run on the Node main thread. When the
-engine calls a tool, handler, hook or adapter, `JsHost` posts one JSON message
+engine calls a tool, handler, ask handler or adapter, `JsHost` posts one JSON message
 (`{op:"call", id, kind, name, payload, ctx}`) through a single `ThreadsafeFunction`. That
 function is *weak*, so an idle agent does not keep the process alive. The TypeScript
 dispatcher runs the callback, awaits it if it is async, and answers with
@@ -128,7 +136,22 @@ breaking out of a `for await` loop all cancel too. The run then ends as
 object, `cancel(runId)` resolves with that final result, and `wait(runId)` waits for the
 run itself, even before its first checkpoint.
 
-**Errors.** A tool, handler or hook that throws or rejects fails the step with kind
+**People.** A plain `ask(...)` asks the run's caller; `ask:<name>(...)` asks a person
+declared under `humans:` in the agent file (`agent.requirements.humans` lists them). An ask
+goes to the handler registered with `agent.ask(name, fn)` for that person (`"caller"` for
+a plain `ask`). Without one, it goes through the person's channel if the agent file gives
+them one, and otherwise the run pauses until `resume` brings the answer. `AskRequest.to`
+names who is asked. A handler can also return `Defer` to pause the run.
+
+A person's channel is one key under their name. `http: <url or options>` is built in: the
+`AskRequest` is POSTed to the URL and the response answers it (`{"answer": ...}`); the
+options are named like Python `requests` arguments (`url`, `headers`, `params`, `auth`,
+`timeout`, ..., plus `retry`). Other kinds (`slack: {...}`, `telegram: {...}`, ...) need a
+channel plugin registered in Rust; there is no way to register one from Node yet. Without
+it, such a person needs an `ask` handler, or the check fails with
+`RegistrationError.missingChannels` (`["oncall (slack)"]`).
+
+**Errors.** A tool, handler or ask handler that throws or rejects fails the step with kind
 `host`. A custom adapter that throws becomes a gateway error, read like an HTTP failure:
 `err.status` (or `err.statusCode`) and `err.retryAfterMs` pick the class, and an error
 without a status counts as a connection error, which the model's `retry` policy retries.
@@ -136,16 +159,19 @@ API misuse rejects with `AgentError` (or the `LoadError`/`RegistrationError` sub
 carrying a `code`.
 
 **Registration (D-20).** `agent(file)` loads and validates the file. Callbacks registered
-later with `tool`/`step`/`human`/`llm` are checked when the agent is sealed: on the first
+later with `tool`/`step`/`ask`/`llm` are checked when the agent is sealed: on the first
 `run`/`stream`/`resume`, or when you call `check()`. If you pass `tools`, `handlers`,
-`hooks` or `llms` to `agent(file, {...})`, it seals and checks right away. After sealing,
-registering more callbacks throws `AgentError` with code `Sealed`. The built-in hook names
-`cli`, `mock`, `defer` and `webhook` are reserved (D-23).
+`humans` or `llms` to `agent(file, {...})`, it seals and checks right away. After sealing,
+registering more callbacks throws `AgentError` with code `Sealed`. A person is never
+missing (an ask nobody answers pauses the run), except one whose channel kind nothing
+serves (`missingChannels`, above). A handler for a name that is neither `caller` nor
+declared under `humans:` is most likely a typo: the check fails with
+`RegistrationError.unknownHumans`.
 
 ## Not supported in v1
 
 - `agentSwarm(...)` throws `AgentError` with code `NotImplemented`.
 - Custom `CheckpointStore` implementations written in JS: `checkpoints` takes a URI only
-  (`memory://`, the default, or `sqlite://path`).
+  (`memory://`, the default; `sqlite`, meaning `agenz.db`, created if missing; or `sqlite://path`).
 - Spec features that rely on reading a function's parameters: JS functions do not expose
   typed parameters, so tool signatures come from the agent file.

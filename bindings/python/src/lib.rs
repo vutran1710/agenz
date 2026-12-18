@@ -22,7 +22,7 @@ pub(crate) fn runtime() -> &'static Runtime {
     pyo3_async_runtimes::tokio::get_runtime()
 }
 
-/// Returned by a human hook to pause the run; the answer arrives through `resume`.
+/// Returned by an ask handler to pause the run; the answer arrives through `resume`.
 #[pyclass(frozen, module = "agenz", name = "Defer")]
 pub(crate) struct Defer;
 

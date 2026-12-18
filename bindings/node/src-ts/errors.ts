@@ -30,9 +30,9 @@ export class RegistrationError extends AgentError {
   readonly agent: string;
   readonly missingTools: string[];
   readonly missingHandlers: string[];
-  readonly missingHooks: string[];
   readonly missingAdapters: string[];
-  readonly reservedHooks: string[];
+  readonly missingChannels: string[];
+  readonly unknownHumans: string[];
 
   constructor(message: string, fields: Api.RegistrationErrorFields) {
     super("Registration", message, {});
@@ -40,9 +40,9 @@ export class RegistrationError extends AgentError {
     this.agent = fields.agent;
     this.missingTools = fields.missingTools ?? [];
     this.missingHandlers = fields.missingHandlers ?? [];
-    this.missingHooks = fields.missingHooks ?? [];
     this.missingAdapters = fields.missingAdapters ?? [];
-    this.reservedHooks = fields.reservedHooks ?? [];
+    this.missingChannels = fields.missingChannels ?? [];
+    this.unknownHumans = fields.unknownHumans ?? [];
   }
 }
 
@@ -50,9 +50,9 @@ interface WireRegistration {
   agent: string;
   missing_tools: string[];
   missing_handlers: string[];
-  missing_hooks: string[];
   missing_adapters: string[];
-  reserved_hooks: string[];
+  missing_channels: string[];
+  unknown_humans: string[];
 }
 
 interface WireError {
@@ -89,9 +89,9 @@ export function convertError(e: unknown): unknown {
         agent: r?.agent ?? "",
         missingTools: r?.missing_tools,
         missingHandlers: r?.missing_handlers,
-        missingHooks: r?.missing_hooks,
         missingAdapters: r?.missing_adapters,
-        reservedHooks: r?.reserved_hooks,
+        missingChannels: r?.missing_channels,
+        unknownHumans: r?.unknown_humans,
       });
     }
     default:

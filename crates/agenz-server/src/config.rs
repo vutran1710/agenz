@@ -11,8 +11,6 @@
 //! limits: { max_concurrent_runs: 256, per_agent_concurrent_runs: 64, max_queued_runs: 1024 }
 //! protocols: { rest: true, agui: true, a2a: true }
 //! tools: { lookup_invoice: { http: { url: "https://billing.internal/lookup" } } }
-//! hooks: { review_queue: { webhook: { url: "https://queue.internal/asks" } } }
-//! human_hook: defer
 //! shutdown_grace: 30s
 //! ```
 //!
@@ -24,7 +22,7 @@
 use std::path::{Path, PathBuf};
 
 use agenz::model::Dur;
-use agenz::tools::{HandlerSource, HookSource, ToolSource, ToolsConfig};
+use agenz::tools::{HandlerSource, ToolSource, ToolsConfig};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
@@ -58,12 +56,6 @@ pub struct ServerConfig {
     /// `custom` step handlers served over HTTP.
     #[serde(default)]
     pub handlers: IndexMap<String, HandlerSource>,
-    /// Human hooks: `defer` or `{ webhook: { url } }`. Unlisted hook names use `human_hook`.
-    #[serde(default)]
-    pub hooks: IndexMap<String, HookSource>,
-    /// The hook every unlisted hook name resolves to: `defer` (default) or a name in `hooks`.
-    #[serde(default = "default_human_hook")]
-    pub human_hook: String,
     /// How long running runs may continue after SIGTERM before they are cancelled.
     #[serde(default = "default_grace")]
     pub shutdown_grace: Dur,
@@ -118,7 +110,7 @@ impl<'de> Deserialize<'de> for AgentSource {
 pub struct CheckpointsConfig {
     #[serde(default)]
     pub store: StoreKind,
-    /// The sqlite file, relative to the config file.
+    /// The sqlite file, relative to the config file; `agenz.db` next to it when unset.
     #[serde(default)]
     pub path: Option<String>,
     /// Purge finished runs older than this. When unset, each agent's own
@@ -345,9 +337,6 @@ impl Default for EventsConfig {
 fn default_listen() -> String {
     "0.0.0.0:8080".into()
 }
-fn default_human_hook() -> String {
-    agenz::tools::DEFER_HOOK.into()
-}
 fn default_grace() -> Dur {
     Dur::from_secs(30)
 }
@@ -444,6 +433,13 @@ impl ServerConfig {
             return Err(ServerError::Config("the config is empty".into()));
         }
         let mut errors = Vec::new();
+        for gone in ["hooks", "human_hook"] {
+            if v.get(gone).is_some() {
+                errors.push(format!(
+                    "`{gone}` is gone: people are declared in each agent file under `humans:`; an ask to the caller, or to someone without an `http` channel, pauses the run"
+                ));
+            }
+        }
         resolve_env(&mut v, "", env, &mut errors);
         if !errors.is_empty() {
             return Err(ServerError::Config(errors.join("; ")));
@@ -466,11 +462,6 @@ impl ServerConfig {
         }
         if self.listen.trim().is_empty() {
             errors.push("`listen` is empty".into());
-        }
-        if self.checkpoints.store == StoreKind::Sqlite
-            && self.checkpoints.path.as_deref().is_none_or(|p| p.trim().is_empty())
-        {
-            errors.push("`checkpoints.store: sqlite` needs a `path`".into());
         }
         let l = &self.limits;
         if l.max_concurrent_runs == 0 {
@@ -513,14 +504,9 @@ impl ServerConfig {
         if errors.is_empty() { Ok(()) } else { Err(ServerError::Config(errors.join("; "))) }
     }
 
-    /// The `tools`/`handlers`/`hooks` sections as the config host takes them.
+    /// The `tools`/`handlers` sections as the config host takes them.
     pub fn tools_config(&self) -> ToolsConfig {
-        ToolsConfig {
-            tools: self.tools.clone(),
-            handlers: self.handlers.clone(),
-            hooks: self.hooks.clone(),
-            default_hook: Some(self.human_hook.clone()),
-        }
+        ToolsConfig { tools: self.tools.clone(), handlers: self.handlers.clone() }
     }
 
     /// Resolve a path from the config against [`Self::base_dir`].
@@ -614,7 +600,6 @@ mod tests {
         assert_eq!(c.shutdown_grace, Dur::from_secs(30));
         assert_eq!(c.events.retention, Dur::from_secs(600));
         assert_eq!(c.resolve_path("x.db"), PathBuf::from("/srv/x.db"));
-        assert_eq!(c.tools_config().default_hook.as_deref(), Some("defer"));
         assert_eq!(c.protocols, ProtocolsConfig { rest: true, agui: true, a2a: true });
     }
 
@@ -637,7 +622,6 @@ mod tests {
     #[case::malformed_env("agents: [a.yaml]\nlisten: \"$env.X junk\"\n", "a $env reference is")]
     #[case::unknown_key("agents: [a.yaml]\nlisten_on: x\n", "listen_on")]
     #[case::no_agents("agents: []\n", "no agent files")]
-    #[case::sqlite_without_path("agents: [a.yaml]\ncheckpoints: { store: sqlite }\n", "path")]
     #[case::empty_keys("agents: [a.yaml]\nauth: { api_keys: \"\" }\n", "no keys")]
     #[case::empty_auth("agents: [a.yaml]\nauth: { public_agent_cards: true }\n", "neither api_keys nor jwt")]
     #[case::zero_slots("agents: [a.yaml]\nlimits: { max_concurrent_runs: 0 }\n", "max_concurrent_runs")]
@@ -649,7 +633,8 @@ mod tests {
     )]
     #[case::bad_public_url("agents: [a.yaml]\npublic_url: example.com\n", "public_url")]
     #[case::bad_store("agents: [a.yaml]\ncheckpoints: { store: redis }\n", "redis")]
-    #[case::bad_hook("agents: [a.yaml]\nhooks: { q: { email: {} } }\n", "email")]
+    #[case::old_hooks("agents: [a.yaml]\nhooks: { q: defer }\n", "`hooks` is gone")]
+    #[case::old_human_hook("agents: [a.yaml]\nhuman_hook: defer\n", "`human_hook` is gone")]
     #[case::empty_issuer("agents: [a.yaml]\nauth: { jwt: { issuer: \"\", audience: a } }\n", "issuer")]
     #[case::empty_file("", "empty")]
     fn config_errors(#[case] src: &str, #[case] needle: &str) {

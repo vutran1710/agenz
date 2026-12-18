@@ -1,19 +1,17 @@
-//! Hosts: a callback table for Rust embedders, composition of several hosts, and the
-//! built-in hooks (D-23).
+//! Hosts: a callback table for Rust embedders, and the composition of several hosts
+//! that decides who answers each ask.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use agenz_model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, StatePatch, Value};
-use agenz_ports::{Cx, Host, HumanReply, Registry, StateView, ToolSignature, async_trait};
+use agenz_model::{AskRequest, ChatRequest, ChatResponse, GatewayError, HostError, HumanDecl, StatePatch, Value};
+use agenz_ports::{Cx, Host, HumanChannel, HumanReply, Registry, StateView, ToolSignature, async_trait};
 use futures::future::BoxFuture;
-
-/// Built-in hook names. A host may not register these (D-23).
-pub const BUILTIN_HOOKS: &[&str] = &["cli", "mock", "defer", "webhook"];
+use indexmap::IndexMap;
 
 pub type ToolFn = Arc<dyn Fn(Value, Cx) -> BoxFuture<'static, Result<Value, HostError>> + Send + Sync>;
 pub type HandlerFn = Arc<dyn Fn(StateView, Cx) -> BoxFuture<'static, Result<StatePatch, HostError>> + Send + Sync>;
-pub type HookFn = Arc<dyn Fn(AskRequest, Cx) -> BoxFuture<'static, Result<HumanReply, HostError>> + Send + Sync>;
+pub type AskFn = Arc<dyn Fn(AskRequest, Cx) -> BoxFuture<'static, Result<HumanReply, HostError>> + Send + Sync>;
 pub type LlmFn = Arc<dyn Fn(ChatRequest, Cx) -> BoxFuture<'static, Result<ChatResponse, GatewayError>> + Send + Sync>;
 
 /// A [`Host`] made of registered closures.
@@ -27,7 +25,7 @@ pub type LlmFn = Arc<dyn Fn(ChatRequest, Cx) -> BoxFuture<'static, Result<ChatRe
 pub struct FnHost {
     tools: HashMap<String, ToolFn>,
     handlers: HashMap<String, HandlerFn>,
-    hooks: HashMap<String, HookFn>,
+    humans: HashMap<String, AskFn>,
     llms: HashMap<String, LlmFn>,
 }
 
@@ -54,12 +52,15 @@ impl FnHost {
         self
     }
 
-    pub fn hook<F, Fut>(mut self, name: &str, f: F) -> Self
+    /// Answer `ask:<name>(...)`: `name` is a person declared under `humans:`, or
+    /// `caller` for a plain `ask(...)`. Return an answer, or [`HumanReply::Defer`] to
+    /// pause the run.
+    pub fn ask<F, Fut>(mut self, name: &str, f: F) -> Self
     where
         F: Fn(AskRequest, Cx) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = Result<HumanReply, HostError>> + Send + 'static,
     {
-        self.hooks.insert(name.to_string(), Arc::new(move |r, cx| Box::pin(f(r, cx))));
+        self.humans.insert(name.to_string(), Arc::new(move |r, cx| Box::pin(f(r, cx))));
         self
     }
 
@@ -73,7 +74,7 @@ impl FnHost {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.tools.is_empty() && self.handlers.is_empty() && self.hooks.is_empty() && self.llms.is_empty()
+        self.tools.is_empty() && self.handlers.is_empty() && self.humans.is_empty() && self.llms.is_empty()
     }
 }
 
@@ -91,7 +92,7 @@ impl Host for FnHost {
         Registry {
             tools,
             handlers: sorted(self.handlers.keys().collect()),
-            hooks: sorted(self.hooks.keys().collect()),
+            humans: sorted(self.humans.keys().collect()),
             adapters: sorted(self.llms.keys().collect()),
         }
     }
@@ -107,10 +108,10 @@ impl Host for FnHost {
             None => Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() }),
         }
     }
-    async fn ask_human(&self, hook: &str, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
-        match self.hooks.get(hook) {
+    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+        match self.humans.get(&request.to) {
             Some(f) => f(request.clone(), cx.clone()).await,
-            None => Err(HostError::NotRegistered { what: "hook".into(), name: hook.into() }),
+            None => Ok(HumanReply::Defer),
         }
     }
     async fn custom_llm(&self, handler: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {
@@ -121,16 +122,63 @@ impl Host for FnHost {
     }
 }
 
-/// Dispatches each callback to the first layer that registers the name, with the
-/// built-in `defer` hook and an optional override for every hook.
+/// Asks to people with a channel, each put through the [`HumanChannel`] for its kind.
+#[derive(Clone, Default)]
+pub struct ChannelHost {
+    people: IndexMap<String, (HumanDecl, Arc<dyn HumanChannel>)>,
+}
+
+impl ChannelHost {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reach `person` through `channel`.
+    pub fn person(mut self, person: HumanDecl, channel: Arc<dyn HumanChannel>) -> Self {
+        self.people.insert(person.name.clone(), (person, channel));
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.people.is_empty()
+    }
+}
+
+#[async_trait]
+impl Host for ChannelHost {
+    fn registry(&self) -> Registry {
+        Registry { humans: self.people.keys().cloned().collect(), ..Default::default() }
+    }
+    async fn call_tool(&self, name: &str, _input: Value, _cx: &Cx) -> Result<Value, HostError> {
+        Err(HostError::NotRegistered { what: "tool".into(), name: name.into() })
+    }
+    async fn run_custom(&self, handler: &str, _view: StateView, _cx: &Cx) -> Result<StatePatch, HostError> {
+        Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() })
+    }
+    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+        match self.people.get(&request.to) {
+            Some((person, channel)) => channel.ask(person, request, cx).await,
+            None => Ok(HumanReply::Defer),
+        }
+    }
+    async fn custom_llm(&self, handler: &str, _request: ChatRequest, _cx: &Cx) -> Result<ChatResponse, GatewayError> {
+        Err(GatewayError::Config(format!("custom adapter `{handler}` is not registered")))
+    }
+}
+
+/// Dispatches each callback to the first layer that registers the name.
+///
+/// An ask goes, in order, to: the `answer_all` host if one is set (it alone answers);
+/// the `answer_first` host, whose answers win (when it defers, the ask goes on); the
+/// first layer that answers for the person asked; the `fallback` host; and otherwise
+/// the run pauses.
 #[derive(Clone, Default)]
 pub struct CompositeHost {
     layers: Vec<Arc<dyn Host>>,
     registries: Vec<Registry>,
-    /// When set, every hook resolves to this one (e.g. `mock` in tests, `defer` in the
-    /// server).
-    all_hooks: Option<Arc<dyn Host>>,
-    hook_names: HashMap<String, Arc<dyn Host>>,
+    answer_all: Option<Arc<dyn Host>>,
+    answer_first: Option<Arc<dyn Host>>,
+    fallback: Option<Arc<dyn Host>>,
 }
 
 impl CompositeHost {
@@ -145,43 +193,27 @@ impl CompositeHost {
         self
     }
 
-    /// Route every hook to `host`.
-    pub fn all_hooks(mut self, host: Arc<dyn Host>) -> Self {
-        self.all_hooks = Some(host);
+    /// Every ask goes to `host`, and nowhere else (the test runner's mocked answers).
+    pub fn answer_all(mut self, host: Arc<dyn Host>) -> Self {
+        self.answer_all = Some(host);
         self
     }
 
-    /// Route a built-in hook name (`cli`, `mock`, `webhook`) to `host`.
-    pub fn builtin_hook(mut self, name: &str, host: Arc<dyn Host>) -> Self {
-        self.hook_names.insert(name.to_string(), host);
+    /// Every ask goes to `host` first; when it defers, the ask goes on as usual.
+    pub fn answer_first(mut self, host: Arc<dyn Host>) -> Self {
+        self.answer_first = Some(host);
+        self
+    }
+
+    /// Asks no layer answers go to `host` instead of pausing the run (the CLI's
+    /// terminal prompt).
+    pub fn fallback(mut self, host: Arc<dyn Host>) -> Self {
+        self.fallback = Some(host);
         self
     }
 
     fn find(&self, pred: impl Fn(&Registry) -> bool) -> Option<&Arc<dyn Host>> {
         self.registries.iter().position(pred).map(|i| &self.layers[i])
-    }
-}
-
-/// The built-in `defer` hook: always defers.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DeferHook;
-
-#[async_trait]
-impl Host for DeferHook {
-    fn registry(&self) -> Registry {
-        Registry { hooks: vec!["defer".into()], ..Default::default() }
-    }
-    async fn call_tool(&self, name: &str, _: Value, _: &Cx) -> Result<Value, HostError> {
-        Err(HostError::NotRegistered { what: "tool".into(), name: name.into() })
-    }
-    async fn run_custom(&self, handler: &str, _: StateView, _: &Cx) -> Result<StatePatch, HostError> {
-        Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() })
-    }
-    async fn ask_human(&self, _: &str, _: &AskRequest, _: &Cx) -> Result<HumanReply, HostError> {
-        Ok(HumanReply::Defer)
-    }
-    async fn custom_llm(&self, handler: &str, _: ChatRequest, _: &Cx) -> Result<ChatResponse, GatewayError> {
-        Err(GatewayError::Config(format!("custom adapter `{handler}` is not registered")))
     }
 }
 
@@ -192,10 +224,8 @@ impl Host for CompositeHost {
         for x in &self.registries {
             r = r.merge(x.clone());
         }
-        r.hooks.push("defer".into());
-        r.hooks.extend(self.hook_names.keys().cloned());
-        r.hooks.sort();
-        r.hooks.dedup();
+        r.humans.sort();
+        r.humans.dedup();
         r
     }
     async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError> {
@@ -210,19 +240,21 @@ impl Host for CompositeHost {
             None => Err(HostError::NotRegistered { what: "handler".into(), name: handler.into() }),
         }
     }
-    async fn ask_human(&self, hook: &str, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
-        if let Some(h) = &self.all_hooks {
-            return h.ask_human(hook, request, cx).await;
+    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+        if let Some(h) = &self.answer_all {
+            return h.ask_human(request, cx).await;
         }
-        if let Some(h) = self.hook_names.get(hook) {
-            return h.ask_human(hook, request, cx).await;
+        if let Some(h) = &self.answer_first
+            && let HumanReply::Answer(v) = h.ask_human(request, cx).await?
+        {
+            return Ok(HumanReply::Answer(v));
         }
-        if hook == "defer" {
-            return Ok(HumanReply::Defer);
+        if let Some(h) = self.find(|r| r.has_human(&request.to)) {
+            return h.ask_human(request, cx).await;
         }
-        match self.find(|r| r.has_hook(hook)) {
-            Some(h) => h.ask_human(hook, request, cx).await,
-            None => Err(HostError::NotRegistered { what: "hook".into(), name: hook.into() }),
+        match &self.fallback {
+            Some(h) => h.ask_human(request, cx).await,
+            None => Ok(HumanReply::Defer),
         }
     }
     async fn custom_llm(&self, handler: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {

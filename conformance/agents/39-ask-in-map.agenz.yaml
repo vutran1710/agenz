@@ -15,7 +15,6 @@ outputs:
 state:
   verdicts: list<Verdict>
   seen: set<Verdict>
-human_hook: mock
 entry: review_all
 steps:
   review_all:

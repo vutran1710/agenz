@@ -5,13 +5,14 @@ use std::collections::HashSet;
 use agenz_expr::ask::{AskCall, AskChoices, extract_asks};
 use agenz_expr::{Compiler, TypeEnv, ty_name};
 use agenz_model::{
-    AdapterKind, AskDecl, AskId, Caps, ChoiceSource, DiagCode, Dur, ExprRef, FieldType, GatewayDecl, ModelDecl,
-    OutputRef, SelectMode, StepId, TemplateRef, ToolContract, Ty, TypeDef, TypeTable, ValueExpr,
+    AdapterKind, AskDecl, AskId, CALLER, Caps, ChoiceSource, DiagCode, Dur, ExprRef, FieldType, GatewayDecl, HumanDecl,
+    ModelDecl, OutputRef, SelectMode, StepId, TemplateRef, ToolContract, Ty, TypeDef, TypeTable, ValueExpr,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
 use crate::LoadOptions;
+use crate::config::PromptFile;
 use crate::diags::{Diags, join};
 use crate::yaml::{Node, NodeKind};
 
@@ -26,7 +27,7 @@ pub(crate) struct Compile<'a, 's, 'o> {
     pub tools: &'a IndexMap<String, ToolContract>,
     pub models: &'a IndexMap<String, ModelDecl>,
     pub gateways: &'a IndexMap<String, GatewayDecl>,
-    pub human_hook: Option<&'a str>,
+    pub humans: &'a IndexMap<String, HumanDecl>,
     pub asks: IndexMap<AskId, AskDecl>,
     pub ask_counter: usize,
     pub opts: &'a LoadOptions<'o>,
@@ -79,6 +80,18 @@ impl<'a, 's, 'o> Compile<'a, 's, 'o> {
             Ok(id) => Some(TemplateRef { id, src: text }),
             Err(e) => {
                 self.d.expr(path, node, &text, &e);
+                None
+            }
+        }
+    }
+
+    /// Compile a prompt read from a `prompts:` file. Errors name the file, line and
+    /// column, and point at the step in the agent file.
+    pub fn template_file(&mut self, env: &TypeEnv, f: &PromptFile, path: &str, step: &Node) -> Option<TemplateRef> {
+        match self.compiler.template(&f.text, env) {
+            Ok(id) => Some(TemplateRef { id, src: f.text.clone() }),
+            Err(e) => {
+                self.d.expr_in_file(path, step, &f.shown, &f.text, &e);
                 None
             }
         }
@@ -221,7 +234,7 @@ impl<'a, 's, 'o> Compile<'a, 's, 'o> {
         let bad = |d: &mut Diags, msg: String| d.at(DiagCode::AskOptionsInvalid, path, node, format!("`{id}`: {msg}"));
         let mut ok = true;
         for a in &call.unknown_args {
-            bad(self.d, format!("unknown argument `{a}` (expected select, min, max, custom, via, timeout, default)"));
+            bad(self.d, format!("unknown argument `{a}` (expected select, min, max, custom, timeout, default)"));
             ok = false;
         }
         let question = match self.compiler.template(&call.question, env) {
@@ -332,14 +345,21 @@ impl<'a, 's, 'o> Compile<'a, 's, 'o> {
                 ("custom".to_string(), Ty::optional(Ty::String)),
             ]),
         };
-        let via = match call.via.as_deref().or(self.human_hook) {
-            Some(h) => h.to_string(),
-            None => {
+        let to = match call.to.as_deref() {
+            None => CALLER.to_string(),
+            Some(name) if self.humans.contains_key(name) => name.to_string(),
+            Some(name) => {
+                let known: Vec<&str> = self.humans.keys().map(String::as_str).collect();
+                let hint = if known.is_empty() {
+                    "the agent declares no `humans:`".to_string()
+                } else {
+                    format!("declared: {}", known.join(", "))
+                };
                 self.d.at(
-                    DiagCode::MissingHook,
+                    DiagCode::UnknownHuman,
                     path,
                     node,
-                    format!("`{id}` has no `via:` and the agent has no `human_hook`"),
+                    format!("`{id}` asks `{name}`, who is not declared under `humans:` ({hint})"),
                 );
                 ok = false;
                 String::new()
@@ -391,7 +411,7 @@ impl<'a, 's, 'o> Compile<'a, 's, 'o> {
                 min,
                 max,
                 custom,
-                via,
+                to,
                 timeout,
                 default,
                 choice_ty,

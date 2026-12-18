@@ -39,7 +39,8 @@ pub(crate) struct ToolSig {
 pub(crate) enum Kind {
     Tool,
     Handler,
-    Hook,
+    /// Answers the asks to one person (`caller`, or a name under `humans:`).
+    Ask,
     Llm,
 }
 
@@ -48,7 +49,7 @@ impl Kind {
         match self {
             Kind::Tool => "tool",
             Kind::Handler => "handler",
-            Kind::Hook => "hook",
+            Kind::Ask => "ask handler",
             Kind::Llm => "custom adapter",
         }
     }
@@ -64,7 +65,8 @@ struct Entry {
 struct Table {
     tools: HashMap<String, (Entry, Option<ToolSig>)>,
     handlers: HashMap<String, Entry>,
-    hooks: HashMap<String, Entry>,
+    /// By the name of the person asked.
+    humans: HashMap<String, Entry>,
     llms: HashMap<String, Entry>,
 }
 
@@ -117,8 +119,8 @@ impl PyHost {
             Kind::Handler => {
                 t.handlers.insert(name, f);
             }
-            Kind::Hook => {
-                t.hooks.insert(name, f);
+            Kind::Ask => {
+                t.humans.insert(name, f);
             }
             Kind::Llm => {
                 t.llms.insert(name, f);
@@ -131,7 +133,7 @@ impl PyHost {
         let e = match kind {
             Kind::Tool => t.tools.get(name).map(|(e, _)| e),
             Kind::Handler => t.handlers.get(name),
-            Kind::Hook => t.hooks.get(name),
+            Kind::Ask => t.humans.get(name),
             Kind::Llm => t.llms.get(name),
         }?;
         Some(Callback { func: e.func.clone(), ctx: e.ctx })
@@ -268,7 +270,7 @@ impl Host for PyHost {
             .map(|(n, (_, sig))| ToolSignature { name: n.clone(), params: sig.as_ref().map(|s| s.params.clone()) })
             .collect();
         tools.sort_by(|a, b| a.name.cmp(&b.name));
-        Registry { tools, handlers: sorted(&t.handlers), hooks: sorted(&t.hooks), adapters: sorted(&t.llms) }
+        Registry { tools, handlers: sorted(&t.handlers), humans: sorted(&t.humans), adapters: sorted(&t.llms) }
     }
 
     async fn call_tool(&self, name: &str, input: Value, cx: &Cx) -> Result<Value, HostError> {
@@ -288,13 +290,16 @@ impl Host for PyHost {
             .map_err(|e| host_error(Kind::Handler, handler, e))
     }
 
-    async fn ask_human(&self, hook: &str, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
-        let f = self.get(Kind::Hook, hook).ok_or_else(|| not_registered(Kind::Hook, hook))?;
+    /// Calls the ask handler registered for the person asked (`request.to`); with none,
+    /// the run pauses until `resume` brings the answer.
+    async fn ask_human(&self, request: &AskRequest, cx: &Cx) -> Result<HumanReply, HostError> {
+        let to = request.to.as_str();
+        let Some(f) = self.get(Kind::Ask, to) else { return Ok(HumanReply::Defer) };
         let arg = serde_json::to_value(request).map_err(|e| HostError::failed(e.to_string()))?;
-        let context = Some(CallContext::new(Kind::Hook, hook, cx));
+        let context = Some(CallContext::new(Kind::Ask, to, cx));
         call(f, Args::One(arg), self.locals(cx.run_id), context, to_reply)
             .await
-            .map_err(|e| host_error(Kind::Hook, hook, e))
+            .map_err(|e| host_error(Kind::Ask, to, e))
     }
 
     async fn custom_llm(&self, handler: &str, request: ChatRequest, cx: &Cx) -> Result<ChatResponse, GatewayError> {

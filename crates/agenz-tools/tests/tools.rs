@@ -1,9 +1,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agenz_model::program::SelectMode;
-use agenz_model::{AskId, AskRequest, ChatRequest, GatewayError, HostError, RunId, StepId, Value, Write, json};
-use agenz_ports::{Cx, Host, HumanReply, StateView, TraceContext};
+use agenz_model::{ChatRequest, GatewayError, HostError, RunId, StepId, Value, Write, json};
+use agenz_ports::{Cx, Host, StateView, TraceContext};
 use agenz_tools::{ConfigHost, ToolsConfig};
 use axum::Json;
 use axum::Router;
@@ -38,25 +37,6 @@ fn header(h: &HeaderMap, name: &str) -> Value {
     h.get(name).and_then(|v| v.to_str().ok()).map_or(Value::Null, |s| json!(s))
 }
 
-fn ask(hook: &str, run_id: RunId) -> AskRequest {
-    AskRequest {
-        ask_id: AskId::new("review.on.ask"),
-        key: "review.on.ask".into(),
-        run_id,
-        step: StepId::new("review"),
-        branch: None,
-        hook: hook.into(),
-        question: "Approve the refund?".into(),
-        choices: vec![],
-        select: SelectMode::One,
-        min: 0,
-        max: None,
-        custom: true,
-        answer_schema: json!({"type": "string"}),
-        deadline_ms: None,
-    }
-}
-
 fn sse(events: &[Value]) -> Response {
     let mut body = String::from(": stream opened\n\n");
     for e in events {
@@ -81,9 +61,7 @@ fn config_deserializes_from_server_yaml_shape() {
             "issue_refund": { "http": { "url": "https://billing.internal/refund", "headers": { "Authorization": "Bearer x" } } },
             "search_docs": { "mcp": { "server": "https://docs-mcp.internal/mcp", "tool": "search" } }
         },
-        "handlers": { "load_customer": { "http": { "url": "https://crm.internal/agenz/load_customer" } } },
-        "hooks": { "review_queue": { "webhook": { "url": "https://q.internal/asks", "timeout": "2s" } }, "quiet": "defer" },
-        "default_hook": "defer"
+        "handlers": { "load_customer": { "http": { "url": "https://crm.internal/agenz/load_customer" } } }
     }"#,
     )
     .unwrap();
@@ -96,7 +74,6 @@ fn config_deserializes_from_server_yaml_shape() {
             timeout: Some(agenz_model::Dur::from_secs(5)),
         })
     );
-    assert_eq!(cfg.hooks["quiet"], agenz_tools::HookSource::Defer);
     assert_eq!(cfg.tools.len(), 3);
     let h = ConfigHost::new(cfg).unwrap();
     let reg = h.registry();
@@ -105,7 +82,7 @@ fn config_deserializes_from_server_yaml_shape() {
         ["lookup_invoice", "issue_refund", "search_docs"]
     );
     assert_eq!(reg.handlers, ["load_customer"]);
-    assert_eq!(reg.hooks, ["defer", "review_queue", "quiet"]);
+    assert!(reg.humans.is_empty());
     assert!(reg.adapters.is_empty());
 
     // Typos in a target are rejected.
@@ -121,9 +98,6 @@ fn config_deserializes_from_server_yaml_shape() {
 #[case::tool_method_unsupported("tools.b")]
 #[case::mcp_server_not_http("tools.c")]
 #[case::handler_using_get("handlers.h")]
-#[case::redefined_defer_hook("hooks.defer")]
-#[case::webhook_bad_header("hooks.w")]
-#[case::unknown_default_hook("default_hook")]
 fn invalid_config_reports_every_problem(#[case] part: &str) {
     let cfg: ToolsConfig = serde_json::from_value(json!({
         "tools": {
@@ -131,9 +105,7 @@ fn invalid_config_reports_every_problem(#[case] part: &str) {
             "b": { "http": { "method": "TRACE", "url": "http://x" } },
             "c": { "mcp": { "server": "ftp://x", "tool": "t" } }
         },
-        "handlers": { "h": { "http": { "method": "GET", "url": "http://x" } } },
-        "hooks": { "defer": { "webhook": { "url": "http://x" } }, "w": { "webhook": { "url": "http://x", "headers": { "bad header": "v" } } } },
-        "default_hook": "nope"
+        "handlers": { "h": { "http": { "method": "GET", "url": "http://x" } } }
     }))
     .unwrap();
     let err = ConfigHost::new(cfg).unwrap_err();
@@ -364,107 +336,27 @@ async fn http_handler_returns_a_state_patch() {
     assert_eq!(err, HostError::NotRegistered { what: "handler".into(), name: "nope".into() });
 }
 
-// ----- hooks -------------------------------------------------------------------------
-
-type Seen = Arc<Mutex<Vec<(Value, HeaderMap)>>>;
-
-fn webhook_app(seen: Seen) -> Router {
-    Router::new()
-        .route(
-            "/asks",
-            post(|State(seen): State<Seen>, headers: HeaderMap, Json(body): Json<Value>| async move {
-                seen.lock().unwrap().push((body, headers));
-                StatusCode::ACCEPTED
-            }),
-        )
-        .route("/down", post(|| async { StatusCode::SERVICE_UNAVAILABLE }))
-        .route("/slow", post(slow))
-        .with_state(seen)
-}
-
-fn webhooks_host(base: &str) -> ConfigHost {
-    host(json!({ "hooks": {
-        "review_queue": { "webhook": { "url": format!("{base}/asks"), "headers": { "X-Token": "t" } } },
-        "down": { "webhook": { "url": format!("{base}/down") } },
-        "slow": { "webhook": { "url": format!("{base}/slow"), "timeout": "200ms" } },
-        "unreachable": { "webhook": { "url": "http://127.0.0.1:1/asks" } }
-    }}))
-}
-
-#[tokio::test]
-async fn webhook_hook_notifies_then_defers() {
-    let seen: Seen = Arc::default();
-    let base = serve(webhook_app(seen.clone())).await;
-    let h = webhooks_host(&base);
-    let c = cx();
-    let req = ask("review_queue", c.run_id);
-    assert_eq!(h.ask_human("review_queue", &req, &c).await.unwrap(), HumanReply::Defer);
-    {
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        let (body, headers) = &seen[0];
-        assert_eq!(body, &serde_json::to_value(&req).unwrap());
-        assert_eq!(header(headers, "x-token"), json!("t"));
-        assert_eq!(header(headers, "x-agenz-run-id"), json!(c.run_id.to_string()));
-        assert!(header(headers, "traceparent").is_string());
-    }
-}
-
-/// Failures are logged and still defer.
-#[rstest]
-#[case::error_status("down")]
-#[case::timeout("slow")]
-#[case::unreachable("unreachable")]
-#[tokio::test]
-async fn failing_webhook_still_defers(#[case] hook: &str) {
-    let seen: Seen = Arc::default();
-    let base = serve(webhook_app(seen.clone())).await;
-    let h = webhooks_host(&base);
-    let c = cx();
-    let t0 = Instant::now();
-    assert_eq!(h.ask_human(hook, &ask(hook, c.run_id), &c).await.unwrap(), HumanReply::Defer, "{hook}");
-    assert!(t0.elapsed() < Duration::from_secs(3), "{hook}");
-    assert_eq!(seen.lock().unwrap().len(), 0);
-}
-
-#[rstest]
-#[case::builtin_defer("defer")]
-#[case::named_but_unconfigured("review_queue")]
-#[case::anything("anything")]
-#[tokio::test]
-async fn unknown_hooks_defer(#[case] hook: &str) {
-    let h = host(json!({}));
-    let c = cx();
-    assert_eq!(h.ask_human(hook, &ask(hook, c.run_id), &c).await.unwrap(), HumanReply::Defer);
-    assert_eq!(h.registry().hooks, ["defer"]);
-}
-
-/// `default_hook` may route unknown hooks to a configured webhook; `notified` says whether
-/// the webhook received the ask.
-#[rstest]
-#[case::unknown_goes_to_default("someone", true)]
-#[case::configured_defer_hook("quiet", false)]
-#[case::builtin_defer("defer", false)]
-#[tokio::test]
-async fn default_hook_routes_unknown_hooks(#[case] hook: &str, #[case] notified: bool) {
-    let seen: Seen = Arc::default();
-    let base = serve(webhook_app(seen.clone())).await;
-    let h = host(json!({
-        "hooks": { "notify": { "webhook": { "url": format!("{base}/asks") } }, "quiet": "defer" },
-        "default_hook": "notify"
-    }));
-    let c = cx();
-    assert_eq!(h.ask_human(hook, &ask(hook, c.run_id), &c).await.unwrap(), HumanReply::Defer);
-    let seen = seen.lock().unwrap();
-    let expected = if notified { vec![json!(hook)] } else { vec![] };
-    assert_eq!(seen.iter().map(|(b, _)| b["hook"].clone()).collect::<Vec<_>>(), expected);
-}
+// ----- what server mode does not offer ----------------------------------------------
 
 #[tokio::test]
 async fn custom_llm_is_unavailable() {
     let h = host(json!({}));
     let err = h.custom_llm("proxy", ChatRequest::default(), &cx()).await.unwrap_err();
     assert_eq!(err, GatewayError::Config("custom adapters are not available in server mode".into()));
+}
+
+/// Server mode answers no asks itself: they pause the run.
+#[tokio::test]
+async fn asks_defer() {
+    let h = host(json!({}));
+    let c = cx();
+    let req: agenz_model::AskRequest = serde_json::from_value(json!({
+        "ask_id": "decide.on.ask", "key": "decide.on.ask", "run_id": c.run_id, "step": "decide", "to": "caller",
+        "question": "ok?", "choices": [], "select": "one", "min": 0, "custom": false, "answer_schema": {}
+    }))
+    .unwrap();
+    assert_eq!(h.ask_human(&req, &c).await.unwrap(), agenz_ports::HumanReply::Defer);
+    assert!(h.registry().humans.is_empty());
 }
 
 // ----- MCP: modern (2026-07-28) ------------------------------------------------------

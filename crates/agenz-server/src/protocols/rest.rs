@@ -27,8 +27,11 @@ pub fn agent_description(p: &Program, input_schema: &Value, output_schema: &Valu
     v["requires"] = json!({
         "tools": p.requirements.tools,
         "handlers": p.requirements.handlers,
-        "hooks": p.requirements.hooks,
     });
+    // Who the agent may ask besides its caller, and over which channel kind; never the
+    // channel config (it may hold secrets).
+    v["humans"] =
+        json!(p.humans.values().map(|h| json!({ "name": h.name, "channel": h.channel_kind() })).collect::<Vec<_>>());
     v
 }
 
@@ -188,7 +191,7 @@ pub fn openapi(version: &str, agents: &[String]) -> Value {
                 "Accepted": {"type": "object", "required": ["run_id"], "properties": {"run_id": {"type": "string"}, "status": {"type": "string"}, "links": {"type": "object"}}},
                 "AskRequest": {"type": "object", "required": ["ask_id", "key", "run_id", "step", "question", "answer_schema"], "properties": {
                     "ask_id": {"type": "string"}, "key": {"type": "string"}, "run_id": {"type": "string"}, "step": {"type": "string"},
-                    "branch": {"type": "integer"}, "hook": {"type": "string"}, "question": {"type": "string"}, "choices": {"type": "array"},
+                    "branch": {"type": "integer"}, "to": {"type": "string"}, "question": {"type": "string"}, "choices": {"type": "array"},
                     "select": {"enum": ["one", "many"]}, "min": {"type": "integer"}, "max": {"type": "integer"}, "custom": {"type": "boolean"},
                     "answer_schema": {"type": "object"}, "deadline_ms": {"type": "integer"}}},
                 "RunResult": {"type": "object", "required": ["run_id", "agent", "status", "meta"], "properties": {

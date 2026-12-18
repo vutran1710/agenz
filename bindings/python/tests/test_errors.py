@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 import agenz
-from agenz import Defer
 
 from .agents import MULTI, REFUND
 
@@ -23,7 +22,6 @@ def _refund(write, checkpoints: Any = None, src: str = REFUND) -> agenz.Agent:
         write("refund", src),
         checkpoints=checkpoints,
         tools={"issue_refund": lambda order_id, amount: {"amount": amount, "refund_id": "r"}},
-        hooks={"desk": lambda r: Defer()},
     )
 
 

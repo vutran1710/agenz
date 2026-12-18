@@ -17,25 +17,6 @@ async fn missing_tool_refuses_to_start() {
 }
 
 #[tokio::test]
-async fn missing_hook_does_not_refuse() {
-    // approve uses the human hook `review_queue`; without a webhook it is deferred.
-    let tools = Tools::start().await;
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_config(&dir, &["approve"], &tools, "");
-    let src = std::fs::read_to_string(&path).unwrap();
-    let src = src[..src.find("hooks:").unwrap()].to_string();
-    let cfg = ServerConfig::from_yaml(&src, dir.path(), &|_| None).unwrap();
-    let server = build(cfg).await.unwrap();
-    let r = send(
-        &server.router(),
-        request("POST", "/v1/agents/approve/runs", Some(KEY), Some(&json!({"input": {"item": "x"}}))),
-    )
-    .await;
-    assert_eq!(r.json()["status"], "paused");
-    assert!(tools.hooks.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn duplicate_agent_names_are_an_error() {
     let tools = Tools::start().await;
     let dir = tempfile::tempdir().unwrap();
@@ -70,11 +51,14 @@ async fn agent_discovery_errors(#[case] agents: &str, #[case] needle: &str) {
     assert!(e.contains(needle), "{e}");
 }
 
+#[rstest]
+#[case::path_given("checkpoints: { store: sqlite, path: data/runs.db }\n", "data/runs.db")]
+#[case::no_path_uses_agenz_db("checkpoints: { store: sqlite }\n", "agenz.db")]
 #[tokio::test]
-async fn sqlite_store_survives_a_restart() {
+async fn sqlite_store_survives_a_restart(#[case] checkpoints: &str, #[case] file: &str) {
     let tools = Tools::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let path = write_config(&dir, &["approve"], &tools, "checkpoints: { store: sqlite, path: data/runs.db }\n");
+    let path = write_config(&dir, &["approve"], &tools, checkpoints);
     let id = {
         let server = build(ServerConfig::from_file(&path).unwrap()).await.unwrap();
         let r = send(
@@ -84,7 +68,7 @@ async fn sqlite_store_survives_a_restart() {
         .await;
         r.json()["run_id"].as_str().unwrap().to_string()
     };
-    assert!(dir.path().join("data/runs.db").exists());
+    assert!(dir.path().join(file).exists(), "{file}");
     let server = build(ServerConfig::from_file(&path).unwrap()).await.unwrap();
     let router = server.router();
     let got = send(&router, request("GET", &format!("/v1/runs/{id}"), Some(KEY), None)).await.json();

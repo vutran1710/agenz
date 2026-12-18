@@ -6,7 +6,7 @@ use agenz_model::{
     Frame, RunError, RunId, RunMeta, RunResult, RunStatus, StepId, StoreError, Usage, Write, json,
 };
 use agenz_ports::{CheckpointStore, RunFilter};
-use agenz_stores::{MemoryStore, SqliteStore, open_uri};
+use agenz_stores::{DEFAULT_SQLITE_FILE, MemoryStore, SqliteStore, open_uri};
 use indexmap::IndexMap;
 use rstest::rstest;
 
@@ -20,7 +20,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
         run_id,
         step: StepId::new("review"),
         branch: Some(1),
-        hook: "review_queue".into(),
+        to: "review_queue".into(),
         question: "Approve the refund of $40?".into(),
         choices: vec![
             Choice { value: json!("Approve"), label: "Approve".into(), description: None, form: None },
@@ -381,23 +381,44 @@ async fn open_uri_absolute_sqlite_path() {
     assert_eq!(open_uri(&uri).unwrap().load(cp.run_id).await.unwrap().unwrap(), cp);
 }
 
+/// Paths resolved against the working directory. The working directory is
+/// process-wide, so these run one after another in a single test; no other test in this
+/// binary depends on it.
 #[tokio::test]
-async fn open_uri_relative_sqlite_path() {
-    let dir = tempfile::tempdir().unwrap();
+async fn open_uri_relative_sqlite_paths() {
+    let cases = [
+        ("sqlite://rel/path.db", "rel/path.db"),
+        // A missing parent directory is created.
+        ("sqlite://new/nested/runs.db", "new/nested/runs.db"),
+        // No path: agenz.db, created.
+        ("sqlite", DEFAULT_SQLITE_FILE),
+        ("sqlite://", DEFAULT_SQLITE_FILE),
+    ];
+    for (uri, file) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let store = open_uri(uri).unwrap_or_else(|e| panic!("{uri}: {e}"));
+        store.save(&checkpoint("x", 1, RunStatus::Paused, 1), None).await.unwrap();
+        assert!(dir.path().join(file).exists(), "{uri} must create {file}");
+    }
+}
 
-    // Relative path: sqlite://rel/path.db, resolved against the working directory. No
-    // other test in this binary depends on the working directory.
-    std::fs::create_dir_all(dir.path().join("rel")).unwrap();
-    std::env::set_current_dir(dir.path()).unwrap();
-    let store = open_uri("sqlite://rel/path.db").unwrap();
+#[rstest]
+#[case::file("a.db")]
+#[case::missing_directory("missing/a.db")]
+#[case::missing_directories("missing/twice/a.db")]
+#[tokio::test]
+async fn sqlite_open_creates_the_file(#[case] rel: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(rel);
+    let store = SqliteStore::open(&path).unwrap();
     store.save(&checkpoint("x", 1, RunStatus::Paused, 1), None).await.unwrap();
-    assert!(dir.path().join("rel/path.db").exists());
+    assert!(path.exists());
 }
 
 #[rstest]
 #[case::empty("")]
 #[case::unknown_scheme("postgres://db")]
-#[case::sqlite_without_path("sqlite://")]
 #[case::sqlite_root_only("sqlite:///")]
 #[case::bare_word("redis")]
 fn open_uri_rejects(#[case] bad: &str) {

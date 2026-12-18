@@ -87,7 +87,7 @@ export interface Choice {
   form?: JsonSchema;
 }
 
-/** What a human hook receives, and what a paused run reports as pending. */
+/** What an ask handler receives, and what a paused run reports as pending. */
 export interface AskRequest {
   askId: string;
   /** The key to answer by in `resume`: the ask id, plus `#<branch>` inside a parallel or map branch. */
@@ -95,7 +95,8 @@ export interface AskRequest {
   runId: string;
   step: string;
   branch?: number;
-  hook: string;
+  /** Who is asked: `"caller"` for a plain `ask(...)`, else the name of `ask:<name>(...)`, declared under `humans:`. */
+  to: string;
   /** The rendered question. */
   question: string;
   choices: Choice[];
@@ -128,7 +129,7 @@ export interface Defer {
 }
 
 /**
- * Return `Defer` from a human hook to pause the run; answer later with `resume`. A
+ * Return `Defer` from an ask handler to pause the run; answer later with `resume`. A
  * unique frozen object (compared by identity), shared by every copy of the package.
  */
 export declare const Defer: Defer;
@@ -280,7 +281,7 @@ export interface CallContext {
   branch?: number;
   /** Model attempt number (1-based) for custom adapters; 1 elsewhere. */
   attempt: number;
-  /** When the operation must finish (unix ms). Hooks have none: waiting for a person is not timed here. */
+  /** When the operation must finish (unix ms). Ask handlers have none: waiting for a person is not timed here. */
   deadlineMs?: number;
   /** Aborted when the engine cancels the call: step timeout, run cancellation, a failing sibling branch. */
   signal: AbortSignal;
@@ -300,8 +301,11 @@ export type ToolFn<Input = any, Output = unknown> = (input: Input, ctx: CallCont
 /** A `custom` step handler. Sync or async. */
 export type StepFn = (state: StateView, ctx: CallContext) => StateWrites | Promise<StateWrites>;
 
-/** A human hook: answer now, or return `Defer` to pause the run. Sync or async. */
-export type HumanFn = (request: AskRequest, ctx: CallContext) => Answer | Defer | Promise<Answer | Defer>;
+/**
+ * An ask handler: answers the asks to one person (see `Agent.ask`). Answer now, or
+ * return `Defer` to pause the run. Sync or async.
+ */
+export type AskFn = (request: AskRequest, ctx: CallContext) => Answer | Defer | Promise<Answer | Defer>;
 
 /**
  * A custom model adapter. Throw to fail the attempt: an error with a numeric `status`
@@ -322,7 +326,8 @@ export interface AgentOptions {
   /** Register up front; the agent is then checked (sealed) immediately (D-20). */
   tools?: Record<string, ToolFn>;
   handlers?: Record<string, StepFn>;
-  hooks?: Record<string, HumanFn>;
+  /** Ask handlers by person: `caller` and the names under `humans:` (see `Agent.ask`). */
+  humans?: Record<string, AskFn>;
   llms?: Record<string, LlmFn>;
 }
 
@@ -341,11 +346,15 @@ export interface WaitOptions {
   timeoutMs?: number;
 }
 
-/** The callbacks an agent file needs. */
+/** What an agent file needs from the host, and whom it may ask. */
 export interface Requirements {
   tools: string[];
   handlers: string[];
-  hooks: string[];
+  /**
+   * The people declared under `humans:`, in file order: the names `ask` may register
+   * besides `"caller"`. Not required: an ask nobody answers pauses the run.
+   */
+  humans: string[];
   adapters: string[];
 }
 
@@ -387,12 +396,19 @@ export interface Agent {
   tool<Input = any, Output = unknown>(name: string, fn: ToolFn<Input, Output>): this;
   /** Register a `custom` step handler. */
   step(name: string, fn: StepFn): this;
-  /** Register a human hook (`via:` / `human_hook`). `cli`, `mock`, `defer` and `webhook` are reserved (D-23). */
-  human(name: string, fn: HumanFn): this;
+  /**
+   * Answer the asks to `name` in code: `"caller"` for a plain `ask(...)`, or a person
+   * declared under `humans:` for `ask:<name>(...)`. Return an answer, or `Defer` to pause
+   * the run. Without a handler, an ask to someone with a channel in the agent file goes
+   * through that channel, and any other ask pauses the run until `resume` brings the
+   * answer. A handler for a name the agent does not declare fails the check
+   * (`RegistrationError.unknownHumans`).
+   */
+  ask(name: string, fn: AskFn): this;
   /** Register a custom model adapter (`adapter: custom`, `handler: <name>`). */
   llm(name: string, fn: LlmFn): this;
 
-  /** Seal the agent: throws `RegistrationError` listing every missing callback. Idempotent. */
+  /** Seal the agent: throws `RegistrationError` listing every missing callback and unknown person. Idempotent. */
   check(): void;
 
   /** Run to completion, pause, failure or stop. */
@@ -421,7 +437,7 @@ export interface Agent {
 
 /**
  * Load an agent file. Rejects with `LoadError` when the file is invalid. With `tools`,
- * `handlers`, `hooks` or `llms` in the options, registers them and checks immediately
+ * `handlers`, `humans` or `llms` in the options, registers them and checks immediately
  * (rejecting with `RegistrationError`).
  */
 export declare function agent(path: string | URL, options?: AgentOptions): Promise<Agent>;
@@ -466,15 +482,23 @@ export declare class LoadError extends AgentError {
   constructor(message: string, origin: string | null, diagnostics: Diagnostic[]);
 }
 
-/** Callbacks the agent needs that are not registered (or use a reserved hook name). */
+/**
+ * What the agent needs that the host does not provide: callbacks, channels for its
+ * people, or handlers for people it does not declare.
+ */
 export declare class RegistrationError extends AgentError {
   readonly agent: string;
   readonly missingTools: string[];
   readonly missingHandlers: string[];
-  readonly missingHooks: string[];
   readonly missingAdapters: string[];
-  /** Hooks registered under a built-in name (`cli`, `mock`, `defer`, `webhook`). */
-  readonly reservedHooks: string[];
+  /**
+   * People whose channel kind (`slack`, ...) nothing serves, as `"name (kind)"`, unless
+   * an ask handler answers for them. Only `http` is built in; other kinds need a plugin
+   * registered in Rust.
+   */
+  readonly missingChannels: string[];
+  /** Ask handlers for names that are neither `caller` nor declared under `humans:` (most likely a typo). */
+  readonly unknownHumans: string[];
   constructor(message: string, fields: RegistrationErrorFields);
 }
 
@@ -482,9 +506,9 @@ export interface RegistrationErrorFields {
   agent: string;
   missingTools?: string[];
   missingHandlers?: string[];
-  missingHooks?: string[];
   missingAdapters?: string[];
-  reservedHooks?: string[];
+  missingChannels?: string[];
+  unknownHumans?: string[];
 }
 
 // ---------------------------------------------------------------- Testing

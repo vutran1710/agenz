@@ -46,7 +46,6 @@ inputs: { item: string }
 outputs: { status: string }
 state:
   decision: Decision
-human_hook: review_queue
 entry: review
 steps:
   review:
@@ -63,6 +62,34 @@ steps:
     type: end
     output:
       status: '"rejected: " + $decision.reason'
+"#;
+
+/// Asks `reviewer`, reached over HTTP (served by [`Tools`], which approves), so the run
+/// never pauses. `TOOLS` in the text is replaced by the tool server's address.
+pub const REVIEWED: &str = r#"
+agenz: 1
+name: reviewed
+types:
+  Decision: "Approve | Reject { reason: string }"
+inputs: { item: string }
+outputs: { status: string }
+state:
+  decision: Decision
+humans:
+  reviewer:
+    http: { url: "http://TOOLS/review", headers: { X-Token: t } }
+entry: review
+steps:
+  review:
+    type: match
+    on: ask:reviewer("Approve {{ $input.item }}?", Decision)
+    output: $decision
+    cases:
+      Approve: approved
+      Reject: approved
+  approved:
+    type: end
+    output: { status: approved }
 "#;
 
 /// Calls the HTTP tool `ship_order` (served by [`Tools`]); orders starting with `hold`
@@ -112,6 +139,7 @@ pub fn agent_src(name: &str) -> &'static str {
     match name {
         "greet" => GREET,
         "approve" => APPROVE,
+        "reviewed" => REVIEWED,
         "ship" => SHIP,
         "needs-tool" => NEEDS_TOOL,
         other => panic!("no test agent `{other}`"),
@@ -123,15 +151,16 @@ pub fn agent_src(name: &str) -> &'static str {
 pub struct Tools {
     pub addr: SocketAddr,
     gate: Arc<Semaphore>,
-    pub hooks: Arc<Mutex<Vec<Value>>>,
+    /// Questions posted to `/review` (the `reviewer` of [`REVIEWED`]).
+    pub asked: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Tools {
     pub async fn start() -> Tools {
         let gate = Arc::new(Semaphore::new(0));
-        let hooks: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
         let g = gate.clone();
-        let h = hooks.clone();
+        let h = asked.clone();
         let app = Router::new()
             .route(
                 "/ship",
@@ -147,19 +176,19 @@ impl Tools {
                 }),
             )
             .route(
-                "/hook",
+                "/review",
                 post(move |axum::Json(v): axum::Json<Value>| {
                     let h = h.clone();
                     async move {
                         h.lock().unwrap().push(v);
-                        StatusCode::NO_CONTENT
+                        axum::Json(json!({ "answer": "Approve" }))
                     }
                 }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Tools { addr, gate, hooks }
+        Tools { addr, gate, asked }
     }
 
     /// Let `n` held tool calls finish.
@@ -185,7 +214,8 @@ pub fn write_config(dir: &TempDir, agents: &[&str], tools: &Tools, extra: &str) 
     let adir = dir.path().join("agents");
     std::fs::create_dir_all(&adir).unwrap();
     for a in agents {
-        std::fs::write(adir.join(format!("{a}.agenz.yaml")), agent_src(a)).unwrap();
+        let src = agent_src(a).replace("TOOLS", &tools.addr.to_string());
+        std::fs::write(adir.join(format!("{a}.agenz.yaml")), src).unwrap();
     }
     let auth = if extra.contains("auth:") {
         String::new()
@@ -193,9 +223,8 @@ pub fn write_config(dir: &TempDir, agents: &[&str], tools: &Tools, extra: &str) 
         format!("auth:\n  api_keys:\n    - {KEY}\n    - {{ key: {GREET_ONLY}, agents: [greet] }}\n")
     };
     let cfg = format!(
-        "listen: 127.0.0.1:0\nagents:\n  - path: agents/*.agenz.yaml\n{auth}tools:\n  ship_order:\n    http: {{ url: \"{}\" }}\nhooks:\n  review_queue:\n    webhook: {{ url: \"{}\" }}\n{extra}",
+        "listen: 127.0.0.1:0\nagents:\n  - path: agents/*.agenz.yaml\n{auth}tools:\n  ship_order:\n    http: {{ url: \"{}\" }}\n{extra}",
         tools.url("/ship"),
-        tools.url("/hook"),
     );
     let path = dir.path().join("server.agenz.yaml");
     std::fs::write(&path, cfg).unwrap();

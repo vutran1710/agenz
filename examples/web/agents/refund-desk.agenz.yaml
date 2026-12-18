@@ -34,7 +34,6 @@ limits:
 
 # The apps pass `checkpoints="sqlite:///<abs path>"` so every process shares one store.
 checkpoints: { store: sqlite, path: runs.db, retention: 1d }
-human_hook: defer
 
 requires:
   tools:

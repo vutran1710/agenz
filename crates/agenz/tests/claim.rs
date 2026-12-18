@@ -51,7 +51,6 @@ agenz: 1
 name: refund
 outputs: { refunded: bool }
 state: { ok: bool }
-human_hook: defer
 requires:
   tools:
     pay: { input: {}, output: bool, side_effects: true }

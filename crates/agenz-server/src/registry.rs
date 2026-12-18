@@ -5,10 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agenz::host::BUILTIN_HOOKS;
 use agenz::model::schema::{SchemaMode, schema_for};
 use agenz::model::{DiagCode, Program, StoreError, Ty};
-use agenz::tools::{ConfigHost, DEFER_HOOK};
+use agenz::tools::ConfigHost;
 use agenz::{Agent, AgentBuilder, CheckpointStore, Checkpoints, Host, RunId};
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
@@ -25,7 +24,7 @@ pub struct ServedAgent {
     pub input_schema: Value,
     /// JSON Schema of `RunResult.output`.
     pub output_schema: Value,
-    /// Ask id -> `{ step, hook, select, custom, schema }` (the static answer schema).
+    /// Ask id -> `{ step, to, select, custom, schema }` (the static answer schema).
     pub answer_schemas: Value,
     /// The input that free text (an AG-UI user message, an A2A text part) fills: an
     /// input named `message` of type string, or the only input when it is a string.
@@ -79,26 +78,23 @@ impl Registry {
 
         let mut agents: IndexMap<String, Arc<ServedAgent>> = IndexMap::new();
         for path in paths {
-            let mut b = AgentBuilder::from_file(&path)
-                .checkpoints(Checkpoints::Store(store.clone()))
-                .host(host.clone())
-                .all_hooks(host.clone());
-            // The config host serves `defer` itself (D-26) and any built-in name the
-            // config maps explicitly; declare those so the facade does not treat them
-            // as a host shadowing a built-in.
-            for &name in BUILTIN_HOOKS {
-                if name == DEFER_HOOK || cfg.hooks.contains_key(name) {
-                    b = b.builtin_hook(name, host.clone());
-                }
-            }
+            // Asks to people with an `http` channel are posted there; every other ask
+            // pauses the run until the answer comes through `resume`.
+            let b = AgentBuilder::from_file(&path).checkpoints(Checkpoints::Store(store.clone())).host(host.clone());
             match b.build() {
                 Ok(agent) => {
                     for w in agent.warnings() {
                         // The server's shared store replaces the agent's own `checkpoints`.
-                        if w.code == DiagCode::PausableWithMemoryStore && cfg.checkpoints.store != StoreKind::Memory {
+                        if w.code == DiagCode::PausableWithMemoryStore {
                             continue;
                         }
                         tracing::warn!(agent = %agent.program().name, path = %path.display(), "{w}");
+                    }
+                    if cfg.checkpoints.store == StoreKind::Memory && agent.program().can_pause() {
+                        tracing::warn!(
+                            agent = %agent.program().name,
+                            "this agent can pause, but the server keeps runs in memory: paused runs are lost when it restarts (set `checkpoints: {{ store: sqlite }}`)"
+                        );
                     }
                     let name = agent.program().name.clone();
                     if let Some(prev) = agents.get(&name) {
@@ -145,7 +141,9 @@ fn open_store(cfg: &ServerConfig) -> Result<Arc<dyn CheckpointStore>, ServerErro
     let uri = match cfg.checkpoints.store {
         StoreKind::Memory => "memory".to_string(),
         StoreKind::Sqlite => {
-            let p = cfg.checkpoints.path.as_deref().unwrap_or_default();
+            // No path: `agenz.db` next to the config file, created if missing.
+            let p = cfg.checkpoints.path.as_deref().map(str::trim).filter(|p| !p.is_empty());
+            let p = p.unwrap_or(agenz::stores::DEFAULT_SQLITE_FILE);
             if p.starts_with("sqlite:") {
                 p.to_string()
             } else {
@@ -180,7 +178,7 @@ fn served(agent: Agent, path: PathBuf) -> ServedAgent {
             id.to_string(),
             json!({
                 "step": decl.step,
-                "hook": decl.via,
+                "to": decl.to,
                 "select": decl.select,
                 "custom": decl.custom,
                 "schema": schema_for(&p.types, &decl.answer_ty, SchemaMode::Standard),

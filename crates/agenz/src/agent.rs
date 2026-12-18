@@ -18,14 +18,15 @@ use agenz_model::{
     AdapterKind, Caps, ChatRequest, ChatResponse, Diagnostic, EventEnvelope, GatewayDecl, GatewayError, LoadErrors,
     Program, RunId, RunResult, StoreKind,
 };
-use agenz_ports::{CheckpointStore, Clock, Cx, Host, LlmAdapter, SystemClock, TokenSink, async_trait};
+use agenz_ports::{CheckpointStore, Clock, Cx, Host, HumanChannel, LlmAdapter, SystemClock, TokenSink, async_trait};
 use futures::Stream;
+use indexmap::IndexMap;
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::host::{BUILTIN_HOOKS, CompositeHost, FnHost};
+use crate::host::{ChannelHost, CompositeHost, FnHost};
 
 /// Where checkpoints are stored.
 #[derive(Clone, Default)]
@@ -55,19 +56,22 @@ pub struct RegistrationError {
     pub agent: String,
     pub missing_tools: Vec<String>,
     pub missing_handlers: Vec<String>,
-    pub missing_hooks: Vec<String>,
     pub missing_adapters: Vec<String>,
-    /// Host hooks that use a built-in hook name (D-23).
-    pub reserved_hooks: Vec<String>,
+    /// People whose channel kind has no registered channel, as `name (kind)`, when
+    /// nothing else answers them.
+    pub missing_channels: Vec<String>,
+    /// People the host answers for that the agent does not declare under `humans:`
+    /// (and that are not `caller`): most likely a typo.
+    pub unknown_humans: Vec<String>,
 }
 
 impl RegistrationError {
     pub fn is_empty(&self) -> bool {
         self.missing_tools.is_empty()
             && self.missing_handlers.is_empty()
-            && self.missing_hooks.is_empty()
             && self.missing_adapters.is_empty()
-            && self.reserved_hooks.is_empty()
+            && self.missing_channels.is_empty()
+            && self.unknown_humans.is_empty()
     }
 }
 
@@ -82,9 +86,9 @@ impl fmt::Display for RegistrationError {
         };
         part("missing tools", &self.missing_tools)?;
         part("missing handlers", &self.missing_handlers)?;
-        part("missing hooks", &self.missing_hooks)?;
         part("missing custom adapters", &self.missing_adapters)?;
-        part("hooks that use a built-in name (cli, mock, defer, webhook)", &self.reserved_hooks)
+        part("missing channels", &self.missing_channels)?;
+        part("answers for people the agent does not declare under `humans:`", &self.unknown_humans)
     }
 }
 
@@ -123,8 +127,10 @@ pub struct AgentBuilder {
     checkpoints: Checkpoints,
     hosts: Vec<Arc<dyn Host>>,
     fns: FnHost,
-    all_hooks: Option<Arc<dyn Host>>,
-    builtin_hooks: Vec<(String, Arc<dyn Host>)>,
+    answer_all: Option<Arc<dyn Host>>,
+    answer_first: Option<Arc<dyn Host>>,
+    fallback: Option<Arc<dyn Host>>,
+    channels: IndexMap<String, Arc<dyn HumanChannel>>,
     env: Option<EnvFn>,
     mocks: Option<Arc<dyn StepMocks>>,
     adapters: HashMap<String, Arc<dyn LlmAdapter>>,
@@ -141,8 +147,10 @@ impl AgentBuilder {
             checkpoints: Checkpoints::Default,
             hosts: vec![],
             fns: FnHost::new(),
-            all_hooks: None,
-            builtin_hooks: vec![],
+            answer_all: None,
+            answer_first: None,
+            fallback: None,
+            channels: IndexMap::new(),
             env: None,
             mocks: None,
             adapters: HashMap::new(),
@@ -193,12 +201,24 @@ impl AgentBuilder {
         self
     }
 
-    pub fn hook<F, Fut>(mut self, name: &str, f: F) -> Self
+    /// Answer `ask:<name>(...)` in code: `name` is a person declared under `humans:`, or
+    /// `caller` for a plain `ask(...)`. Return an answer, or `HumanReply::Defer` to
+    /// pause the run. Without it, an ask to someone with a channel goes through that
+    /// channel, and any other ask pauses the run until `resume` brings the answer.
+    pub fn ask<F, Fut>(mut self, name: &str, f: F) -> Self
     where
         F: Fn(agenz_model::AskRequest, Cx) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = Result<agenz_ports::HumanReply, agenz_model::HostError>> + Send + 'static,
     {
-        self.fns = self.fns.hook(name, f);
+        self.fns = self.fns.ask(name, f);
+        self
+    }
+
+    /// Register a channel plugin: people declared with `humans.<name>.<kind>`, for its
+    /// [`kind`](HumanChannel::kind), are asked through it. `http` is built in; registering
+    /// another `http` replaces it.
+    pub fn channel(mut self, channel: Arc<dyn HumanChannel>) -> Self {
+        self.channels.insert(channel.kind().to_string(), channel);
         self
     }
 
@@ -211,15 +231,24 @@ impl AgentBuilder {
         self
     }
 
-    /// Route every hook to `host` (the test runner's `mock`, the server's `defer`).
-    pub fn all_hooks(mut self, host: Arc<dyn Host>) -> Self {
-        self.all_hooks = Some(host);
+    /// Every ask goes to `host`, and nowhere else: no handler, no `http` channel (the
+    /// test runner's mocked answers).
+    pub fn answer_all(mut self, host: Arc<dyn Host>) -> Self {
+        self.answer_all = Some(host);
         self
     }
 
-    /// Provide a built-in hook (`cli`, `mock`, `webhook`).
-    pub fn builtin_hook(mut self, name: &str, host: Arc<dyn Host>) -> Self {
-        self.builtin_hooks.push((name.to_string(), host));
+    /// Every ask goes to `host` first; when it defers, the ask goes on as usual (the
+    /// CLI's mocked answers).
+    pub fn answer_first(mut self, host: Arc<dyn Host>) -> Self {
+        self.answer_first = Some(host);
+        self
+    }
+
+    /// Asks that nobody else answers go to `host` instead of pausing the run (the CLI's
+    /// terminal prompt).
+    pub fn fallback_humans(mut self, host: Arc<dyn Host>) -> Self {
+        self.fallback = Some(host);
         self
     }
 
@@ -251,7 +280,7 @@ impl AgentBuilder {
         self
     }
 
-    /// Do not fail when tools, handlers, hooks or adapters are missing (they fail at
+    /// Do not fail when tools, handlers or adapters are missing (they fail at
     /// call time instead). For tests and `agenz run --mocks`.
     pub fn skip_registration_check(mut self) -> Self {
         self.check_registration = false;
@@ -283,8 +312,18 @@ impl AgentBuilder {
         let env: EnvFn = self.env.clone().unwrap_or_else(|| Arc::new(|k: &str| std::env::var(k).ok()));
         let env_ref = |k: &str| env(k);
         let caps = |d: &GatewayDecl, m: &str| -> Option<Caps> { agenz_gateways::known_caps(d.adapter, m) };
-        let opts =
-            LoadOptions { env: &env_ref, caps: Some(&caps), strict_env: self.strict_env, origin: origin.clone() };
+        // `prompts:` is relative to the agent file (the working directory for a string).
+        let prompts = crate::files::prompt_reader(match &self.source {
+            Source::File(p) => crate::files::agent_dir(p),
+            Source::Text { .. } => std::path::PathBuf::from("."),
+        });
+        let opts = LoadOptions {
+            env: &env_ref,
+            caps: Some(&caps),
+            strict_env: self.strict_env,
+            origin: origin.clone(),
+            prompts: Some(&prompts),
+        };
         let loaded = agenz_loader::load(&src, &opts).map_err(AgentError::Load)?;
         let program = Arc::new(loaded.program);
         let compiled = Arc::new(loaded.compiled);
@@ -297,28 +336,34 @@ impl AgentBuilder {
         for h in &self.hosts {
             composite = composite.layer(h.clone());
         }
-        // Hook names the host registered itself (the composite also lists built-ins).
-        let mut user_hooks: Vec<String> = self.fns.registry().hooks;
+        // People the host's code answers for (`ask(name, ...)`).
+        let mut answered: Vec<String> = self.fns.registry().humans;
         for h in &self.hosts {
-            user_hooks.extend(h.registry().hooks);
+            answered.extend(h.registry().humans);
         }
-        if let Some(h) = &self.all_hooks {
-            composite = composite.all_hooks(h.clone());
+        answered.sort();
+        answered.dedup();
+        // People reached through a channel come after the host's own handlers.
+        let (channels, missing_channels) = self.channels_for(&program, &answered)?;
+        if !channels.is_empty() {
+            composite = composite.layer(Arc::new(channels));
         }
-        for (n, h) in &self.builtin_hooks {
-            composite = composite.builtin_hook(n, h.clone());
+        if let Some(h) = &self.answer_all {
+            composite = composite.answer_all(h.clone());
+        }
+        if let Some(h) = &self.answer_first {
+            composite = composite.answer_first(h.clone());
+        }
+        if let Some(h) = &self.fallback {
+            composite = composite.fallback(h.clone());
         }
         if self.check_registration {
-            let mut reg = check_registration(&program, &composite, self.all_hooks.is_some());
-            let builtin_provided: Vec<&str> = self.builtin_hooks.iter().map(|(n, _)| n.as_str()).collect();
-            for h in &user_hooks {
-                if BUILTIN_HOOKS.contains(&h.as_str())
-                    && !builtin_provided.contains(&h.as_str())
-                    && !reg.reserved_hooks.contains(h)
-                {
-                    reg.reserved_hooks.push(h.clone());
-                }
-            }
+            let mut reg = check_registration(&program, &composite);
+            reg.missing_channels = missing_channels;
+            reg.unknown_humans = answered
+                .into_iter()
+                .filter(|n| n != agenz_model::CALLER && !program.humans.contains_key(n))
+                .collect();
             if !reg.is_empty() {
                 return Err(AgentError::Registration(Box::new(reg)));
             }
@@ -368,15 +413,55 @@ impl AgentBuilder {
     }
 }
 
-fn check_registration(p: &Program, host: &CompositeHost, all_hooks: bool) -> RegistrationError {
+impl AgentBuilder {
+    /// The channel layer for the people who declare a channel, and the people whose
+    /// channel kind nobody registered (as `name (kind)`). Those are only missing when
+    /// nothing else answers them: no `ask(name, ...)` in code, no mocked answers, no
+    /// fallback.
+    fn channels_for(&self, p: &Program, answered: &[String]) -> Result<(ChannelHost, Vec<String>), AgentError> {
+        let mut host = ChannelHost::new();
+        let mut missing = vec![];
+        let mut errors = vec![];
+        let mut http: Option<Arc<dyn HumanChannel>> = None;
+        for person in p.humans.values() {
+            let Some(kind) = person.channel_kind() else { continue };
+            let channel = match self.channels.get(kind) {
+                Some(c) => Some(c.clone()),
+                None if kind == "http" => {
+                    if http.is_none() {
+                        http = Some(Arc::new(agenz_tools::HttpHumans::new().map_err(AgentError::Config)?));
+                    }
+                    http.clone()
+                }
+                None => None,
+            };
+            match channel {
+                Some(c) => match c.check(person) {
+                    Ok(()) => host = host.person(person.clone(), c),
+                    Err(e) => errors.push(e),
+                },
+                None => {
+                    let answered_otherwise =
+                        self.answer_all.is_some() || self.fallback.is_some() || answered.contains(&person.name);
+                    if !answered_otherwise {
+                        missing.push(format!("{} ({kind})", person.name));
+                    }
+                }
+            }
+        }
+        if !errors.is_empty() {
+            return Err(AgentError::Config(errors.join("; ")));
+        }
+        Ok((host, missing))
+    }
+}
+
+fn check_registration(p: &Program, host: &CompositeHost) -> RegistrationError {
     let r = host.registry();
     let req = &p.requirements;
     let mut e = RegistrationError { agent: p.name.clone(), ..Default::default() };
     e.missing_tools = req.tools.iter().filter(|t| !r.has_tool(t)).cloned().collect();
     e.missing_handlers = req.handlers.iter().filter(|t| !r.has_handler(t)).cloned().collect();
-    if !all_hooks {
-        e.missing_hooks = req.hooks.iter().filter(|t| !r.has_hook(t)).cloned().collect();
-    }
     e.missing_adapters = req.adapters.iter().filter(|t| !r.has_adapter(t)).cloned().collect();
     e
 }
@@ -389,15 +474,11 @@ fn open_store(p: &Program, c: &Checkpoints) -> Result<(Arc<dyn CheckpointStore>,
             None => "memory".to_string(),
             Some(cfg) => match cfg.store {
                 StoreKind::Memory => "memory".to_string(),
-                StoreKind::Sqlite => match cfg.path.as_deref() {
-                    Some(path) if !path.is_empty() => {
-                        if path.starts_with("sqlite:") {
-                            path.to_string()
-                        } else {
-                            format!("sqlite://{path}")
-                        }
-                    }
-                    _ => return Err(AgentError::Config("`checkpoints.store: sqlite` needs a `path`".into())),
+                StoreKind::Sqlite => match cfg.path.as_deref().map(str::trim) {
+                    Some(path) if path.starts_with("sqlite:") => path.to_string(),
+                    Some(path) if !path.is_empty() => format!("sqlite://{path}"),
+                    // No path: `agenz.db` in the working directory, created if missing.
+                    _ => "sqlite".to_string(),
                 },
                 StoreKind::Host => {
                     return Err(AgentError::Config(

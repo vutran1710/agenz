@@ -1,0 +1,13 @@
+# expect: UnusedPromptFile @ prompts
+#
+# Warning only: the agent must still load. `gret.md` (a typo) belongs to no `llm`
+# step, so it would never be used.
+agenz: 1
+name: greeter
+inputs: { name: string }
+models:
+  default: { gateway: openrouter, model: anthropic/claude-haiku-5-5 }
+prompts: unused-prompt-file.prompts
+steps:
+  greet:
+    type: llm

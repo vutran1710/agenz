@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 
 use agenz::HumanReply;
 use agenz::model::{AskId, AskRequest, Choice, RunId, SelectMode, StepId};
-use agenz_cli::cli_hook::prompt;
+use agenz_cli::terminal::prompt;
 use rstest::rstest;
 use serde_json::{Value, json};
 
@@ -63,6 +63,8 @@ fn exit_codes(#[case] args: &[&str], #[case] fixture: &str, #[case] code: i32, #
 #[rstest]
 #[case::valid_agent("agents/05-", true, None)]
 #[case::unknown_step("invalid/unknown-step-call", false, Some("UnknownStep"))]
+// The `http` channel's options are checked too, as creating the agent would.
+#[case::http_unknown_option("invalid/parse-human-http-unknown", false, Some("Parse"))]
 fn validate_json(#[case] fixture: &str, #[case] ok: bool, #[case] code: Option<&str>) {
     let j = bin().args(["validate", "--json"]).arg(conf(fixture)).output().unwrap();
     let v: Value = serde_json::from_slice(&j.stdout).unwrap();
@@ -180,7 +182,7 @@ fn req(choices: Vec<Choice>, select: SelectMode, custom: bool) -> AskRequest {
         run_id: RunId::new(),
         step: StepId::new("s"),
         branch: None,
-        hook: "cli".into(),
+        to: "caller".into(),
         question: "Pick?".into(),
         choices,
         select,
@@ -232,8 +234,21 @@ fn one_with_custom() -> AskRequest {
     "something else\n",
     HumanReply::Answer(json!({"custom": "something else"}))
 )]
-fn cli_hook_prompts(#[case] request: AskRequest, #[case] typed: &str, #[case] expected: HumanReply) {
+fn terminal_prompts(#[case] request: AskRequest, #[case] typed: &str, #[case] expected: HumanReply) {
     let mut sink = Vec::new();
     let a = prompt(&request, &mut Cursor::new(typed), &mut sink).unwrap();
     assert_eq!(a, expected);
+}
+
+/// The prompt names the person asked, unless it is whoever runs the command.
+#[rstest]
+#[case::the_caller("caller", "? Pick?\n")]
+#[case::someone_else("admin", "? Pick?  (for admin)\n")]
+fn terminal_names_who_is_asked(#[case] to: &str, #[case] first_line: &str) {
+    let mut request = one_with_custom();
+    request.to = to.into();
+    let mut sink = Vec::new();
+    prompt(&request, &mut Cursor::new("\n"), &mut sink).unwrap();
+    let shown = String::from_utf8(sink).unwrap();
+    assert!(shown.starts_with(&format!("\n{first_line}")), "{shown}");
 }

@@ -6,7 +6,6 @@ agenz: 1
 name: ticket-handling
 types:
   Handling: approve | deny
-human_hook: mock
 outputs:
   action: string
 state:

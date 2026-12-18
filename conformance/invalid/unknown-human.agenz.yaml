@@ -1,0 +1,25 @@
+# expect: UnknownHuman @ steps.confirm.on
+#
+# `ask:releaser(...)` asks someone the agent does not declare under `humans:`.
+agenz: 1
+name: release-gate
+types:
+  Confirm: ship | hold
+outputs:
+  shipped: bool
+humans:
+  release_manager:
+entry: confirm
+steps:
+  confirm:
+    type: match
+    on: ask:releaser("Ship the release?", Confirm)
+    cases:
+      ship: shipped
+      hold: held
+  shipped:
+    type: end
+    output: { shipped: true }
+  held:
+    type: end
+    output: { shipped: false }

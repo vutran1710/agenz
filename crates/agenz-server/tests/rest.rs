@@ -99,6 +99,25 @@ async fn sse_stream_in_order_then_replay() {
     assert!(tail.is_empty());
 }
 
+/// `ask:reviewer(...)` with an `http` channel: the server posts the question and the run
+/// continues with the answer, without pausing.
+#[tokio::test]
+async fn a_person_reached_over_http_answers_without_a_pause() {
+    let h = harness(&["reviewed"], "").await;
+    let r = h.run("reviewed", json!({"item": "laptop"})).await;
+    assert_eq!(r["status"], "completed", "{r}");
+    assert_eq!(r["output"]["status"], "approved");
+    let asked = h.tools.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["to"], "reviewer");
+    assert_eq!(asked[0]["question"], "Approve laptop?");
+
+    // The description names who the agent may ask, without the channel's URL or headers.
+    let d = h.get("/v1/agents/reviewed").await.json();
+    assert_eq!(d["humans"], json!([{ "name": "reviewer", "channel": "http" }]));
+    assert_eq!(d["answer_schemas"]["review.on.ask"]["to"], "reviewer");
+}
+
 #[tokio::test]
 async fn pause_resume_continues_numbering() {
     let h = harness(&["approve"], "").await;
@@ -109,14 +128,9 @@ async fn pause_resume_continues_numbering() {
     assert_eq!(pending["question"], "Approve laptop?");
     let id = r["run_id"].as_str().unwrap().to_string();
 
-    // The webhook hook was notified.
-    for _ in 0..100 {
-        if !h.tools.hooks.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(h.tools.hooks.lock().unwrap()[0]["key"], "review.on.ask");
+    // A plain `ask(...)` asks the caller: nobody else was asked.
+    assert_eq!(pending["to"], "caller");
+    assert!(h.tools.asked.lock().unwrap().is_empty());
 
     let first = h.get(&format!("/v1/runs/{id}/events")).await.sse();
     assert_eq!(first.last().unwrap().event.as_deref(), Some("run_ended"));

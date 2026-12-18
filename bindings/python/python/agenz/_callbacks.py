@@ -70,7 +70,7 @@ def handler(fn: Callable[..., Any]) -> Callable[..., Any]:
     return adapt(fn, StateView._from_dict)
 
 
-def hook(fn: Callable[..., Any]) -> Callable[..., Any]:
+def ask(fn: Callable[..., Any]) -> Callable[..., Any]:
     return adapt(fn, AskRequest._from_dict)
 
 

@@ -12,9 +12,13 @@ The first release of Agenz v1, as specified in
 
 - **Agent file format v1.** Typed state with reducers and sum types; `$` expressions and
   templates; step kinds `llm`, `classify`, `match`, `tool`, `custom`, `parallel`, `map`
-  and `end`; call and return; bounded loops; limits and timeouts; human input through
-  `ask(...)`; checkpoints in memory or sqlite; and every validation rule, reported
-  together when a file is loaded.
+  and `end`; call and return; bounded loops; limits and timeouts; questions for people,
+  `ask(...)` for the run's caller and `ask:<name>(...)` for people declared under
+  `humans:` (answered in code with `ask(name, fn)`, through a channel, or by pausing the
+  run); channels: `http` built in (`url` plus `requests`-style extras, retried) and
+  plugins for any other kind; prompts inline or in a `prompts:` directory of
+  `<step>.md` files; checkpoints in memory (the default) or sqlite (`agenz.db` unless a
+  path is given); and every validation rule, reported together when a file is loaded.
 - **Rust.** The engine on Tokio, the facade crate `agenz`, and model gateways for
   OpenAI-compatible APIs, Anthropic, OpenRouter and Cloudflare AI Gateway, with retries
   and fallbacks.

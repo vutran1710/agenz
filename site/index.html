@@ -97,7 +97,7 @@
 
     <section class="code-section" aria-labelledby="code-h">
       <h2 id="code-h">The file, and the code that runs it</h2>
-      <p>The demo above runs these steps. A run moves only along <code>next</code> and <code>cases</code>, and <code>ask(...)</code> pauses it until a person answers. Your code provides the tools and starts runs. <a href="https://github.com/vutran1710/agenz/blob/main/examples/web/agents/refund-desk.agenz.yaml">The whole file</a> also declares inputs, state types, tools and limits.</p>
+      <p>The demo above runs these steps. A run moves only along <code>next</code> and <code>cases</code>. <code>ask(...)</code> hands the question back to the app that started the run, which answers with <code>resume</code>; <code>ask:admin(...)</code> asks someone the file declares under <code>humans:</code>, over HTTP or through your code. Your code provides the tools and starts runs. <a href="https://github.com/vutran1710/agenz/blob/main/examples/web/agents/refund-desk.agenz.yaml">The whole file</a> also declares inputs, state types, tools and limits.</p>
       <div class="code" data-tabs>
         <div class="tabs" role="tablist" aria-label="The agent file and the code that runs it">
           <button role="tab" id="t-e-yaml" aria-controls="p-e-yaml" aria-selected="true">Agent file</button>
@@ -138,10 +138,7 @@
     <span class="k">output</span>: { <span class="k">reply</span>: <span class="s">'"Sorry, no refund: " + $decision.reason'</span>, <span class="k">refunded</span>: false }</code></pre>
 <pre role="tabpanel" id="p-e-py" aria-labelledby="t-e-py" hidden><code>import agenz
 
-desk = agenz.agent(
-    "refund-desk.agenz.yaml",
-    checkpoints="sqlite:///var/lib/app/runs.db",
-)
+desk = agenz.agent("refund-desk.agenz.yaml")
 
 @desk.tool("lookup_order")
 async def lookup_order(order_id: str) -&gt; dict:
@@ -150,29 +147,26 @@ async def lookup_order(order_id: str) -&gt; dict:
 
 result = await desk.run(order_id="A-1", message="I was charged twice")
 if result.status == "paused":
-    # later, in any process on the same store
+    # the customer has answered
     answers = {"decide.on.ask": "Approve"}
     result = await desk.resume(result.run_id, answers)</code></pre>
 <pre role="tabpanel" id="p-e-ts" aria-labelledby="t-e-ts" hidden><code>import { agent } from "agenz";
 
-const desk = await agent("refund-desk.agenz.yaml", {
-  checkpoints: "sqlite:///var/lib/app/runs.db",
-});
+const desk = await agent("refund-desk.agenz.yaml");
 
 desk.tool("lookup_order", ({ order_id }) =&gt; orders.get(order_id));
 // ...and issue_refund and the model, the same way
 
 let result = await desk.run({ order_id: "A-1", message: "I was charged twice" });
 if (result.status === "paused") {
-  // later, in any process on the same store
+  // the customer has answered
   const answers = { "decide.on.ask": "Approve" };
   result = await desk.resume(result.runId, answers);
 }</code></pre>
-<pre role="tabpanel" id="p-e-rs" aria-labelledby="t-e-rs" hidden><code>use agenz::{Agent, Checkpoints};
+<pre role="tabpanel" id="p-e-rs" aria-labelledby="t-e-rs" hidden><code>use agenz::Agent;
 use serde_json::json;
 
 let desk = Agent::from_file("refund-desk.agenz.yaml")
-    .checkpoints(Checkpoints::Uri("sqlite:///var/lib/app/runs.db".into()))
     .tool("lookup_order", |input, _cx| async move {
         orders::get(&amp;input["order_id"]).await
     })
@@ -180,10 +174,10 @@ let desk = Agent::from_file("refund-desk.agenz.yaml")
     .build()?;
 
 let result = desk.run(json!({ "order_id": "A-1", "message": "I was charged twice" })).await?;
-// later, in any process on the same store
+// the customer has answered
 let done = desk.resume(result.run_id, answers).await?;</code></pre>
       </div>
-      <p class="aside">With the sqlite store, any number of processes share runs, and when two resume the same pause, exactly one does. Working apps: <a href="docs/web-fastapi.html">FastAPI</a> with several workers, <a href="docs/web-nextjs.html">Next.js</a> with a worker process, and <a href="docs/web-axum.html">axum</a>.</p>
+      <p class="aside">Runs are kept in memory unless you choose a store. Pass <code>checkpoints="sqlite"</code> and any number of processes share runs, and when two resume the same pause, exactly one does. Working apps: <a href="docs/web-fastapi.html">FastAPI</a> with several workers, <a href="docs/web-nextjs.html">Next.js</a> with a worker process, and <a href="docs/web-axum.html">axum</a>.</p>
     </section>
 
     <nav class="next" aria-labelledby="next-h">

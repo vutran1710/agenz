@@ -82,9 +82,30 @@
     "checkpoints": {
       "$ref": "#/$defs/checkpoints"
     },
-    "human_hook": {
-      "$ref": "#/$defs/identifier",
-      "description": "Default hook for ask(...)."
+    "prompts": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A directory of prompt files, relative to this file: `<step>.md` is the `prompt` of the `llm` step with that id, `<step>.system.md` its `system`. A step with an inline `prompt` (or `system`) must not also have the file (PromptConflict). `.md` files that match no `llm` step are reported (UnusedPromptFile); `README.md` is ignored."
+    },
+    "humans": {
+      "type": "object",
+      "description": "People the agent can ask by name with ask:<name>(...). A plain ask(...) asks the run's caller, who needs no entry. A person without a channel is answered in code, or the run pauses until resume brings the answer.",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier",
+        "not": {
+          "const": "caller"
+        }
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/$defs/human"
+          }
+        ]
+      }
     },
     "requires": {
       "$ref": "#/$defs/requires"
@@ -455,14 +476,14 @@
         },
         "system": {
           "type": "string",
-          "description": "System message (template)."
+          "description": "System message (template). Or `<prompts>/<step>.system.md`; not both."
         },
         "prompt": {
           "type": "string",
-          "description": "User message (template)."
+          "description": "User message (template). Or `<prompts>/<step>.md`; not both."
         },
         "input": {
-          "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+          "description": "A value position: literal JSON, a CEL expression (a string containing `$name`, `ask(` or `ask:<name>(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
         },
         "tools": {
           "type": "array",
@@ -514,7 +535,7 @@
           "description": "Model alias from `models:`. Optional when exactly one alias is declared."
         },
         "input": {
-          "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+          "description": "A value position: literal JSON, a CEL expression (a string containing `$name`, `ask(` or `ask:<name>(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
         },
         "classes": {
           "$ref": "#/$defs/identifier",
@@ -580,7 +601,7 @@
         },
         "on": {
           "type": "string",
-          "description": "CEL expression: a sum type, bool, unit-only sum, or ask(...) with select: one."
+          "description": "CEL expression: a sum type, bool, unit-only sum, or ask(...) / ask:<name>(...) with select: one."
         },
         "cases": {
           "$ref": "#/$defs/cases"
@@ -624,7 +645,7 @@
           "description": "A tool declared in requires.tools."
         },
         "input": {
-          "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+          "description": "A value position: literal JSON, a CEL expression (a string containing `$name`, `ask(` or `ask:<name>(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
         },
         "output": {
           "$ref": "#/$defs/stateRef",
@@ -795,7 +816,7 @@
             "$ref": "#/$defs/identifier"
           },
           "additionalProperties": {
-            "description": "A value position: literal JSON, a CEL expression (a string containing `$name` or `ask(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
+            "description": "A value position: literal JSON, a CEL expression (a string containing `$name`, `ask(` or `ask:<name>(`), a template (a string containing `{{`), or an object/array of them. `$$` escapes a literal dollar."
           },
           "description": "Exactly the declared outputs. May be omitted when the single declared output names a state field."
         }
@@ -960,13 +981,182 @@
           "default": "memory"
         },
         "path": {
-          "type": "string"
+          "type": "string",
+          "description": "sqlite only: the database file, created with its directories if missing. Default: agenz.db in the working directory."
         },
         "retention": {
           "$ref": "#/$defs/duration"
         }
       },
       "additionalProperties": false
+    },
+    "human": {
+      "type": "object",
+      "description": "At most one channel: the key names its kind, the value is its config. `http` is built in; any other kind is a channel plugin the host registers.",
+      "maxProperties": 1,
+      "properties": {
+        "http": {
+          "description": "Send the question (an AskRequest as JSON) to `url` and wait for the answer in the response, {\"answer\": ...}. Failed deliveries are retried with the same Idempotency-Key.",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "The URL alone."
+            },
+            {
+              "type": "object",
+              "description": "`url` plus optional extras named like the keyword arguments of Python's requests. The channel checks them when the agent is created.",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "http(s) URL; may use $env. Required."
+                },
+                "method": {
+                  "type": "string",
+                  "description": "Default POST. The body is always the AskRequest as JSON."
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "description": "Added to the query string."
+                },
+                "headers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "description": "Values may use $env."
+                },
+                "cookies": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                },
+                "auth": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "description": "[user, password]: basic auth."
+                },
+                "timeout": {
+                  "description": "One delivery attempt: seconds, a duration like `30s`, or [connect, read]. Default 5m; never past the ask's own timeout.",
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    {
+                      "$ref": "#/$defs/duration"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          {
+                            "$ref": "#/$defs/duration"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "allow_redirects": {
+                  "type": "boolean",
+                  "description": "Default true."
+                },
+                "verify": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "false, or the path of a CA bundle. Default true."
+                },
+                "cert": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  ],
+                  "description": "Client certificate: a PEM path, or [cert, key] paths."
+                },
+                "proxies": {
+                  "type": "object",
+                  "properties": {
+                    "http": {
+                      "type": "string"
+                    },
+                    "https": {
+                      "type": "string"
+                    },
+                    "all": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "retry": {
+                  "description": "Retries after a timed-out attempt, 408, 429, 5xx or a connection error. Default { attempts: 3, backoff: exponential }.",
+                  "type": "object",
+                  "properties": {
+                    "attempts": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "backoff": {
+                      "enum": [
+                        "exponential",
+                        "fixed"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "description": "A channel plugin's config (slack, telegram, whatsapp, email, ...): checked by the plugin when the agent is created."
+      }
     },
     "toolContract": {
       "type": "object",

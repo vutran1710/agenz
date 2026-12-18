@@ -5,7 +5,6 @@ agenz: 1
 name: route-picker
 types:
   Route: billing | tech
-human_hook: mock
 outputs:
   queue: string
 entry: pick

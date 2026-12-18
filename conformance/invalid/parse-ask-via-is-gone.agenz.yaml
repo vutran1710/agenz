@@ -1,0 +1,25 @@
+# expect: Parse @ steps.confirm.on
+#
+# `via:` is gone: name who is asked after `ask:`, as in `ask:release_manager(...)`.
+agenz: 1
+name: release-gate
+types:
+  Confirm: ship | hold
+outputs:
+  shipped: bool
+humans:
+  release_manager:
+entry: confirm
+steps:
+  confirm:
+    type: match
+    on: 'ask("Ship the release?", Confirm, via: release_manager)'
+    cases:
+      ship: shipped
+      hold: held
+  shipped:
+    type: end
+    output: { shipped: true }
+  held:
+    type: end
+    output: { shipped: false }

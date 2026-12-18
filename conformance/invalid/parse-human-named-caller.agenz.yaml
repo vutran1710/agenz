@@ -1,0 +1,25 @@
+# expect: Parse @ humans.caller
+#
+# `caller` is reserved: a plain `ask(...)` already asks the run's caller.
+agenz: 1
+name: release-gate
+types:
+  Confirm: ship | hold
+outputs:
+  shipped: bool
+humans:
+  caller:
+entry: confirm
+steps:
+  confirm:
+    type: match
+    on: ask("Ship the release?", Confirm)
+    cases:
+      ship: shipped
+      hold: held
+  shipped:
+    type: end
+    output: { shipped: true }
+  held:
+    type: end
+    output: { shipped: false }

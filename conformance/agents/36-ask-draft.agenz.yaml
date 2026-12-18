@@ -1,6 +1,6 @@
-# ask(...) in a tool input with dynamic choices from state. Its AskId is
-# `send.input.body.ask`. The agent's hook is `cli`; the test runner answers
-# through the mock hook.
+# An ask in a tool input with dynamic choices from state. Its AskId is
+# `send.input.body.ask`. It asks `editor`, who has an `http` channel; the test
+# runner answers every ask from the test's `answers:` and never posts it.
 agenz: 1
 name: email-drafts
 inputs:
@@ -11,7 +11,9 @@ outputs:
 state:
   generated: { drafts: list<string> }
   receipt: { message_id: string }
-human_hook: cli
+humans:
+  editor:
+    http: { url: "https://editor.example.invalid/asks" }
 requires:
   tools:
     generate_drafts:
@@ -34,7 +36,7 @@ steps:
     tool: send_email
     input:
       to: $input.email
-      body: ask("Which draft should go to {{ $input.email }}?", $generated.drafts)
+      body: ask:editor("Which draft should go to {{ $input.email }}?", $generated.drafts)
     output: $receipt
     next: done
   done:

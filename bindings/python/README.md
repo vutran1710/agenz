@@ -16,7 +16,7 @@ source distribution, which needs a Rust toolchain.
 ```python
 from agenz import agent, Defer
 
-support = agent("support.agenz.yaml", checkpoints="sqlite:///abs/path/runs.db")
+support = agent("support.agenz.yaml")   # runs kept in memory; checkpoints="sqlite" to share them
 
 @support.tool("lookup_invoice")
 async def lookup_invoice(invoice_id: str) -> dict:      # input object -> keyword args
@@ -26,8 +26,8 @@ async def lookup_invoice(invoice_id: str) -> dict:      # input object -> keywor
 def load_customer(state) -> dict:                       # read-only Mapping: state, then inputs
     return {"customer": {"id": state["customer_id"], "tier": "gold"}}
 
-@support.human("review_queue")
-async def review(req):                                  # AskRequest
+@support.ask("caller")                                  # answers a plain `ask(...)`
+async def review(req):                                  # AskRequest; req.to == "caller"
     await queue.push(req.run_id, req.key, req.question, req.answer_schema)
     return Defer()                                      # pause; answer via resume()
 
@@ -50,9 +50,10 @@ support.run_sync(message="...")                         # scripts only
 
 | Call | Notes |
 |---|---|
-| `agent(path, *, checkpoints=None, env=None, tools=None, handlers=None, hooks=None, llms=None, poll_interval=None) -> Agent` | Loads the file (raises `LoadError`). `checkpoints`: URI (`memory`, `sqlite:///abs.db`, `sqlite://rel.db`) or a `CheckpointStore` object. `env`: the only variables `$env.X` sees (default: `os.environ`). Passing any of `tools/handlers/hooks/llms` registers them and runs the registration check immediately. |
-| `@a.tool(name=None)`, `@a.step(name=None)` (alias `handler`), `@a.human(name=None)` (alias `hook`), `@a.llm(name=None)` | Decorators (bare or with a name); `add_tool/add_handler/add_hook/add_llm(name, fn)` without decorating. Sync or `async def`. |
-| `a.check()` | Seals the agent: raises `RegistrationError` listing every missing tool, handler, hook and adapter, built-in hook names used by the host, and tool signatures that cannot take the contract's input. Registering after sealing raises `AgentError`. |
+| `agent(path, *, checkpoints=None, env=None, tools=None, handlers=None, humans=None, llms=None, poll_interval=None) -> Agent` | Loads the file (raises `LoadError`). `checkpoints`: URI (`memory`, the default; `sqlite`, meaning `agenz.db`, created if missing; `sqlite:///abs.db`; `sqlite://rel.db`) or a `CheckpointStore` object. `env`: the only variables `$env.X` sees (default: `os.environ`). Passing any of `tools/handlers/humans/llms` registers them and runs the registration check immediately. |
+| `@a.tool(name=None)`, `@a.step(name=None)` (alias `handler`), `@a.ask(name=None)`, `@a.llm(name=None)` | Decorators (bare or with a name); `add_tool/add_handler/add_ask/add_llm(name, fn)` without decorating. Sync or `async def`. `ask` registers an ask handler for a person (`"caller"` or a name under `humans:`). |
+| `a.check()` | Seals the agent: raises `RegistrationError` listing every missing tool, handler and adapter, people whose channel kind has no plugin (and no ask handler), people the host answers for that the agent does not declare, and tool signatures that cannot take the contract's input. Registering after sealing raises `AgentError`. |
+| `a.requirements` | `{"tools", "handlers", "adapters"}` the host must provide, and `"humans"`: the people declared under `humans:`. |
 | `await a.run(input=None, /, **inputs) -> RunResult` | Seals on first use. Cancelling the awaiting task cancels the run. |
 | `a.stream(input=None, /, **inputs) -> RunStream` | `async for ev in ...`; `.run_id`, `.result`, `.cancel()`, `aclose()`, `async with`, `collect()`. |
 | `await a.resume(run_id, answers, *, allow_upgrade=False) -> RunResult` | `a.stream_resume(...)` streams it. |
@@ -63,18 +64,44 @@ support.run_sync(message="...")                         # scripts only
 
 Data types (`agenz._types`): `RunResult` (`run_id, agent, status, output, partial,
 pending, error, meta`, `to_dict()`), `AskRequest` (`run_id, key, ask_id, step, branch,
-hook, question, choices, select, min, max, custom, answer_schema, deadline_ms`,
+to, question, choices, select, min, max, custom, answer_schema, deadline_ms`,
 `to_dict()`), `Choice`, `RunMeta`, `Usage`, `RunError` (data, not an exception),
 `StateView` (read-only `Mapping`; `.state`, `.input`, `.run_id`), `CheckpointStore`
 (protocol).
 
 Exceptions, all subclasses of `AgentError`: `LoadError` (`.diagnostics`),
-`RegistrationError` (`.missing_tools`, `.missing_handlers`, `.missing_hooks`,
-`.missing_adapters`, `.reserved_hooks`, `.signature_conflicts`), `ConfigError`,
+`RegistrationError` (`.missing_tools`, `.missing_handlers`, `.missing_adapters`,
+`.missing_channels` (`"oncall (slack)"`), `.unknown_humans`, `.signature_conflicts`),
+`ConfigError`,
 `InvalidInputError`, `InvalidAnswerError` (`.key`), `RunNotFoundError` (`.run_id`),
 `NotPausedError` (`.run_id`, `.status`), `IncompatibleCheckpointError`,
 `CheckpointStoreError`. A run that *fails* is not an exception: it returns
 `status="failed"` with `error`.
+
+Asks and people: a plain `ask(...)` asks the run's caller; `ask:<name>(...)` asks a
+person the agent declares under `humans:`. An ask is answered, in order, by the ask
+handler registered for that name (`@a.ask("caller")`, `@a.ask("moderator")`); else by
+the person's channel in the agent file, if any; else nobody answers now and the run
+pauses (`status="paused"`, the request in `pending`, `.to` naming who is asked) until
+`resume`. An ask handler for a name the agent does not declare (other than `caller`)
+fails the registration check with `unknown_humans`.
+
+A person's channel is the one key under `humans.<name>`. `http` is built in:
+`http: <url>`, or `http: { url, ... }` with options named like Python `requests`
+arguments (`method`, `params`, `headers`, `cookies`, `auth`, `timeout`,
+`allow_redirects`, `verify`, `cert`, `proxies`) plus `retry`; the `AskRequest` is posted
+there and the answer read from `{"answer": ...}` in the response. Other kinds (`slack`,
+`telegram`, ...) need a plugin registered from Rust (`AgentBuilder::channel`); the
+binding cannot register one yet, so such a person needs an ask handler, or the check
+fails with `missing_channels`.
+
+```python
+mod = agent("review.agenz.yaml")          # humans: { moderator: }   ask:moderator("Publish?", Verdict)
+
+@mod.ask("moderator")
+def moderator(req):
+    return "Approve" if req.question.startswith("Publish") else Defer()
+```
 
 Call context: every callback can see the call it serves (spec, "Host interface"). Declare
 a parameter named `ctx` to receive a `CallContext`, or call `agenz.current_call()`
@@ -93,12 +120,12 @@ async def lookup_invoice(invoice_id: str, ctx: CallContext) -> dict:
 ```
 
 Callback results: a tool returns JSON-compatible data (checked against its contract); a
-handler returns `{field: value}`, `[{"field", "value"}]` or `None`; a hook returns the
+handler returns `{field: value}`, `[{"field", "value"}]` or `None`; an ask handler returns the
 answer (`"Approve"`, `{"Partial": {"amount": 40}}`, `{"custom": "..."}`,
 `["a", "b"]`, `{"picked": [...], "custom": "..."}`) or `Defer()`; a custom adapter
 returns a string, `{"text", "tool_calls": [{id, name, arguments}], "usage", "finish"}`
 or the full `{"message": {"role", "parts"}, ...}` shape. Exceptions from tools, handlers
-and hooks fail the step (`HostError::Failed`, message `"<Type>: <text>"`); from an
+and ask handlers fail the step (`HostError::Failed`, message `"<Type>: <text>"`); from an
 adapter they become gateway errors (`TimeoutError` → timeout, `ConnectionError` →
 connection, an int `status_code`/`status` attribute → that HTTP status, anything else →
 500), so the model's `retry` policy applies.
@@ -153,9 +180,12 @@ Tests:
   stems).
 - `tests/test_context.py`: `ctx=` and `current_call()` over callback kind x sync/async,
   parallel branches, `cancelled` polling, adapter attempts, `ctx` vs the signature check.
-- `tests/test_callbacks.py`, `test_answers.py`: real Python tools, handlers, hooks and
-  custom adapters, each behaviour run with sync and async callbacks; answer shapes and
-  invalid answers, answered immediately and through `resume`.
+- `tests/test_callbacks.py`, `test_answers.py`: real Python tools, handlers, ask
+  handlers and custom adapters, each behaviour run with sync and async callbacks; answer
+  shapes and invalid answers, answered immediately and through `resume`.
+- `tests/test_humans.py`: who answers an ask (an ask handler, a person's `http` channel
+  served by a local HTTP server, or nobody: the run pauses), names the agent does not
+  declare, and channel kinds with no plugin.
 - `tests/test_registration.py`, `test_errors.py`: loading, the registration check, and
   one case per error kind.
 - `tests/test_lifecycle.py`: cancellation, streaming, sync twins, sqlite and host

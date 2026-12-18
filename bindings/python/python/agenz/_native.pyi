@@ -11,7 +11,8 @@ functions to it):
   JSON-compatible value.
 - handler: `fn({"state": {...}, "input": {...}, "run_id": str})`; returns
   `{field: value}`, `[{"field", "value"}]` or None.
-- hook: `fn(ask_request_dict)`; returns the answer, or `Defer()` / `Defer`.
+- ask: `fn(ask_request_dict)`, for the person `ask_request_dict["to"]`; returns the
+  answer, or `Defer()` / `Defer`.
 - llm: `fn(chat_request_dict)`; returns a `ChatResponse` dict
   (`{"message": {"role", "parts"}, "usage", "finish", "model"}`).
 - Every callback runs with its `CallContext` in the `agenz.current_call` contextvar
@@ -27,7 +28,7 @@ __version__: str
 
 @final
 class Defer:
-    """Returned by a human hook to pause the run; the answer arrives through `resume`."""
+    """Returned by an ask handler to pause the run; the answer arrives through `resume`."""
 
     def __init__(self) -> None: ...
 
@@ -37,10 +38,10 @@ class CallContext:
     declare a `ctx` parameter; `current_call()` returns the same object."""
 
     @property
-    def kind(self) -> Literal["tool", "handler", "hook", "llm"]: ...
+    def kind(self) -> Literal["tool", "handler", "ask", "llm"]: ...
     @property
     def name(self) -> str:
-        """The registered name of the callback."""
+        """The registered name of the callback (for an ask handler: who is asked)."""
     @property
     def run_id(self) -> str: ...
     @property
@@ -91,7 +92,9 @@ class NativeAgent:
     @property
     def warnings(self) -> list[dict[str, Any]]: ...
     @property
-    def requirements(self) -> dict[str, list[str]]: ...
+    def requirements(self) -> dict[str, list[str]]:
+        """`{tools, handlers, adapters}` the host must provide, and `humans`: the names
+        declared under `humans:`."""
     @property
     def sealed(self) -> bool: ...
     def register_tool(
@@ -110,8 +113,9 @@ class NativeAgent:
         the `CallContext` as `ctx=` (and `params` excludes it)."""
 
     def register_handler(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None: ...
-    def register_hook(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None:
-        """Raises `RegistrationError` for a built-in hook name (cli, mock, defer, webhook)."""
+    def register_ask(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None:
+        """Register an ask handler: it answers the asks to `name` (`caller`, or a name
+        under `humans:`). Another name fails the registration check (`unknown_humans`)."""
 
     def register_llm(self, name: str, func: Callable[..., Any], *, ctx: bool = False) -> None: ...
     def check(self) -> None:
@@ -161,9 +165,13 @@ class RegistrationError(AgentError):
     agent: str
     missing_tools: list[str]
     missing_handlers: list[str]
-    missing_hooks: list[str]
     missing_adapters: list[str]
-    reserved_hooks: list[str]
+    missing_channels: list[str]
+    """People whose channel kind has no plugin registered and whom nothing else answers,
+    as `"<name> (<kind>)"`, e.g. `"oncall (slack)"`."""
+    unknown_humans: list[str]
+    """Names the host answers for that the agent does not declare under `humans:` (and
+    that are not `caller`): most likely typos."""
     signature_conflicts: list[str]
 
 class ConfigError(AgentError): ...

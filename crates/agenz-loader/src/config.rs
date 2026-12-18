@@ -5,11 +5,11 @@ use std::borrow::Cow;
 
 use agenz_expr::{Compiler, Scope, TypeEnv};
 use agenz_model::{
-    AdapterKind, Backoff, CheckpointConfig, DiagCode, Dur, GatewayDecl, Limits, ModelDecl, ModelTarget, OnLimit,
-    RetryPolicy, StepId, StoreKind, ToolContract, Ty, TypeTable,
+    AdapterKind, Backoff, CALLER, Channel, CheckpointConfig, DiagCode, Dur, GatewayDecl, HumanDecl, Limits, ModelDecl,
+    ModelTarget, OnLimit, RetryPolicy, StepId, StoreKind, ToolContract, Ty, TypeTable,
 };
 use indexmap::{IndexMap, IndexSet};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::LoadOptions;
 use crate::diags::{Diags, join};
@@ -374,6 +374,121 @@ fn model_target(
     Some(ModelTarget { gateway, model })
 }
 
+/// `retry: { attempts, backoff }` under `node`, starting from `base`.
+fn retry_policy(node: &Node, path: &str, base: RetryPolicy, d: &mut Diags) -> RetryPolicy {
+    let mut retry = base;
+    if let Some(r) = node.get("retry") {
+        let rpath = join(path, "retry");
+        if expect_map(r, &rpath, d).is_some() {
+            known_keys(r, &rpath, &["attempts", "backoff"], d);
+            if let Some(a) = get_u32(r, "attempts", &rpath, d) {
+                retry.attempts = a;
+            }
+            match get_str(r, "backoff", &rpath, d).as_deref() {
+                None => {}
+                Some("exponential") => retry.backoff = Backoff::Exponential,
+                Some("fixed") => retry.backoff = Backoff::Fixed,
+                Some(other) => d.at(
+                    DiagCode::Parse,
+                    &join(&rpath, "backoff"),
+                    r,
+                    format!("unknown backoff `{other}` (expected exponential or fixed)"),
+                ),
+            }
+        }
+    }
+    retry
+}
+
+/// `humans:`: the people an agent can ask by name.
+pub(crate) fn humans(node: Option<&Node>, opts: &LoadOptions, d: &mut Diags) -> IndexMap<String, HumanDecl> {
+    let mut out = IndexMap::new();
+    let Some(node) = node else { return out };
+    let Some(entries) = expect_map(node, "humans", d) else { return out };
+    for (name, kspan, h) in entries {
+        let path = join("humans", name);
+        if !agenz_model::ids::is_ident(name) {
+            d.push(DiagCode::Parse, &path, Some(*kspan), format!("`{name}` is not a valid name"));
+            continue;
+        }
+        if name == CALLER {
+            d.push(
+                DiagCode::Parse,
+                &path,
+                Some(*kspan),
+                "`caller` is reserved: a plain `ask(...)` already asks the run's caller",
+            );
+            continue;
+        }
+        // `moderator:` with nothing under it is a human the host answers for.
+        if matches!(h.kind, NodeKind::Null) {
+            out.insert(name.clone(), HumanDecl { name: name.clone(), channel: None });
+            continue;
+        }
+        let Some(keys) = expect_map(h, &path, d) else { continue };
+        // One channel per person: the key names its kind.
+        let mut channel = None;
+        match keys {
+            [] => {}
+            [(kind, kspan, c)] => {
+                // The config is opaque here: the channel serving `kind` checks it when
+                // the agent is built. Only `$env` is resolved.
+                let cpath = join(&path, kind);
+                if !agenz_model::ids::is_ident(kind) {
+                    d.push(DiagCode::Parse, &cpath, Some(*kspan), format!("`{kind}` is not a valid channel kind"));
+                    continue;
+                }
+                let mut config_src = c.to_json();
+                let Some(mut config) = resolve_config(c, &cpath, opts, d) else { continue };
+                if kind == "http" {
+                    // `http` needs at least a URL; `http: <url>` is short for `{ url: <url> }`.
+                    if let (Value::String(src), Value::String(url)) = (&config_src, &config) {
+                        (config_src, config) = (json!({ "url": src }), json!({ "url": url }));
+                    }
+                    if !http_url(c, &cpath, &config, d) {
+                        continue;
+                    }
+                }
+                channel = Some(Channel { kind: kind.clone(), config_src, config });
+            }
+            [_, (second, kspan, _), ..] => {
+                let kinds: Vec<&str> = keys.iter().map(|(k, _, _)| k.as_str()).collect();
+                d.push(
+                    DiagCode::Parse,
+                    &join(&path, second),
+                    Some(*kspan),
+                    format!("`{name}` lists {} channels ({}); a person has one", kinds.len(), kinds.join(", ")),
+                );
+                continue;
+            }
+        }
+        out.insert(name.clone(), HumanDecl { name: name.clone(), channel });
+    }
+    out
+}
+
+/// The one thing the file format requires of an `http` channel: an http(s) `url`. Its
+/// other request options are the channel's to check when the agent is built.
+fn http_url(node: &Node, path: &str, config: &Value, d: &mut Diags) -> bool {
+    let at = node.get("url").unwrap_or(node);
+    let problem = match config {
+        Value::Object(o) => match o.get("url") {
+            None => Some("`url` is required".to_string()),
+            Some(Value::String(u)) if u.starts_with("http://") || u.starts_with("https://") => None,
+            Some(Value::String(u)) => Some(format!("`{u}` is not an http(s) URL")),
+            Some(_) => Some("`url` must be a string".to_string()),
+        },
+        _ => Some("expected a URL, or a mapping of request options with a `url`".to_string()),
+    };
+    match problem {
+        Some(m) => {
+            d.at(DiagCode::Parse, path, at, m);
+            false
+        }
+        None => true,
+    }
+}
+
 pub(crate) fn models(
     node: Option<&Node>,
     gateways: &mut IndexMap<String, GatewayDecl>,
@@ -406,26 +521,7 @@ pub(crate) fn models(
             },
         };
         let timeout = get_dur(m, "timeout", &path, d);
-        let mut retry = RetryPolicy::default();
-        if let Some(r) = m.get("retry") {
-            let rpath = join(&path, "retry");
-            if expect_map(r, &rpath, d).is_some() {
-                known_keys(r, &rpath, &["attempts", "backoff"], d);
-                if let Some(a) = get_u32(r, "attempts", &rpath, d) {
-                    retry.attempts = a;
-                }
-                match get_str(r, "backoff", &rpath, d).as_deref() {
-                    None | Some("exponential") => {}
-                    Some("fixed") => retry.backoff = Backoff::Fixed,
-                    Some(other) => d.at(
-                        DiagCode::Parse,
-                        &join(&rpath, "backoff"),
-                        r,
-                        format!("unknown backoff `{other}` (expected exponential or fixed)"),
-                    ),
-                }
-            }
-        }
+        let retry = retry_policy(m, &path, RetryPolicy::default(), d);
         let mut fallback = vec![];
         if let Some(f) = m.get("fallback") {
             let fpath = join(&path, "fallback");
@@ -570,4 +666,49 @@ pub(crate) fn requires(node: Option<&Node>, r: &Resolver, d: &mut Diags) -> Inde
         }
     }
     out
+}
+
+/// A `prompts:` directory: its `.md` files by name.
+pub(crate) struct PromptDir {
+    /// The directory as written, for messages.
+    pub dir: String,
+    pub span: agenz_model::Span,
+    pub files: IndexMap<String, String>,
+}
+
+/// One prompt read from a `prompts:` directory.
+#[derive(Clone)]
+pub(crate) struct PromptFile {
+    /// `<dir>/<file>`, for messages.
+    pub shown: String,
+    pub text: String,
+}
+
+impl PromptDir {
+    pub fn file(&self, name: &str) -> Option<PromptFile> {
+        let text = self.files.get(name)?;
+        Some(PromptFile { shown: format!("{}/{name}", self.dir.trim_end_matches('/')), text: text.clone() })
+    }
+}
+
+/// `prompts: <dir>`: `<step>.md` is an `llm` step's prompt and `<step>.system.md` its
+/// system prompt, relative to the agent file.
+pub(crate) fn prompts(root: &Node, opts: &LoadOptions, d: &mut Diags) -> Option<PromptDir> {
+    let node = root.get("prompts")?;
+    let dir = get_str(root, "prompts", "", d)?;
+    if dir.trim().is_empty() {
+        d.at(DiagCode::Parse, "prompts", node, "`prompts` is empty: name a directory of `<step>.md` files");
+        return None;
+    }
+    let Some(read) = opts.prompts else {
+        d.at(DiagCode::Parse, "prompts", node, "`prompts:` needs the agent's files: load the agent from a file");
+        return None;
+    };
+    match read(&dir) {
+        Ok(files) => Some(PromptDir { dir, span: node.span, files: files.into_iter().collect() }),
+        Err(e) => {
+            d.at(DiagCode::Parse, "prompts", node, e);
+            None
+        }
+    }
 }
