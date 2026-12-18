@@ -7,7 +7,7 @@
 // the dispatcher never throws and never leaves a call unanswered.
 
 import type * as Api from "../index.js";
-import { fromChatResponse, toAskRequest, toChatRequest, toPerson } from "./convert.js";
+import { fromChatResponse, toAskRequest, toChatRequest, toPerson, toStateView } from "./convert.js";
 import { errorMessage } from "./errors.js";
 import { native } from "./native.js";
 
@@ -27,11 +27,12 @@ const DEFER_KEY = Symbol.for("agenz.Defer");
 export const Defer = (registry[DEFER_KEY] ??= Object.freeze(new DeferSentinel())) as Api.Defer;
 
 /**
- * `ask`: an ask to the person named by the call's `name` (`caller` for a plain `ask`).
- * `channel`: an ask through the plugin serving the channel kind `name`; the payload is
- * `{ person, request }`.
+ * `handler`: a `run:` handler; the payload is `{ input, state }`.
+ * `person`: a question to the person named by the call's `name`; the payload is the request.
+ * `channel`: a question through the plugin serving the channel kind `name`; the payload
+ * is `{ person, request }`.
  */
-type Kind = "tool" | "handler" | "ask" | "llm" | "channel";
+type Kind = "tool" | "handler" | "person" | "llm" | "channel";
 
 interface WireContext {
   runId: string;
@@ -72,13 +73,8 @@ export function deepFreeze<T>(v: T): T {
   return v;
 }
 
-/** D-21: a read-only object of the state fields, then the run inputs of the same name. */
-function stateView(payload: { state?: Record<string, Api.Json>; input?: Record<string, Api.Json> }): Api.StateView {
-  return deepFreeze({ ...(payload?.input ?? {}), ...(payload?.state ?? {}) });
-}
-
 function ok(value: unknown): string {
-  if (value === Defer) throw new TypeError("only ask handlers and channels may return Defer");
+  if (value === Defer) throw new TypeError("only person handlers and channels may return Defer");
   try {
     return JSON.stringify({ ok: true, value: value === undefined ? null : value });
   } catch (e) {
@@ -110,7 +106,7 @@ function isThenable(v: unknown): v is PromiseLike<unknown> {
 
 /**
  * Run `plugin.check` on `person`: undefined when it accepts the person, else the message
- * to fail the seal with (the core prefixes it with `humans.<name>.<kind>: `).
+ * to fail the seal with (the core prefixes it with `ask.<name>.<kind>: `).
  */
 function runCheck(kind: string, plugin: Api.Channel, person: Api.Person): string | undefined {
   if (plugin.check === undefined) return undefined;
@@ -128,12 +124,19 @@ function runCheck(kind: string, plugin: Api.Channel, person: Api.Person): string
   return undefined;
 }
 
+/** A registered tool and what the app says about it. */
+export interface ToolEntry {
+  fn: Api.ToolFn;
+  options: Api.ToolOptions;
+}
+
 /** The callbacks registered on one agent. */
 export class CallbackTable {
-  readonly tools = new Map<string, Api.ToolFn>();
-  readonly handlers = new Map<string, Api.StepFn>();
-  /** Ask handlers, by the name of the person they answer for (`caller` or a `humans:` name). */
-  readonly humans = new Map<string, Api.AskFn>();
+  readonly tools = new Map<string, ToolEntry>();
+  readonly handlers = new Map<string, Api.HandlerFn>();
+  /** Person handlers, by the name of the person they answer for (an `ask:` name, or `user`). */
+  readonly people = new Map<string, Api.PersonFn>();
+  /** The models behind custom gateways, by gateway name. */
   readonly llms = new Map<string, Api.LlmFn>();
   /** Channel plugins, by the kind they serve. */
   readonly channels = new Map<string, Api.Channel>();
@@ -154,11 +157,16 @@ export class CallbackTable {
       }
       return { kind, rejected };
     });
+    const tools = [...this.tools].map(([name, { options }]) => ({
+      name,
+      description: options.description,
+      inputSchema: options.inputSchema,
+    }));
     return JSON.stringify({
-      tools: [...this.tools.keys()],
+      tools,
       handlers: [...this.handlers.keys()],
-      humans: [...this.humans.keys()],
-      adapters: [...this.llms.keys()],
+      people: [...this.people.keys()],
+      gateways: [...this.llms.keys()],
       channels,
     });
   }
@@ -193,24 +201,25 @@ export class CallbackTable {
       const ctx = makeContext(m.ctx, signal);
       switch (m.kind) {
         case "tool": {
-          const fn = this.lookup(this.tools, "tool", m.name);
+          const { fn } = this.lookup(this.tools, "tool", m.name);
           return ok(await fn(m.payload, ctx));
         }
         case "handler": {
           const fn = this.lookup(this.handlers, "handler", m.name);
-          return ok(await fn(stateView(m.payload), ctx));
+          const state = deepFreeze(toStateView(m.payload?.state));
+          return ok(await fn(m.payload?.input ?? {}, state, ctx));
         }
-        case "ask": {
-          const fn = this.lookup(this.humans, "ask handler", m.name);
+        case "person": {
+          const fn = this.lookup(this.people, "person handler", m.name);
           const answer = await fn(toAskRequest(m.payload), ctx);
           if (answer === Defer) return DEFERRED;
           if (answer === undefined) {
-            throw new TypeError(`ask handler \`${m.name}\` returned undefined: return an answer or Defer`);
+            throw new TypeError(`person handler \`${m.name}\` returned undefined: return an answer or Defer`);
           }
           return ok(answer);
         }
         case "llm": {
-          const fn = this.lookup(this.llms, "custom adapter", m.name);
+          const fn = this.lookup(this.llms, "custom gateway", m.name);
           return ok(fromChatResponse(await fn(toChatRequest(m.payload), ctx)));
         }
         case "channel": {

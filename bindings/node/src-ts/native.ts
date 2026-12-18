@@ -19,16 +19,18 @@ export interface NativeRunStream {
 
 /** One loaded agent file. */
 export interface NativeAgent {
-  /** `{ name, version, description, requirements, warnings }` (JSON). */
+  /** `{ name, version, description, requirements: { tools, handlers, people, gateways }, people, warnings }` (JSON). */
   info(): string;
-  /** The people declared with a channel: `[{ name, channel, config }]` (JSON), config resolved. */
-  people(): string;
+  /** The people a channel plugin may serve: `[{ name, channel, config }]` (JSON), config resolved. */
+  channelPeople(): string;
   readonly sealed: boolean;
   /**
-   * Build with the registered names and check them: `{ tools, handlers, humans, adapters }`
-   * (JSON), plus `channels: [{ kind, rejected: { person: message } }]` from plugins' checks.
+   * Build with the registered callbacks and check them: `{ tools: [{ name, description?,
+   * inputSchema? }], handlers, people, gateways }` (JSON), plus `channels: [{ kind,
+   * rejected: { person: message } }]` from plugins' checks.
    */
   seal(registryJson: string): void;
+  /** `inputJson` is `{ input, context }`. */
   run(inputJson: string, token: NativeCancelToken): Promise<string>;
   stream(inputJson: string, token: NativeCancelToken): NativeRunStream;
   resume(runId: string, answersJson: string, token: NativeCancelToken, allowUpgrade: boolean): Promise<string>;

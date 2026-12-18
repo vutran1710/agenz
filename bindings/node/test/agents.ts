@@ -1,267 +1,261 @@
-// Agent files used by the host-callback tests.
+// Agent files used by the host-callback tests. A run takes text (`$input`) and the
+// app's facts (`$context`); its output is the result of the last step that ran.
 
+/** Two app tools; `lookup_invoice`'s input is checked against `InvoiceLookup`. */
 export const TOOLS = `
-agenz: 1
 name: invoices
 types:
-  Invoice: { amount: number, status: string }
-inputs: { invoice_id: string }
-outputs: { invoice: Invoice, receipt: string }
-state: { invoice: Invoice, receipt: string }
-requires:
-  tools:
-    lookup_invoice:
-      input: { invoice_id: string }
-      output: Invoice
-    make_receipt:
-      input: { amount: number }
-      output: string
-entry: fetch
+  InvoiceLookup: { invoice_id: text }
+tools:
+  lookup_invoice:
+    input: InvoiceLookup
+  make_receipt: {}
 steps:
-  fetch:
-    type: tool
+  invoice:
     tool: lookup_invoice
-    input: { invoice_id: $input.invoice_id }
-    output: $invoice
-    next: receipt
+    with: { invoice_id: $input }
   receipt:
-    type: tool
     tool: make_receipt
-    input: { amount: $invoice.amount }
-    output: $receipt
+    with: { amount: $invoice.amount }
+  done:
+    return: { invoice: $invoice, receipt: $receipt }
 `;
 
+/** Two `run:` handlers; the second reads what the first returned. */
 export const HANDLERS = `
-agenz: 1
 name: customers
-types:
-  Customer: { id: string, tier: string }
-inputs: { customer_id: string }
-outputs: { customer: Customer, flags: list<string>, loads: int }
-state:
-  customer: Customer
-  flags: set<string>
-  loads: sum<int>
-entry: load
 steps:
-  load:
-    type: custom
-    handler: load_customer
-    next: annotate
-  annotate:
-    type: custom
-    handler: flag_customer
+  customer:
+    run: load_customer
+    with: { id: $context.customer_id, query: $input }
+  flags:
+    run: flag_customer
 `;
 
-/** A plain `ask(...)`: it asks the run's caller. */
+/**
+ * An ask to the implicit `user` (no `ask:` block): the app's handler answers, or the
+ * run pauses until `resume` answers `review`.
+ */
 export const REFUND = `
-agenz: 1
 name: refund-review
 types:
-  RefundChoice: "Approve | Partial { amount: number } | Reject { reason: string }"
-inputs: { order_id: string, amount: number }
-outputs: { status: string, refunded: number }
-state:
-  decision: RefundChoice
-entry: review
+  Refund:
+    one of:
+      - approve
+      - partial: { amount: number }
+      - reject: { reason: text }
 steps:
   review:
-    type: match
-    on: ask("Refund {{ $input.amount }} for order {{ $input.order_id }}?", RefundChoice)
-    output: $decision
-    cases:
-      Approve: approved
-      Partial: partial
-      Reject: declined
+    ask: user
+    question: "Refund {{ $context.amount }} for order {{ $input }}?"
+    choices: Refund
+    next:
+      approve: approved
+      partial: partial
+      reject: declined
   approved:
-    type: end
-    output: { status: approved, refunded: $input.amount }
+    return: { status: approved, refunded: $context.amount }
   partial:
-    type: end
-    output: { status: partial, refunded: $decision.amount }
+    return: { status: partial, refunded: $review.partial.amount }
   declined:
-    type: end
-    output:
-      status: '"declined: " + $decision.reason'
-      refunded: 0
+    return: { status: "declined: {{ $review.reject.reason }}", refunded: 0 }
 `;
 
+/** Three parallel branches: a tool then a handler, a handler, and an ask to `triage`. */
 export const PARALLEL = `
-agenz: 1
 name: enrich
 types:
-  Customer: { id: string, tier: string }
-inputs: { ticket_id: string }
-outputs: { customer: Customer, sources: list<string>, label: string }
+  Label: one of [bug, question]
+tools:
+  lookup_customer: {}
+ask:
+  triage: pause
 state:
-  customer: Customer
-  sources: set<string>
-  label: string
-humans:
-  triage:
-requires:
-  tools:
-    lookup_customer:
-      input: { ticket_id: string }
-      output: Customer
-    echo:
-      input: { text: string }
-      output: string
-entry: enrich
+  sources: list of text
 steps:
-  enrich:
-    type: parallel
-    branches: [customer_lookup, history, labeling]
-    join: all
-  customer_lookup:
-    type: tool
+  ticket:
+    run: load_ticket
+    with: { id: $input }
+    next: [customer, history, label]
+  customer:
     tool: lookup_customer
-    input: { ticket_id: $input.ticket_id }
-    output: $customer
+    with: { ticket_id: $input }
     next: note_crm
   note_crm:
-    type: custom
-    handler: note_source
+    run: note_source
+    with: { source: crm }
+    save: sources
+    next: done
   history:
-    type: custom
-    handler: note_source
-  labeling:
-    type: tool
-    tool: echo
-    input: { text: 'ask:triage("Label for {{ $input.ticket_id }}?", ["bug", "question"])' }
-    output: $label
+    run: note_source
+    with: { source: history }
+    save: sources
+    next: done
+  label:
+    ask: triage
+    question: "Label for {{ $input }}?"
+    choices: Label
+    next: done
+  done:
+    return: { customer: $customer, sources: $sources, label: $label }
 `;
 
+/** `slow` has 200 ms; past that, the step fails over to `use_fallback`. */
 export const SLOW = `
-agenz: 1
 name: slow
-outputs: { out: string }
-state: { out: string }
-requires:
-  tools:
-    slow: { input: {}, output: string }
-    fallback: { input: {}, output: string }
-entry: wait
+tools:
+  slow: {}
+  fallback: {}
 steps:
   wait:
-    type: tool
     tool: slow
-    input: {}
-    output: $out
     timeout: 200ms
-    on_timeout: use_fallback
+    on_error: use_fallback
+    next: end
   use_fallback:
-    type: tool
     tool: fallback
-    input: {}
-    output: $out
 `;
 
 export const SLOW_NO_TIMEOUT = `
-agenz: 1
 name: slow-run
-outputs: { out: string }
-state: { out: string }
-requires:
-  tools:
-    slow: { input: {}, output: string }
-entry: wait
+tools:
+  slow: {}
 steps:
   wait:
-    type: tool
     tool: slow
-    input: {}
-    output: $out
 `;
 
+/** Pauses on an ask to `user` (key `start`); once answered, runs the slow tool. */
+export const SLOW_AFTER_ASK = `
+name: slow-after-ask
+tools:
+  slow: {}
+steps:
+  start:
+    ask: user
+    question: Start?
+    choices: yes/no
+  wait:
+    tool: slow
+    with: { go: $start }
+`;
+
+/** A prompt step on a `type: custom` gateway, allowed one retry. */
 export const CUSTOM_LLM = `
-agenz: 1
 name: proxy
 gateways:
-  internal:
-    adapter: custom
-    handler: company_llm_proxy
+  internal: { type: custom }
 models:
-  main:
-    gateway: internal
-    model: house-model
-    retry: { attempts: 1, backoff: fixed }
-inputs: { q: string }
+  main: { use: house-model, via: internal, retries: 1 }
 steps:
   answer:
-    type: llm
-    model: main
-    prompt: "Answer: {{ $input.q }}"
+    prompt: "Answer: {{ $input }}"
+`;
+
+/** The model behind the custom gateway may call `lookup_invoice`, an app tool. */
+export const CUSTOM_LLM_TOOLS = `
+name: proxy-tools
+gateways:
+  internal: { type: custom }
+models:
+  main: { use: house-model, via: internal, retries: 0 }
+tools:
+  lookup_invoice:
+    description: Find an invoice by id
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+    tools: [lookup_invoice]
 `;
 
 export const ENV = `
-agenz: 1
 name: env-echo
-outputs: { greeting: string }
 steps:
   done:
-    type: end
-    output: { greeting: $env.GREETING }
+    return: { greeting: $env.GREETING }
 `;
 
 export const BAD = `
-agenz: 1
 name: bad
-entry: nowhere
+tools:
+  t: {}
 steps:
   a:
-    type: end
+    tool: t
+    next: nowhere
 `;
 
-/** Pauses on an ask; once answered, runs the slow tool with the answer. */
-export const SLOW_AFTER_ASK = `
-agenz: 1
-name: slow-after-ask
-outputs: { out: string }
-state: { out: string }
-requires:
-  tools:
-    slow: { input: { go: string }, output: string }
-entry: wait
+/** A tool that asks `admin` (declared `{}`: the app answers) before every call. */
+export const CONFIRM = `
+name: refund-desk
+types:
+  RefundRequest: { order: text, amount: number }
+tools:
+  issue_refund:
+    input: RefundRequest
+    confirm: admin
+ask:
+  admin: {}
 steps:
-  wait:
-    type: tool
-    tool: slow
-    input: { go: 'ask("Start?", ["yes", "no"])' }
-    output: $out
+  refund:
+    tool: issue_refund
+    with: { order: $input, amount: $context.amount }
+  done:
+    return: { refund: $refund }
 `;
 
-/**
- * One ask: `call` is `ask` (the caller) or `ask:<name>`. `moderator` is declared without
- * a channel, so only a registered handler or `resume` answers them.
- */
-const publish = (call: string) => `
-agenz: 1
+const VERDICT = `
+types:
+  Verdict: one of [publish, reject]
+`;
+
+/** One ask to the implicit `user` (no `ask:` block). */
+export const ASK_USER = `
 name: publish
-inputs: { title: string }
-outputs: { verdict: string }
-humans:
-  moderator:
+${VERDICT}
 steps:
   review:
-    type: end
-    output:
-      verdict: '${call}("Publish {{ $input.title }}?", ["publish", "reject"])'
+    ask: user
+    question: "Publish {{ $input }}?"
+    choices: Verdict
 `;
 
-export const ASK_CALLER = publish("ask");
-export const ASK_MODERATOR = publish("ask:moderator");
+/** One ask to `moderator` (`pause`); `editor` is declared too, never asked. */
+export const ASK_MODERATOR = `
+name: publish
+${VERDICT}
+ask:
+  moderator: pause
+  editor: pause
+steps:
+  review:
+    ask: moderator
+    question: "Publish {{ $input }}?"
+    choices: Verdict
+`;
+
+/** One ask to `customer`, declared `{}`: the app must answer for them. */
+export const ASK_CUSTOMER = `
+name: publish
+${VERDICT}
+ask:
+  customer: {}
+steps:
+  review:
+    ask: customer
+    question: "Publish {{ $input }}?"
+    choices: Verdict
+`;
 
 /**
  * An ask to `admin`, reached over HTTP: `ASK_URL` and `OPS_TOKEN` come from the `env`
- * option. One retry, after the fixed 500 ms pause.
+ * option. One retry, after the fixed pause.
  */
 export const ASK_HTTP = `
-agenz: 1
 name: refund-admin
-inputs: { amount: number }
-outputs: { verdict: string }
-humans:
+types:
+  Verdict: one of [approve, reject]
+ask:
   admin:
     http:
       url: $env.ASK_URL
@@ -270,9 +264,9 @@ humans:
       retry: { attempts: 1, backoff: fixed }
 steps:
   review:
-    type: end
-    output:
-      verdict: 'ask:admin("Refund {{ $input.amount }}?", ["Approve", "Reject"])'
+    ask: admin
+    question: "Refund {{ $input }}?"
+    choices: Verdict
 `;
 
 /**
@@ -280,37 +274,35 @@ steps:
  * take: only a JavaScript `http` plugin accepts it.
  */
 export const ASK_HTTP_SIGNED = `
-agenz: 1
 name: refund-signed
-inputs: { amount: number }
-outputs: { verdict: string }
-humans:
+types:
+  Verdict: one of [approve, reject]
+ask:
   admin:
     http: { url: "https://x.example/asks", signing_key: "k" }
 steps:
   review:
-    type: end
-    output:
-      verdict: 'ask:admin("Refund {{ $input.amount }}?", ["Approve", "Reject"])'
+    ask: admin
+    question: "Refund {{ $input }}?"
+    choices: Verdict
 `;
 
 /**
- * `oncall` is reached through a `slack` channel, which only a channel plugin serves; its
- * `token` comes from the `env` option (`SLACK_TOKEN`). `lead` (no channel, never asked)
- * is declared after them, out of name order.
+ * `oncall` is reached through a `slack` channel, which only a channel plugin serves; their
+ * `token` comes from the `env` option (`SLACK_TOKEN`). `lead` (`pause`, never asked) is
+ * declared after them, out of name order.
  */
 export const ASK_SLACK = `
-agenz: 1
 name: incident
-inputs: { service: string }
-outputs: { action: string }
-humans:
+types:
+  Action: one of [rollback, wait]
+ask:
   oncall:
     slack: { channel: "#ops", token: $env.SLACK_TOKEN }
-  lead:
+  lead: pause
 steps:
   page:
-    type: end
-    output:
-      action: 'ask:oncall("{{ $input.service }} is down. Roll back?", ["rollback", "wait"])'
+    ask: oncall
+    question: "{{ $input }} is down. Roll back?"
+    choices: Action
 `;

@@ -19,7 +19,7 @@ export function tempDir(): string {
 
 /** Write an agent file into the temporary directory and return its path. */
 export function writeAgent(name: string, yaml: string): string {
-  const p = path.join(dir, `${name}.agenz.yaml`);
+  const p = path.join(dir, `${name}.agent.yaml`);
   fs.writeFileSync(p, yaml);
   return p;
 }

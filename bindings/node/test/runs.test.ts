@@ -12,7 +12,7 @@ import { abortedOrLate, deferred, sdk, sleep, tempDir } from "./helpers.js";
 const { agent } = sdk;
 
 /** The answer that lets the paused `slowAfterAsk` run go on to its slow tool. */
-const GO = { "wait.input.go.ask": "yes" };
+const GO = { start: "yes" };
 
 /**
  * An agent whose slow tool waits for its signal; `running` resolves when the tool is
@@ -54,7 +54,7 @@ describe("cancellation", () => {
       paused: false,
       go: async (a, running) => {
         const ac = new AbortController();
-        const result = a.run({}, { signal: ac.signal });
+        const result = a.run("", { signal: ac.signal });
         await running;
         ac.abort();
         return result;
@@ -75,7 +75,7 @@ describe("cancellation", () => {
       paused: false,
       go: async (a, running) => {
         const ac = new AbortController();
-        const result = a.stream({}, { signal: ac.signal }).result();
+        const result = a.stream("", { signal: ac.signal }).result();
         await running;
         ac.abort();
         return result;
@@ -155,7 +155,7 @@ describe("cancellation", () => {
     const { support, running, seen, runId } = await slowAgent(paused);
     const started = Date.now();
     const r = await go(support, running, runId!);
-    expect(r).toMatchObject({ status: "stopped", partial: {}, meta: { stoppedBy: "cancelled" } });
+    expect(r).toMatchObject({ status: "stopped", meta: { stoppedBy: "cancelled" } });
     expect(r.runId).toBe((await running).runId);
     if (runId) expect(r.runId).toBe(runId);
     expect(Date.now() - started).toBeLessThan(5_000);
@@ -165,8 +165,8 @@ describe("cancellation", () => {
   });
 
   test.each<{ name: string; paused: boolean; go: (a: Agent, signal: AbortSignal, runId: string) => Promise<RunResult> }>([
-    { name: "run()", paused: false, go: (a, signal) => a.run({}, { signal }) },
-    { name: "stream()", paused: false, go: (a, signal) => a.stream({}, { signal }).result() },
+    { name: "run()", paused: false, go: (a, signal) => a.run("", { signal }) },
+    { name: "stream()", paused: false, go: (a, signal) => a.stream("", { signal }).result() },
     { name: "resume()", paused: true, go: (a, signal, runId) => a.resume(runId, GO, { signal }) },
     { name: "streamResume()", paused: true, go: (a, signal, runId) => a.streamResume(runId, GO, { signal }).result() },
   ])("$name with an already aborted signal stops before the tool runs", async ({ paused, go }) => {
@@ -190,26 +190,27 @@ describe("cancellation", () => {
     const started = Date.now();
     const r = await support.run();
     expect(r.status).toBe("completed");
-    expect(r.output).toEqual({ out: "fallback" });
-    expect(r.meta.visits).toEqual({ wait: 1, use_fallback: 1 });
+    expect(r.output).toBe("fallback");
+    expect(r.meta.runs).toEqual({ wait: 1, use_fallback: 1 });
     expect(Date.now() - started).toBeLessThan(5_000);
     await vi.waitFor(() => expect(outcome).toBe("aborted"));
   });
 
   test("cancel(runId) stops a paused run", async () => {
     const support = await agent(files.refund);
-    const r = await support.run({ order_id: "o6", amount: 1 });
+    const r = await support.run("o6", { context: { amount: 1 } });
     const c = await support.cancel(r.runId);
     expect(c).toMatchObject({ status: "stopped", meta: { stoppedBy: "cancelled" } });
-    await expect(support.resume(r.runId, { "review.on.ask": "Approve" })).rejects.toMatchObject({ code: "NotPaused" });
+    await expect(support.resume(r.runId, { review: "approve" })).rejects.toMatchObject({ code: "NotPaused" });
   });
 
-  // A run in flight is cancelled through this agent object, checkpointed yet or not.
-  const paid = { amount: 1, status: "paid" };
+  // A run in flight is cancelled through this agent object, checkpointed yet or not. The
+  // partial result is the last step's result so far.
+  const paid = { amount: 1 };
   test.each(
     stores().flatMap((store) => [
-      { ...store, step: "fetch", partial: {} },
-      { ...store, step: "receipt", partial: { invoice: paid } },
+      { ...store, step: "invoice", partial: undefined },
+      { ...store, step: "receipt", partial: paid },
     ]),
   )("cancel(runId) during the $step step on $name returns the stopped result", async ({ checkpoints, step, partial }) => {
     const running = deferred<CallContext>();
@@ -220,13 +221,14 @@ describe("cancellation", () => {
     };
     const support = await agent(files.tools, {
       checkpoints,
-      tools: { lookup_invoice: step === "fetch" ? slow : () => paid, make_receipt: step === "receipt" ? slow : () => "r" },
+      tools: { lookup_invoice: step === "invoice" ? slow : () => paid, make_receipt: step === "receipt" ? slow : () => "r" },
     });
-    const result = support.run({ invoice_id: "i" });
+    const result = support.run("i");
     const ctx = await running.promise;
     expect(ctx.step).toBe(step);
     const cancelled = await support.cancel(ctx.runId);
-    expect(cancelled).toMatchObject({ runId: ctx.runId, status: "stopped", partial, meta: { stoppedBy: "cancelled" } });
+    expect(cancelled).toMatchObject({ runId: ctx.runId, status: "stopped", meta: { stoppedBy: "cancelled" } });
+    expect(cancelled?.partial).toEqual(partial);
     expect(await result).toEqual(cancelled);
     expect(await support.get(ctx.runId)).toEqual(cancelled);
   });
@@ -242,12 +244,12 @@ describe("waiting for a run in flight", () => {
         lookup_invoice: async (_input: unknown, ctx: CallContext) => {
           running.resolve(ctx);
           await gate.promise;
-          return { amount: 2, status: "paid" };
+          return { amount: 2 };
         },
         make_receipt: () => "r",
       },
     });
-    const result = support.run({ invoice_id: "i" });
+    const result = support.run("i");
     const { runId } = await running.promise;
     let settled = false;
     const waiting = support.wait(runId).finally(() => (settled = true));
@@ -255,7 +257,7 @@ describe("waiting for a run in flight", () => {
     expect(settled).toBe(false);
     gate.resolve();
     const done = await waiting;
-    expect(done).toMatchObject({ runId, status: "completed", output: { invoice: { amount: 2, status: "paid" }, receipt: "r" } });
+    expect(done).toMatchObject({ runId, status: "completed", output: { invoice: { amount: 2 }, receipt: "r" } });
     expect(done).toEqual(await result);
   });
 });
@@ -263,26 +265,29 @@ describe("waiting for a run in flight", () => {
 describe("streaming", () => {
   test("events arrive in order and end with run_ended", async () => {
     const support = await agent(files.tools, {
-      tools: { lookup_invoice: () => ({ amount: 40, status: "paid" }), make_receipt: () => "r" },
+      tools: { lookup_invoice: () => ({ amount: 40 }), make_receipt: () => "r" },
     });
-    const stream = support.stream({ invoice_id: "inv-9" });
+    const stream = support.stream("inv-9");
     const events: RunEvent[] = [];
     for await (const ev of stream) events.push(ev);
-    const step = ["step_started", "tool_called", "state_updated", "step_ended"];
-    expect(events.map((e) => e.type)).toEqual(["run_started", ...step, ...step, "run_ended"]);
+    const tool = ["step_started", "tool_called", "state_updated", "step_ended"];
+    expect(events.map((e) => e.type)).toEqual(["run_started", ...tool, ...tool, "step_started", "step_ended", "run_ended"]);
     expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i));
     expect(new Set(events.map((e) => e.runId))).toEqual(new Set([stream.runId]));
     expect(events.every((e) => e.v === 1)).toBe(true);
     expect(events[0]).toMatchObject({ type: "run_started", agent: "invoices" });
+    expect(events[1]).toMatchObject({ type: "step_started", step: "invoice" });
+    expect(events[1]).not.toHaveProperty("branch");
     expect(events[2]).toMatchObject({
       type: "tool_called",
-      step: "fetch",
+      step: "invoice",
       tool: "lookup_invoice",
+      callId: expect.any(String),
       input: { invoice_id: "inv-9" },
-      output: { amount: 40, status: "paid" },
+      output: { amount: 40 },
     });
-    expect(events[3]).toMatchObject({ type: "state_updated", field: "invoice", value: { amount: 40, status: "paid" } });
-    expect(events[4]).toMatchObject({ type: "step_ended", step: "fetch", durationMs: expect.any(Number) });
+    expect(events[3]).toMatchObject({ type: "state_updated", field: "invoice", value: { amount: 40 } });
+    expect(events[4]).toMatchObject({ type: "step_ended", step: "invoice", durationMs: expect.any(Number) });
     const last = events.at(-1)!;
     expect(last.type === "run_ended" && last.result.status).toBe("completed");
     expect(await stream.result()).toEqual(last.type === "run_ended" && last.result);
@@ -291,11 +296,12 @@ describe("streaming", () => {
   test("ask_pending is streamed and streamResume finishes the run", async () => {
     const support = await agent(files.refund);
     const events: RunEvent[] = [];
-    const stream = support.stream({ order_id: "o7", amount: 5 });
+    const stream = support.stream("o7", { context: { amount: 5 } });
     for await (const ev of stream) events.push(ev);
+    expect(events.map((e) => e.type)).toEqual(["run_started", "step_started", "ask_pending", "run_ended"]);
     const pending = events.find((e) => e.type === "ask_pending");
-    expect(pending?.type === "ask_pending" && pending.request.key).toBe("review.on.ask");
-    const resumed = support.streamResume(stream.runId, { "review.on.ask": "Approve" });
+    expect(pending?.type === "ask_pending" && pending.request).toMatchObject({ key: "review", to: "user", kind: { type: "ask" } });
+    const resumed = support.streamResume(stream.runId, { review: "approve" });
     const types: string[] = [];
     for await (const ev of resumed) types.push(ev.type);
     expect(types.at(-1)).toBe("run_ended");
@@ -304,7 +310,7 @@ describe("streaming", () => {
 
   test("a stream that cannot start throws when iterated", async () => {
     const support = await agent(files.refund);
-    const s = support.streamResume(UNKNOWN_RUN, { "review.on.ask": "Approve" });
+    const s = support.streamResume(UNKNOWN_RUN, { review: "approve" });
     await expect(s.next()).rejects.toMatchObject({ code: "UnknownRun" });
   });
 });
@@ -313,37 +319,37 @@ describe("checkpoints, get and wait", () => {
   test("a sqlite run resumes in a second agent object", async () => {
     const uri = `sqlite://${path.join(tempDir(), "runs.db")}`;
     const first = await agent(files.refund, { checkpoints: uri });
-    const r = await first.run({ order_id: "o9", amount: 12 });
+    const r = await first.run("o9", { context: { amount: 12 } });
     expect(r.status).toBe("paused");
 
     const second = await agent(files.refund, { checkpoints: uri });
     expect((await second.get(r.runId))?.status).toBe("paused");
-    const r2 = await second.resume(r.runId, { "review.on.ask": { Partial: { amount: 6 } } });
+    const r2 = await second.resume(r.runId, { review: { partial: { amount: 6 } } });
     expect(r2.status).toBe("completed");
 
     // A third object, never sealed (no run, no check), can still collect the result.
     const third = await agent(files.refund, { checkpoints: uri });
     expect(third.sealed).toBe(false);
-    expect((await third.wait(r.runId, { timeoutMs: 1_000 }))?.output).toEqual({ status: "partial", refunded: 6 });
+    expect((await third.wait(r.runId, { timeout: 1 }))?.output).toEqual({ status: "partial", refunded: 6 });
     expect((await first.get(r.runId))?.status).toBe("completed");
   });
 
   test("wait returns the paused result at its timeout, then the terminal one", async () => {
     const support = await agent(files.refund, { pollIntervalMs: 20 });
-    const paused = await support.run({ order_id: "o10", amount: 3 });
+    const paused = await support.run("o10", { context: { amount: 3 } });
     const started = Date.now();
-    expect((await support.wait(paused.runId, { timeoutMs: 100 }))?.status).toBe("paused");
+    expect((await support.wait(paused.runId, { timeout: 0.1 }))?.status).toBe("paused");
     expect(Date.now() - started).toBeGreaterThanOrEqual(90);
     const waiting = support.wait(paused.runId);
     await sleep(30);
-    const done = await support.resume(paused.runId, { "review.on.ask": "Approve" });
+    const done = await support.resume(paused.runId, { review: "approve" });
     expect(await waiting).toEqual(done);
     expect(await support.get(done.runId)).toEqual(done);
   });
 
   test.each<{ name: string; call: (a: Agent, runId: string) => Promise<RunResult | null> }>([
     { name: "get", call: (a, id) => a.get(id) },
-    { name: "wait", call: (a, id) => a.wait(id, { timeoutMs: 50 }) },
+    { name: "wait", call: (a, id) => a.wait(id, { timeout: 0.05 }) },
   ])("$name of an unknown run is null", async ({ call }) => {
     const support = await agent(files.refund);
     expect(await call(support, UNKNOWN_RUN)).toBeNull();

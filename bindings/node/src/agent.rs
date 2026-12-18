@@ -5,14 +5,17 @@
 //! (load and configuration errors surface in `agent(...)`; `get`, `wait` and `cancel`
 //! work without any registration). `seal` builds the agent again with the registered
 //! names and checks them; runs, streams and resumes need a sealed agent.
+//!
+//! A run takes `{"input": <text>, "context": {...}}` (JSON): `$input` and `$context`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agenz::model::channel_kind;
 use agenz::ports::{Registry, ToolSignature};
-use agenz::{Agent, AgentBuilder, CancellationToken, Checkpoints, RunId, RunOptions};
+use agenz::{Agent, AgentBuilder, CancellationToken, Checkpoints, RunId, RunInput, RunOptions};
 use napi_derive::napi;
 use serde_json::{Map, Value, json};
 
@@ -162,12 +165,45 @@ fn strings(v: &Value, key: &str) -> napi::Result<Vec<String>> {
     }
 }
 
+/// `registry.tools`: `[{name, description?, inputSchema?}]`.
+fn tool_signatures(v: &Value) -> napi::Result<Vec<ToolSignature>> {
+    let bad = |m: String| errors::internal(format!("registry.tools: {m}"));
+    let items = match v.get("tools") {
+        None | Some(Value::Null) => return Ok(vec![]),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err(bad("must be a list".into())),
+    };
+    items
+        .iter()
+        .map(|t| {
+            let name =
+                t.get("name").and_then(Value::as_str).ok_or_else(|| bad("an entry has no string `name`".into()))?;
+            let description = match t.get("description") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(_) => return Err(bad(format!("`{name}`: `description` must be a string"))),
+            };
+            let input_schema = match t.get("inputSchema") {
+                None | Some(Value::Null) => None,
+                Some(s @ Value::Object(_)) => Some(s.clone()),
+                Some(_) => return Err(bad(format!("`{name}`: `inputSchema` must be an object"))),
+            };
+            Ok(ToolSignature { name: name.to_string(), params: None, description, input_schema })
+        })
+        .collect()
+}
+
 fn run_id(s: &str) -> napi::Result<RunId> {
     RunId::parse(s).map_err(|m| errors::raise("InvalidRunId", m, Map::new()))
 }
 
 fn parse_value(json: &str, what: &str) -> napi::Result<Value> {
     serde_json::from_str(json).map_err(|e| errors::invalid_input(format!("{what} is not JSON: {e}")))
+}
+
+/// `{"input": <text>, "context": {...}}`: what a run starts with.
+fn parse_input(json: &str) -> napi::Result<RunInput> {
+    serde_json::from_str(json).map_err(|e| errors::invalid_input(format!("invalid run input: {e}")))
 }
 
 fn parse_answers(json: &str) -> napi::Result<Map<String, Value>> {
@@ -202,31 +238,41 @@ impl NativeAgent {
         Ok(NativeAgent { inner: Arc::new(inner) })
     }
 
-    /// The program's name, version, requirements and load warnings (JSON). The
-    /// requirements are `{tools, handlers, humans, adapters}`: `humans` are the people
-    /// declared under `humans:`, in file order, whom JavaScript may answer for.
+    /// The program's name, version, description, requirements, people and load
+    /// warnings (JSON). The requirements are `{tools, handlers, people, gateways}`: tools
+    /// declared `{}`, `run:` handlers, people declared `{}` and `type: custom` gateways.
+    /// `people` is everyone the agent may ask, in file order (`user` without an `ask:`
+    /// block): the names JavaScript may answer for.
     #[napi]
     pub fn info(&self) -> napi::Result<String> {
         let a = &self.inner.probe;
         let p = a.program();
         let r = &p.requirements;
-        let humans: Vec<&String> = p.humans.keys().collect();
+        let people: Vec<&String> = p.people.keys().collect();
         to_json(&json!({
             "name": p.name,
             "version": p.version,
             "description": p.description,
-            "requirements": { "tools": r.tools, "handlers": r.handlers, "humans": humans, "adapters": r.adapters },
+            "requirements": { "tools": r.tools, "handlers": r.handlers, "people": r.people, "gateways": r.adapters },
+            "people": people,
             "warnings": a.warnings(),
         }))
     }
 
-    /// The people declared with a channel, as a channel plugin sees them (JSON list of
+    /// The people reached through a channel a plugin may serve (`http`, or any kind
+    /// besides `{}`, `pause` and `cli`), as a plugin sees them (JSON list of
     /// `{name, channel, config}`, config with `$env` resolved), in file order. The
     /// wrapper runs the plugins' `check` on them before sealing.
     #[napi]
-    pub fn people(&self) -> napi::Result<String> {
+    pub fn channel_people(&self) -> napi::Result<String> {
         let p = self.inner.probe.program();
-        let people: Vec<Value> = p.humans.values().filter(|h| h.channel.is_some()).map(|h| h.plugin_view()).collect();
+        let built_in = [channel_kind::APP, channel_kind::PAUSE, channel_kind::CLI];
+        let people: Vec<Value> = p
+            .people
+            .values()
+            .filter(|person| !built_in.contains(&person.channel.kind.as_str()))
+            .map(|person| person.plugin_view())
+            .collect();
         to_json(&people)
     }
 
@@ -235,10 +281,11 @@ impl NativeAgent {
         self.inner.sealed().is_some()
     }
 
-    /// Build the agent with the names registered in JavaScript and check them.
-    /// `registryJson` is `{tools, handlers, humans, adapters}` (lists of names), plus
-    /// `channels`: `[{kind, rejected: {person: message}}]`, the channel kinds plugins
-    /// serve and what their `check` rejected (see `channel`).
+    /// Build the agent with the callbacks registered in JavaScript and check them.
+    /// `registryJson` is `{tools, handlers, people, gateways}`: `tools` a list of
+    /// `{name, description?, inputSchema?}`, the others lists of names; plus `channels`:
+    /// `[{kind, rejected: {person: message}}]`, the channel kinds plugins serve and what
+    /// their `check` rejected (see `channel`).
     #[napi(async_runtime)]
     pub fn seal(&self, registry_json: String) -> napi::Result<()> {
         if self.sealed() {
@@ -246,19 +293,20 @@ impl NativeAgent {
         }
         let v = parse_value(&registry_json, "registry")?;
         let registry = Registry {
-            tools: strings(&v, "tools")?.into_iter().map(|name| ToolSignature { name, params: None }).collect(),
+            tools: tool_signatures(&v)?,
             handlers: strings(&v, "handlers")?,
-            humans: strings(&v, "humans")?,
-            adapters: strings(&v, "adapters")?,
+            people: strings(&v, "people")?,
+            adapters: strings(&v, "gateways")?,
         };
-        // The facade's registration check also reports handlers for people the agent
-        // does not declare under `humans:` (`unknown_humans`), and people whose channel
-        // kind has no plugin and no handler here (`missing_channels`).
+        // The facade's registration check also reports people declared `{}` with no
+        // handler (`missing_people`), handlers for people the agent's `ask:` block does
+        // not declare (`unknown_people`), and people whose channel kind has no plugin and
+        // no handler here (`missing_channels`).
         let specs = parse_specs(&v)?;
         let host = Arc::new(JsHost { bridge: self.inner.bridge.clone(), registry });
         let mut builder = self.inner.source.builder().host(host);
-        // The facade asks these people through the plugins (after any ask handler for
-        // them), reports their check failures, and no longer counts them as missing.
+        // The facade asks these people through the plugins (after any person handler
+        // for them), reports their check failures, and no longer counts them as missing.
         for spec in specs {
             builder = builder.channel(Arc::new(NodeChannel::new(spec, self.inner.bridge.clone())));
         }
@@ -270,11 +318,12 @@ impl NativeAgent {
         Ok(())
     }
 
-    /// Run with `inputJson`; `token` cancels the run. Resolves with the RunResult JSON.
+    /// Run with `inputJson` (`{input, context}`); `token` cancels the run. Resolves
+    /// with the RunResult JSON.
     #[napi]
     pub async fn run(&self, input_json: String, token: &CancelToken) -> napi::Result<String> {
         let agent = self.inner.runnable()?;
-        let input = parse_value(&input_json, "input")?;
+        let input = parse_input(&input_json)?;
         let opts = RunOptions { cancel: Some(token.inner.clone()), ..Default::default() };
         let r = agent.run_with(input, opts).await.map_err(agent_error)?;
         to_json(&r)
@@ -284,10 +333,9 @@ impl NativeAgent {
     #[napi(async_runtime)]
     pub fn stream(&self, input_json: String, token: &CancelToken) -> napi::Result<NativeRunStream> {
         let agent = self.inner.runnable()?;
-        let input = parse_value(&input_json, "input")?;
+        let input = parse_input(&input_json)?;
         let opts = RunOptions { cancel: Some(token.inner.clone()), ..Default::default() };
-        let s = agent.stream_with(input, opts).map_err(agent_error)?;
-        Ok(NativeRunStream::new(s))
+        Ok(NativeRunStream::new(agent.stream_with(input, opts)))
     }
 
     /// Answer pending asks and continue a paused run.
@@ -355,9 +403,11 @@ impl NativeAgent {
 
 #[cfg(test)]
 mod tests {
+    use agenz::ports::ToolSignature;
     use rstest::rstest;
+    use serde_json::{Value, json};
 
-    use super::Config;
+    use super::{Config, parse_input, tool_signatures};
 
     #[rstest]
     #[case::empty("{}", None, false, None)]
@@ -388,5 +438,57 @@ mod tests {
     fn invalid_options_are_config_errors(#[case] json: &str) {
         let Err(e) = Config::parse(json) else { panic!("accepted {json}") };
         assert!(e.reason.contains(r#""code":"Config""#), "{}", e.reason);
+    }
+
+    fn sig(name: &str, description: Option<&str>, schema: Option<Value>) -> ToolSignature {
+        ToolSignature {
+            name: name.into(),
+            params: None,
+            description: description.map(str::to_string),
+            input_schema: schema,
+        }
+    }
+
+    #[rstest]
+    #[case::absent(json!({}), vec![])]
+    #[case::null(json!({ "tools": null }), vec![])]
+    #[case::name_only(json!({ "tools": [{ "name": "send" }] }), vec![sig("send", None, None)])]
+    #[case::nulls(json!({ "tools": [{ "name": "send", "description": null, "inputSchema": null }] }), vec![sig("send", None, None)])]
+    #[case::described(
+        json!({ "tools": [{ "name": "send", "description": "Email", "inputSchema": { "type": "object" } }] }),
+        vec![sig("send", Some("Email"), Some(json!({ "type": "object" })))]
+    )]
+    fn tool_signatures_parse(#[case] registry: Value, #[case] want: Vec<ToolSignature>) {
+        assert_eq!(tool_signatures(&registry).unwrap_or_else(|e| panic!("{}", e.reason)), want);
+    }
+
+    #[rstest]
+    #[case::not_a_list(json!({ "tools": { "name": "send" } }), "must be a list")]
+    #[case::no_name(json!({ "tools": [{}] }), "no string `name`")]
+    #[case::description_not_a_string(json!({ "tools": [{ "name": "send", "description": 3 }] }), "`description` must be a string")]
+    #[case::schema_not_an_object(json!({ "tools": [{ "name": "send", "inputSchema": "x" }] }), "`inputSchema` must be an object")]
+    fn bad_tool_signatures_are_internal_errors(#[case] registry: Value, #[case] message: &str) {
+        let Err(e) = tool_signatures(&registry) else { panic!("accepted {registry}") };
+        assert!(e.reason.contains(r#""code":"Internal""#), "{}", e.reason);
+        assert!(e.reason.contains(message), "{}", e.reason);
+    }
+
+    #[rstest]
+    #[case::text(r#"{"input":"hi"}"#, "hi", json!({}))]
+    #[case::context(r#"{"input":"hi","context":{"customer_id":"c1"}}"#, "hi", json!({ "customer_id": "c1" }))]
+    fn run_inputs_parse(#[case] text: &str, #[case] input: &str, #[case] context: Value) {
+        let r = parse_input(text).unwrap_or_else(|e| panic!("{}", e.reason));
+        assert_eq!(r.input, input);
+        assert_eq!(Value::Object(r.context), context);
+    }
+
+    #[rstest]
+    #[case::not_json("{")]
+    #[case::input_not_text(r#"{"input":{"q":1}}"#)]
+    #[case::no_input(r#"{"context":{}}"#)]
+    #[case::context_not_an_object(r#"{"input":"hi","context":[1]}"#)]
+    fn bad_run_inputs_are_invalid_input(#[case] text: &str) {
+        let Err(e) = parse_input(text) else { panic!("accepted {text}") };
+        assert!(e.reason.contains(r#""code":"InvalidInput""#), "{}", e.reason);
     }
 }
