@@ -7,13 +7,13 @@ export type GraphNode = { id: string; kind: string; x: number; y: number };
 export type GraphEdge = { from: string; to: string; label?: string; dashed?: boolean; d: string; lx: number; ly: number };
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; width: number; height: number };
 
-export const NODE_W = 132; // room for a step's name beside its dot
-const NODE_H = 42;
 /** A step's dot: edges start and end on it. */
 export const DOT = 7;
-const ROW = 58;
-const GAP = 40;
-const SIDE = 76; // room for cycles on the left and long edges on the right
+const COL = 100; // between columns: room for a step's name and kind under its dot
+const LANE = 72; // between steps in one column
+const PAD_X = 52;
+const TOP = 48; // room above the steps for edges that skip columns
+const BOTTOM = 76; // room below for names, and for cycles and skipping edges
 
 type Step = Record<string, unknown> & { next?: unknown; max_runs?: number; on_max?: string };
 const ACTIONS = ["ask", "tool", "prompt", "run", "return"];
@@ -22,7 +22,8 @@ const targets = (t: unknown): string[] =>
 
 /**
  * The agent file drawn as its graph: a node per step and an `end` node, an edge per
- * `next:` target (by default the next step written), rows by distance from the first step.
+ * `next:` target (by default the next step written), left to right: columns by distance
+ * from the first step.
  */
 export function graphOf(yaml: string): Graph {
   const steps: Record<string, Step> = parse(yaml).steps;
@@ -34,7 +35,8 @@ export function graphOf(yaml: string): Graph {
     const s = steps[name];
     // A ready-made step's kind is its `type:` (`ask:` on it is a setting, not the action).
     const action = typeof s.type === "string" ? s.type : (ACTIONS.find((a) => a in s) ?? "route");
-    kinds[name] = action === "ask" || action === "tool" ? `${action} ${s[action]}` : action;
+    // Under the dot: who an ask asks, a tool's name, or the step's kind.
+    kinds[name] = action === "ask" ? `ask ${s.ask}` : action === "tool" ? String(s.tool) : action;
     const next = s.next ?? (action === "return" ? "end" : names[i + 1]);
     const cases: [string | undefined, unknown][] =
       next && typeof next === "object" && !Array.isArray(next) ? Object.entries(next) : [[undefined, next]];
@@ -47,44 +49,38 @@ export function graphOf(yaml: string): Graph {
     if (s.on_max) raw.push({ from: name, to: s.on_max === "fail" || s.on_max === "stop" ? "end" : s.on_max, label: `then ${s.on_max}`, dashed: true });
   });
 
-  // Rows: an edge back to an earlier step is a cycle and does not push its target down.
+  // Columns: an edge back to an earlier step is a cycle and does not push its target on.
   const back = (e: { from: string; to: string }) => names.indexOf(e.to) <= names.indexOf(e.from);
-  const row: Record<string, number> = { [names[0]]: 0 };
-  for (const n of names) for (const e of raw) if (e.from === n && !back(e)) row[e.to] = Math.max(row[e.to] ?? 0, (row[n] ?? 0) + 1);
+  const col: Record<string, number> = { [names[0]]: 0 };
+  for (const n of names) for (const e of raw) if (e.from === n && !back(e)) col[e.to] = Math.max(col[e.to] ?? 0, (col[n] ?? 0) + 1);
 
-  const rows = Object.groupBy(names, (n) => row[n] ?? 0);
-  const widest = Math.max(...Object.values(rows).map((r) => r!.length));
-  const width = widest * NODE_W + (widest - 1) * GAP + 2 * SIDE;
-  const centre = width / 2;
-  const nodes: GraphNode[] = Object.entries(rows).flatMap(([r, ns]) =>
-    ns!.map((id, j) => ({
-      id,
-      kind: kinds[id],
-      x: centre + (j - (ns!.length - 1) / 2) * (NODE_W + GAP),
-      y: 24 + NODE_H / 2 + Number(r) * ROW,
-    })),
+  const cols = Object.groupBy(names, (n) => col[n] ?? 0);
+  const widest = Math.max(...Object.values(cols).map((c) => c!.length));
+  const span = (widest - 1) * LANE;
+  const middle = TOP + span / 2;
+  const nodes: GraphNode[] = Object.entries(cols).flatMap(([c, ns]) =>
+    ns!.map((id, j) => ({ id, kind: kinds[id], x: PAD_X + Number(c) * COL, y: middle + (j - (ns!.length - 1) / 2) * LANE })),
   );
   const at = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  const [above, below] = [TOP - 26, TOP + span + 52];
 
   const edges = raw.map((e) => {
     const [a, b] = [at[e.from], at[e.to]];
     if (back(e)) {
-      // A cycle: out of the left side, up, and into the left side of the earlier step.
-      const [x1, x2] = [a.x - DOT, b.x - DOT];
-      const bx = Math.min(x1, x2) - SIDE / 2 - 8;
-      return { ...e, d: `M${x1},${a.y} C${bx},${a.y} ${bx},${b.y} ${x2},${b.y}`, lx: bx + 4, ly: (a.y + b.y) / 2 };
+      // A cycle: out of the bottom, under the steps between, into the bottom of the earlier step.
+      const low = below + 8;
+      return { ...e, d: `M${a.x},${a.y + DOT} C${a.x},${low} ${b.x},${low} ${b.x},${b.y + DOT + 2}`, lx: (a.x + b.x) / 2, ly: low - 6 };
     }
-    const [y1, y2] = [a.y + DOT, b.y - DOT - 2];
-    if (b.y - a.y > ROW) {
-      // Skips a row: bow out to the side, past the steps in between.
-      const side = a.x < centre ? -1 : 1;
-      const bx = centre + side * (NODE_W / 2 + SIDE / 2 + 12);
-      const my = (y1 + y2) / 2;
-      return { ...e, d: `M${a.x},${y1} C${a.x},${y1 + 40} ${bx},${y1 + 20} ${bx},${my} S${b.x},${y2 - 40} ${b.x},${y2}`, lx: bx, ly: my };
+    const [x1, x2] = [a.x + DOT, b.x - DOT - 2];
+    if (b.x - a.x > COL) {
+      // Skips a column: bow above or below the steps in between, on the side of its target.
+      const by = b.y > middle || (b.y === middle && a.y > middle) ? below : above;
+      const mx = (x1 + x2) / 2;
+      return { ...e, d: `M${x1},${a.y} C${x1 + 40},${a.y} ${x1 + 30},${by} ${mx},${by} S${x2 - 40},${b.y} ${x2},${b.y}`, lx: mx, ly: by };
     }
-    const my = (y1 + y2) / 2;
-    return { ...e, d: `M${a.x},${y1} C${a.x},${my} ${b.x},${my} ${b.x},${y2}`, lx: (a.x + b.x) / 2, ly: my };
+    const mx = (x1 + x2) / 2;
+    return { ...e, d: `M${x1},${a.y} C${mx},${a.y} ${mx},${b.y} ${x2},${b.y}`, lx: mx, ly: (a.y + b.y) / 2 };
   });
 
-  return { nodes, edges, width, height: 48 + NODE_H + Math.max(...nodes.map((n) => row[n.id] ?? 0)) * ROW };
+  return { nodes, edges, width: 2 * PAD_X + Math.max(...nodes.map((n) => n.x - PAD_X)), height: TOP + span + BOTTOM };
 }

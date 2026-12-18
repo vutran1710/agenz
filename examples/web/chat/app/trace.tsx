@@ -69,8 +69,8 @@ function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }
           <g key={n.id} className={`node ${state} ${n.id === "end" ? "end" : ""}`} transform={`translate(${n.x},${n.y})`}>
             {(state === "active" || state === "waiting") && <circle r={DOT} className="pulse" />}
             <circle r={DOT} className="dot" />
-            <text x={DOT + 7} y={n.kind ? -5 : 0} dominantBaseline="middle" className="name">{n.id}</text>
-            {n.kind && <text x={DOT + 7} y={9} dominantBaseline="middle" className="kind">{n.kind}</text>}
+            <text y={DOT + 12} textAnchor="middle" dominantBaseline="middle" className="name">{n.id}</text>
+            {n.kind && <text y={DOT + 25} textAnchor="middle" dominantBaseline="middle" className="kind">{n.kind}</text>}
           </g>
         );
       })}
