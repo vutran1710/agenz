@@ -131,6 +131,10 @@ pub(crate) struct ReadyProgress {
     /// Extract: questions asked so far, per field.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub field_asks: IndexMap<String, u32>,
+    /// The step's model call was mocked: an `extract` field answer is then the field's
+    /// value as given (the model never runs in a mocked test).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mocked: bool,
     /// With `language:`: `{"question", "labels"}` in that language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translated: Option<Value>,

@@ -1,0 +1,18 @@
+# type: extract fills a record type from the input. A required field the text does
+# not give is asked for, "What is the <field in words>?"; an optional one stays empty.
+name: refund-request
+model: anthropic/claude-haiku-5-5
+
+types:
+  RefundRequest: { order_id: text, amount: number, reason: text? }
+
+ask:
+  customer: pause
+
+steps:
+  request:
+    type: extract
+    returns: RefundRequest
+    ask: customer
+  done:
+    return: $request

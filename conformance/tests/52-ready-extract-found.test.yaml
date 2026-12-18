@@ -1,0 +1,9 @@
+agent: ../agents/52-ready-extract.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Please refund 20 dollars for order A-1, it came broken.
+mock:
+  steps:
+    request: { order_id: A-1, amount: 20, reason: it came broken }
+expect:
+  status: completed
+  output: { order_id: A-1, amount: 20, reason: it came broken }

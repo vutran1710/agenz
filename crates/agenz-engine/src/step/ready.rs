@@ -3,13 +3,16 @@
 //! a resumed step repeats no model call. One model call is one mock lookup.
 
 use agenz_model::ready::{
-    CLASSIFY_QUESTION, GUARD_KINDS, GUARD_TYPE, MAX_ASKS, TRANSLATE_PROMPT, length_words, system_prompt, words,
+    CLASSIFY_QUESTION, EXTRACT_FIELD_PROMPT, GUARD_KINDS, GUARD_TYPE, MAX_ASKS, TRANSLATE_PROMPT, field_question,
+    length_words, system_prompt, words,
 };
+use agenz_model::schema::{SchemaMode, schema_for};
 use agenz_model::{
-    AskDecl, AskKind, ChatRequest, ErrorKind, EvalError, Length, Message, Ready, ReadyAction, ReadyKind,
-    ResponseFormat, RunError, Ty, ValueExpr,
+    AskDecl, AskId, AskKind, ChatRequest, ErrorKind, EvalError, Length, Message, Ready, ReadyAction, ReadyKind,
+    RecordTy, ResponseFormat, RunError, Ty, ValueExpr,
 };
 use indexmap::IndexMap;
+use serde_json::Map;
 use serde_json::{Value, json};
 
 use super::{StepRun, ask_result};
@@ -69,7 +72,10 @@ impl StepRun {
             Ready::Guard => self.ready_guard(ra, &text(&value)).await.map(Some),
             Ready::Reply { using } => self.ready_reply(ra, using, &text(&value), locals).await.map(Some),
             Ready::Summarize { length } => self.ready_summarize(ra, *length, &text(&value)).await.map(Some),
-            Ready::Extract { .. } => Err(RunError::new(ErrorKind::Internal, "extract steps run from Task 6 on")),
+            Ready::Extract { returns, asks, language } => {
+                let e = Extract { returns, asks, language: language.as_deref() };
+                self.ready_extract(ra, &e, &text(&value), locals).await
+            }
         }
     }
 
@@ -104,6 +110,7 @@ impl StepRun {
         let call = rp.calls;
         rp.calls += 1;
         if let Some(m) = self.mock()? {
+            rp.mocked = true;
             if let Some(d) = m.delay {
                 tokio::time::sleep(d).await;
             }
@@ -252,6 +259,164 @@ impl StepRun {
     }
 
     // ---------------------------------------------------------------------------------
+    // extract
+
+    fn record_of(&self, name: &str) -> Result<RecordTy, RunError> {
+        self.p()
+            .types
+            .record(name)
+            .cloned()
+            .ok_or_else(|| RunError::new(ErrorKind::Internal, format!("`{name}` is not a record type")))
+    }
+
+    /// `name: type` for each field, as the model reads them.
+    fn field_line(name: &str, ty: &Ty) -> String {
+        match ty {
+            Ty::Optional(t) => format!("{name}: {t} (optional)"),
+            t => format!("{name}: {t}"),
+        }
+    }
+
+    /// A schema that accepts the type or null.
+    fn nullable(&self, ty: &Ty) -> Value {
+        json!({ "anyOf": [schema_for(&self.p().types, ty.strip_optional(), SchemaMode::Standard), { "type": "null" }] })
+    }
+
+    /// The model's first reading of the text: every field, null when not stated.
+    async fn read_record(
+        &self,
+        ra: &ReadyAction,
+        rp: &mut ReadyProgress,
+        rec: &RecordTy,
+        value: &str,
+    ) -> Result<Map<String, Value>, RunError> {
+        let fields: Vec<String> = rec.fields.iter().map(|(f, t)| Self::field_line(f, t)).collect();
+        let user = format!("Fields:\n{}\n\n{value}", fields.join("\n"));
+        let props: Map<String, Value> = rec.fields.iter().map(|(f, t)| (f.clone(), self.nullable(t))).collect();
+        let schema = json!({
+            "type": "object",
+            "properties": props,
+            "required": rec.fields.keys().collect::<Vec<_>>(),
+            "additionalProperties": false
+        });
+        let system = system_prompt(ReadyKind::Extract).to_string();
+        let v = match self.ready_call(ra, rp, system, user, Some(format("extraction", schema)), false).await? {
+            Called::Mocked(v, _) => v,
+            Called::Live(t) => Self::json_reply(&t, "the extraction")?,
+        };
+        let Value::Object(mut o) = v else {
+            return Err(invalid(format!(
+                "the extraction must be a record, found {}",
+                agenz_model::json::kind_name(&v)
+            )));
+        };
+        for f in rec.fields.keys() {
+            o.entry(f.clone()).or_insert(Value::Null);
+        }
+        Ok(o)
+    }
+
+    /// A person's answer for one field, as the field's value: as given in a mocked test
+    /// (JSON read leniently unless the field is text), else read by the model.
+    /// `None` when it doesn't fit the field.
+    async fn field_answer(
+        &self,
+        ra: &ReadyAction,
+        rp: &mut ReadyProgress,
+        field: &str,
+        ty: &Ty,
+        answer: &str,
+    ) -> Result<Option<Value>, RunError> {
+        let v = if rp.mocked {
+            match ty.strip_optional() {
+                Ty::String => Value::String(answer.to_string()),
+                _ => llm::parse_json(answer).unwrap_or_else(|_| Value::String(answer.to_string())),
+            }
+        } else {
+            let user = format!("Field: {}\n\n{answer}", Self::field_line(field, ty));
+            let schema = json!({
+                "type": "object",
+                "properties": { "value": self.nullable(ty) },
+                "required": ["value"],
+                "additionalProperties": false
+            });
+            let called =
+                self.ready_call(ra, rp, EXTRACT_FIELD_PROMPT.to_string(), user, Some(format("field", schema)), false);
+            match called.await? {
+                Called::Live(t) => Self::json_reply(&t, "the field's value")?.get("value").cloned().unwrap_or_default(),
+                Called::Mocked(v, _) => v,
+            }
+        };
+        if v.is_null() {
+            return Ok(None);
+        }
+        Ok(self.p().types.conform(ty.strip_optional(), v).ok())
+    }
+
+    async fn ready_extract(
+        &self,
+        ra: &ReadyAction,
+        e: &Extract<'_>,
+        value: &str,
+        locals: &IndexMap<String, Value>,
+    ) -> Result<Option<Value>, RunError> {
+        let rec = self.record_of(e.returns)?;
+        let mut rp = self.ready_progress();
+        let mut out = match rp.record.clone() {
+            Some(Value::Object(o)) => o,
+            _ => {
+                let o = self.read_record(ra, &mut rp, &rec, value).await?;
+                rp.record = Some(Value::Object(o.clone()));
+                self.keep(&rp);
+                o
+            }
+        };
+        for (field, ty) in &rec.fields {
+            if matches!(ty, Ty::Optional(_)) || !out.get(field).is_none_or(Value::is_null) {
+                continue;
+            }
+            let Some(decl) = e.asks.get(field).map(|a| self.decl(a)).transpose()? else {
+                return Err(invalid(format!(
+                    "the text does not give `{field}`, a required field of {}, and the step asks nobody (`ask:`)",
+                    e.returns
+                )));
+            };
+            loop {
+                let n = rp.field_asks.get(field).copied().unwrap_or(0);
+                if n >= MAX_ASKS {
+                    return Err(invalid(format!("no valid `{field}` after {MAX_ASKS} answers")));
+                }
+                if let Some(lang) = e.language
+                    && rp.translated.is_none()
+                {
+                    self.translate(ra, &mut rp, lang, &field_question(field), vec![]).await;
+                }
+                let base = format!("{}.{field}", self.step.id);
+                let key = if n == 0 { base } else { format!("{base}.{}", n + 1) };
+                self.keep(&rp);
+                let Some(got) = self.ask(decl, &key, AskKind::Ask, locals).await? else { return Ok(None) };
+                let answer = text(&ask_result(decl, got));
+                let v = self.field_answer(ra, &mut rp, field, ty, &answer).await?;
+                rp.field_asks.insert(field.clone(), n + 1);
+                // A translated question is for one field only.
+                rp.translated = None;
+                if let Some(v) = v {
+                    out.insert(field.clone(), v);
+                    rp.record = Some(Value::Object(out.clone()));
+                    self.keep(&rp);
+                    break;
+                }
+                self.keep(&rp);
+            }
+        }
+        self.p()
+            .types
+            .conform(&Ty::Named(e.returns.to_string()), Value::Object(out))
+            .map(Some)
+            .map_err(|err| invalid(format!("the extracted {}: {err}", e.returns)))
+    }
+
+    // ---------------------------------------------------------------------------------
     // guard, reply, summarize
 
     async fn ready_guard(&self, ra: &ReadyAction, value: &str) -> Result<Value, RunError> {
@@ -318,6 +483,13 @@ impl StepRun {
             }
         }
     }
+}
+
+/// An extract step's settings, borrowed from its action.
+struct Extract<'a> {
+    returns: &'a str,
+    asks: &'a IndexMap<String, AskId>,
+    language: Option<&'a str>,
 }
 
 /// A classify step's settings, borrowed from its action.

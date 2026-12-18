@@ -1,0 +1,16 @@
+# order_id is missing: the customer is asked, and the answer fills it.
+agent: ../agents/52-ready-extract.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Please refund 20 dollars.
+mock:
+  steps:
+    request: { amount: 20 }
+expect:
+  status: paused
+  pending: [request.order_id]
+then:
+  - people:
+      request.order_id: A-1
+    expect:
+      status: completed
+      output: { order_id: A-1, amount: 20, reason: null }

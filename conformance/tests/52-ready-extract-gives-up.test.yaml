@@ -1,0 +1,13 @@
+# Two answers that do not fit the field: the step fails.
+agent: ../agents/52-ready-extract.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Refund order A-1.
+mock:
+  steps:
+    request: { order_id: A-1 }
+  people:
+    request.amount: lots
+    request.amount.2: plenty
+expect:
+  status: failed
+  error: { kind: invalid_output, step: request }

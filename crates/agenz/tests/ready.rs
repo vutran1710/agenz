@@ -347,3 +347,113 @@ async fn resume_does_not_repeat_the_model() {
     assert_eq!(r.output, Some(json!("damaged")));
     assert_eq!(t.calls("topic"), 2);
 }
+
+/// `ASK` is the extract step's `ask:` line (or nothing).
+const EXTRACT: &str = r#"
+types:
+  Ref: { order_id: text, amount: number, email: text? }
+  Nested: { order: Ref }
+steps:
+  s:
+    type: extract
+    returns: Ref
+ASK
+  done:
+    return: $s
+"#;
+
+fn extract(ask: &str) -> String {
+    EXTRACT.replace("ASK\n", &if ask.is_empty() { String::new() } else { format!("    {ask}\n") })
+}
+
+/// extract: what the text states fills the record; an optional field it doesn't stays
+/// empty; a missing required field is asked for (free text), and its answer is the
+/// field's value in a mocked test; two failed asks, or none to ask, fail the step.
+#[rstest]
+#[case::all_fields_found(
+    "ask: customer",
+    "steps: {s: {order_id: A-1, amount: 10, email: a@b.c}}",
+    &[],
+    Ok(json!({"order_id": "A-1", "amount": 10, "email": "a@b.c"}))
+)]
+#[case::optional_field_missing_stays_empty(
+    "ask: customer",
+    "steps: {s: {order_id: A-1, amount: 10}}",
+    &[],
+    Ok(json!({"order_id": "A-1", "amount": 10, "email": null}))
+)]
+#[case::required_field_missing_asks_for_it(
+    "ask: customer",
+    "steps: {s: {amount: 10}}",
+    &[json!({"s.order_id": "A-1"})],
+    Ok(json!({"order_id": "A-1", "amount": 10, "email": null}))
+)]
+#[case::number_field_answer_is_parsed(
+    "ask: customer",
+    "steps: {s: {order_id: A-1}}",
+    &[json!({"s.amount": "12.5"})],
+    Ok(json!({"order_id": "A-1", "amount": 12.5, "email": null}))
+)]
+#[case::required_field_missing_twice_fails(
+    "ask: customer",
+    "steps: {s: {order_id: A-1}}",
+    &[json!({"s.amount": "lots"}), json!({"s.amount.2": "plenty"})],
+    Err("amount")
+)]
+#[case::required_field_missing_without_ask_fails("", "steps: {s: {amount: 10}}", &[], Err("order_id"))]
+#[tokio::test]
+async fn extract_runs(
+    #[case] ask: &str,
+    #[case] mocks: &str,
+    #[case] answers: &[Value],
+    #[case] want: Result<Value, &str>,
+) {
+    let t = Run::new(&extract(ask), mocks, &[]);
+    let mut r = t.run("Refund my order please", Value::Null).await;
+    for a in answers {
+        assert_eq!(r.status, RunStatus::Paused, "{r:?}");
+        let req = &r.pending[0];
+        let key = a.as_object().unwrap().keys().next().unwrap();
+        assert_eq!(&req.key, key);
+        let field = if key.contains("order_id") { "order id" } else { "amount" };
+        assert_eq!(req.question, format!("What is the {field}?\n\nRefund my order please"));
+        assert!(req.choices.is_empty() && !req.allow_other);
+        r = t.resume(&r, a).await;
+    }
+    match want {
+        Ok(v) => {
+            assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+            assert_eq!(r.output, Some(v));
+        }
+        Err(field) => {
+            assert_eq!(r.status, RunStatus::Failed, "{r:?}");
+            let e = r.error.expect("an error");
+            assert!(e.message.contains(field), "{e:?}");
+        }
+    }
+    assert_eq!(t.calls("s"), 1, "the model reads the text once");
+}
+
+/// Only top-level required fields are asked for: a required field missing inside a
+/// nested record fails the step, naming its path.
+#[tokio::test]
+async fn nested_required_field_fails_without_asking() {
+    let steps = extract("ask: customer").replace("returns: Ref", "returns: Nested");
+    let t = Run::new(&steps, "steps: {s: {order: {amount: 10}}}", &[]);
+    let r = t.run("hmm", Value::Null).await;
+    assert_eq!(r.status, RunStatus::Failed, "{r:?}");
+    assert!(r.error.unwrap().message.contains("order.order_id"));
+}
+
+/// The model reads the text once, whatever pauses happen after.
+#[tokio::test]
+async fn resume_does_not_repeat_the_extraction() {
+    let t = Run::new(&extract("ask: customer"), "steps: {s: {}}", &[]);
+    let r = t.run("hmm", Value::Null).await;
+    assert_eq!(r.pending[0].key, "s.order_id");
+    let r = t.resume(&r, &json!({"s.order_id": "A-1"})).await;
+    assert_eq!(r.pending[0].key, "s.amount");
+    let r = t.resume(&r, &json!({"s.amount": "3"})).await;
+    assert_eq!(r.output, Some(json!({"order_id": "A-1", "amount": 3, "email": null})));
+    assert_eq!(t.calls("s"), 1);
+}
