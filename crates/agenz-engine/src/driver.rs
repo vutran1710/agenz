@@ -542,11 +542,14 @@ impl Driver {
             t.progress = Some(o.progress.to_value());
             return Ok(());
         }
-        // The step is over: its answers are used up.
-        for k in &drop_keys {
-            self.cp.answers.shift_remove(k);
-            self.cp.ask_deadlines.shift_remove(k);
-        }
+        // The step is over: its answers are used up, every one keyed under it
+        // (`<step>`, `<step>.2`, `<step>.<field>`, `<step>.confirm.<n>`): a step that
+        // asked over several pauses may not have touched them all in its last run, and
+        // its next run (in a cycle) must ask afresh.
+        let prefix = format!("{}.", o.step);
+        let own = |k: &String| *k == o.step.as_str() || k.starts_with(&prefix);
+        self.cp.answers.retain(|k, _| !drop_keys.contains(k) && !own(k));
+        self.cp.ask_deadlines.retain(|k, _| !drop_keys.contains(k) && !own(k));
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
         let ended =
             Event::StepEnded { step: o.step.clone(), branch, duration_ms: o.started.elapsed().as_millis() as u64 };

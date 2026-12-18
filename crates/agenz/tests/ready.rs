@@ -307,6 +307,42 @@ async fn cycle_asks_again_on_the_next_run() {
     assert_eq!(t.calls("topic"), 2);
 }
 
+/// A step that asked more than once in one run asks afresh on its next run: none of
+/// the first run's answers (`topic`, `topic.2`, `s.order_id`, …) are reused.
+#[tokio::test]
+async fn cycle_after_two_asks_asks_again_from_the_start() {
+    let t = Run::new(CYCLE, "steps: {topic: again}\nconfidence: {topic: 0.3}", &[]);
+    let r = t.run("hmm", Value::Null).await;
+    let r = t.resume(&r, &json!({"topic": {"other": "not sure"}})).await;
+    assert_eq!(r.pending[0].key, "topic.2", "{r:?}");
+    let r = t.resume(&r, &json!({"topic.2": "again"})).await;
+    assert_eq!(r.status, RunStatus::Paused, "{r:?}");
+    assert_eq!(r.pending[0].key, "topic", "the second run asks from its first question");
+    assert_eq!(t.calls("topic"), 3, "the second run sorts the input once, not the old own words");
+}
+
+const EXTRACT_CYCLE: &str = r#"
+types:
+  Ref: { order_id: text, amount: number }
+steps:
+  s:
+    type: extract
+    returns: Ref
+    ask: customer
+    max_runs: 2
+    next: s
+"#;
+
+#[tokio::test]
+async fn extract_in_a_cycle_asks_every_field_again() {
+    let t = Run::new(EXTRACT_CYCLE, "steps: {s: {}}", &[]);
+    let r = t.run("hmm", Value::Null).await;
+    let r = t.resume(&r, &json!({"s.order_id": "A-1"})).await;
+    let r = t.resume(&r, &json!({"s.amount": "3"})).await;
+    assert_eq!(r.status, RunStatus::Paused, "{r:?}");
+    assert_eq!(r.pending[0].key, "s.order_id", "the second run asks for order_id again");
+}
+
 /// A `from:` that reads a missing value runs on empty text.
 #[rstest]
 #[case::confident("steps: {topic: billing}", RunStatus::Completed)]

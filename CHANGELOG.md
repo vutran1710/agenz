@@ -21,6 +21,12 @@ the Python package, the npm packages and the Rust crates share one version.
   characters (`InvalidName`).
 - **Breaking:** checkpoints from 0.1.x don't resume on 0.2.0.
 - `mock.confidence` takes a list, one value per model call.
+- In test files, a `pending:` item may be an object matched against the pending request
+  (`{ key: topic, question: { contains: … } }`), and a `live: true` test reads the
+  process environment (its own `env:` wins), so `OPENROUTER_API_KEY=… agenz test live/`
+  works.
+- A step that asked several times answers afresh on its next run in a cycle: answers are
+  used up when the step ends, whichever pause they came in.
 
 ## 0.1.1
 

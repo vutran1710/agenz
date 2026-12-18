@@ -229,7 +229,7 @@ steps:
 - Fields any step may have (`next`, `match`, `save`, `wait`, `max_runs`, `on_max`, `check`, `timeout`, `on_error`) work as on any step; a `classify` step has no `match:`, since its cases are its categories.
 ### Settings
 | Setting | Types | Meaning | Default |
-| `from:` | classify, extract, guard, summarize | The one value the step works on: a single `$` reference, no template. Non-text values reach the model as compact JSON; a missing one as empty text | `$input` |
+| `from:` | classify, extract, guard, summarize | The one value the step works on: a single `$` reference, no template. Non-text values reach the model as compact JSON; a missing one as empty text, except on `guard`, where a missing path fails the step | `$input` |
 | `using:` | reply | The facts the reply may use: a `$` reference or a list of them | none |
 | `ask:` | classify, extract | Who is asked when the step is stuck: a declared person | nobody: classify takes its last case, extract fails |
 | `language:` | classify, extract | The language of the question and choice labels a person sees: a code such as `vi`, `fr`, `pt-BR` | English |
@@ -251,10 +251,11 @@ steps:
 
 **`guard`** decides whether the value is safe to act on: prompt injection or attempts to change the agent's rules, abuse, and requests for someone else's private data.
 - Result: `safe`, or `{ unsafe: { kind: injection | abuse | private_data } }`, so `next:` has the cases `safe` and `unsafe`, and `$screen.unsafe.kind` says why. It never asks.
+- Empty text is `safe` without a model call. A model verdict that is neither `safe` nor `unsafe` with a known kind fails the step: nothing passes as safe by default.
 
-**`reply`** answers `$input`, using only the `using:` facts, briefly, in the language `$input` is written in. When the facts don't answer it, it says so rather than inventing. Result: text; tokens stream as `token` events. It never asks.
+**`reply`** answers `$input`, using only the `using:` facts, briefly, in the language `$input` is written in. The model gets the facts first and the message as one JSON string, so a message cannot pose as facts. When the facts don't answer it, it says so rather than inventing. Result: text; tokens stream as `token` events. It never asks.
 
-**`summarize`** shortens the value: `short` is one or two sentences, `medium` a paragraph, `long` a few paragraphs. Result: text. It never asks.
+**`summarize`** shortens the value: `short` is one or two sentences, `medium` a paragraph, `long` a few paragraphs. Result: text (empty text gives empty text, without a model call). It never asks.
 ### What the engine does
 - A ready-made step is one step: `step_started` and `step_ended` under its own name, counted once toward `max_steps`, its result saved under its name (or `save:`).
 - Asks use the ordinary machinery: the request names the step, `to:` is the `ask:` person and `kind` is `ask`. A classify step's first ask is keyed by the step name (`topic`), its second `topic.2`; an extract step's by `<step>.<field>`, then `<step>.<field>.2`.

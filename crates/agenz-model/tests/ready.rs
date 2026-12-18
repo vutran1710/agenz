@@ -47,7 +47,7 @@ fn kinds_round_trip() {
 )]
 #[case::reply(
     ready::system_prompt(ReadyKind::Reply),
-    "1181168467481f052d736ce987f4226c3daa5fceac83ef4b0162ceb2311d9fe1"
+    "858afac1963dca603f168703708b64e575b1ef97fd4cb677073e5d976eeae30b"
 )]
 #[case::summarize(
     ready::system_prompt(ReadyKind::Summarize),

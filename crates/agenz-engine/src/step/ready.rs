@@ -62,7 +62,12 @@ impl StepRun {
         ra: &ReadyAction,
         locals: &IndexMap<String, Value>,
     ) -> Result<Option<Value>, RunError> {
-        let value = self.ready_value(&ra.from, locals)?;
+        // A guard is a safety check: a `from:` naming a value that does not exist is an
+        // error, not empty text that would pass as safe.
+        let value = match ra.kind {
+            Ready::Guard => eval_value(&self.sh.inner.compiled, &ra.from, &self.scope(locals))?,
+            _ => self.ready_value(&ra.from, locals)?,
+        };
         match &ra.kind {
             Ready::Classify { categories, min_confidence, ask, language } => {
                 let decl = ask.as_ref().map(|a| self.decl(a)).transpose()?;
@@ -227,7 +232,8 @@ impl StepRun {
     }
 
     /// With `language:`, the fixed question and labels in that language, kept in the
-    /// step's progress. Mocked runs stay in English; a failed translation too.
+    /// step's progress. A step whose model calls are mocked stays in English; a failed
+    /// translation too.
     async fn translate(
         &self,
         ra: &ReadyAction,
@@ -236,7 +242,7 @@ impl StepRun {
         question: &str,
         labels: Vec<String>,
     ) {
-        if self.sh.inner.opts.mocks.is_some() {
+        if rp.mocked {
             return;
         }
         let user = format!("Language: {lang}\n\n{}", json!({ "question": question, "labels": labels }));
@@ -277,9 +283,13 @@ impl StepRun {
         }
     }
 
-    /// A schema that accepts the type or null.
-    fn nullable(&self, ty: &Ty) -> Value {
-        json!({ "anyOf": [schema_for(&self.p().types, ty.strip_optional(), SchemaMode::Standard), { "type": "null" }] })
+    /// A strict structured-output schema for a record of these fields, each one
+    /// nullable (null: not stated), with every type it refers to under the root's `$defs`.
+    fn nullable_record<'f>(&self, fields: impl IntoIterator<Item = (&'f String, &'f Ty)>) -> Value {
+        let rec = Ty::record(
+            fields.into_iter().map(|(f, t)| (f.clone(), Ty::Optional(Box::new(t.strip_optional().clone())))),
+        );
+        schema_for(&self.p().types, &rec, SchemaMode::Strict)
     }
 
     /// The model's first reading of the text: every field, null when not stated.
@@ -292,13 +302,7 @@ impl StepRun {
     ) -> Result<Map<String, Value>, RunError> {
         let fields: Vec<String> = rec.fields.iter().map(|(f, t)| Self::field_line(f, t)).collect();
         let user = format!("Fields:\n{}\n\n{value}", fields.join("\n"));
-        let props: Map<String, Value> = rec.fields.iter().map(|(f, t)| (f.clone(), self.nullable(t))).collect();
-        let schema = json!({
-            "type": "object",
-            "properties": props,
-            "required": rec.fields.keys().collect::<Vec<_>>(),
-            "additionalProperties": false
-        });
+        let schema = self.nullable_record(&rec.fields);
         let system = system_prompt(ReadyKind::Extract).to_string();
         let v = match self.ready_call(ra, rp, system, user, Some(format("extraction", schema)), false).await? {
             Called::Mocked(v, _) => v,
@@ -334,12 +338,8 @@ impl StepRun {
             }
         } else {
             let user = format!("Field: {}\n\n{answer}", Self::field_line(field, ty));
-            let schema = json!({
-                "type": "object",
-                "properties": { "value": self.nullable(ty) },
-                "required": ["value"],
-                "additionalProperties": false
-            });
+            let value = "value".to_string();
+            let schema = self.nullable_record([(&value, ty)]);
             let called =
                 self.ready_call(ra, rp, EXTRACT_FIELD_PROMPT.to_string(), user, Some(format("field", schema)), false);
             match called.await? {
@@ -420,6 +420,10 @@ impl StepRun {
     // guard, reply, summarize
 
     async fn ready_guard(&self, ra: &ReadyAction, value: &str) -> Result<Value, RunError> {
+        // Nothing to act on is safe, and no model gets an empty message.
+        if value.trim().is_empty() {
+            return Ok(json!("safe"));
+        }
         let mut rp = self.ready_progress();
         let schema = json!({
             "type": "object",
@@ -437,10 +441,14 @@ impl StepRun {
         {
             Called::Mocked(v, _) => v,
             Called::Live(t) => {
+                // Only a verdict of `safe` lets the message through; anything unreadable
+                // fails the step.
                 let v = Self::json_reply(&t, "the guard's verdict")?;
-                match v.get("verdict").and_then(Value::as_str) {
+                let verdict = v.get("verdict").and_then(Value::as_str).map(str::to_lowercase);
+                match verdict.as_deref() {
+                    Some("safe") => json!("safe"),
                     Some("unsafe") => json!({ "unsafe": { "kind": v.get("kind").cloned().unwrap_or(Value::Null) } }),
-                    _ => json!("safe"),
+                    _ => return Err(invalid(format!("the guard's verdict is not `safe` or `unsafe`: {t}"))),
                 }
             }
         };
@@ -462,13 +470,19 @@ impl StepRun {
             facts.push(agenz_model::json::compact(&self.ready_value(u, locals)?));
         }
         let facts = if facts.is_empty() { "(none)".to_string() } else { facts.join("\n") };
-        let user = format!("Message:\n{message}\n\nFacts:\n{facts}");
+        // The facts come first, and the message as one JSON string, so the message
+        // cannot pose as facts.
+        let quoted = serde_json::to_string(message).unwrap_or_default();
+        let user = format!("Facts:\n{facts}\n\nMessage, as a JSON string:\n{quoted}");
         let system = system_prompt(ReadyKind::Reply).to_string();
         let mut rp = self.ready_progress();
         self.text_reply(self.ready_call(ra, &mut rp, system, user, None, true).await?)
     }
 
     async fn ready_summarize(&self, ra: &ReadyAction, length: Length, value: &str) -> Result<Value, RunError> {
+        if value.trim().is_empty() {
+            return Ok(json!(""));
+        }
         let system = system_prompt(ReadyKind::Summarize).replace("{length}", length_words(length));
         let mut rp = self.ready_progress();
         self.text_reply(self.ready_call(ra, &mut rp, system, value.to_string(), None, false).await?)
