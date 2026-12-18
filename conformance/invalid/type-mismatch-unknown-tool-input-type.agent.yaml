@@ -1,4 +1,4 @@
-# expect: UnknownName @ tools.find_order.input
+# expect: TypeMismatch @ tools.find_order.input
 name: bad-input-type
 model: anthropic/claude-haiku-5-5
 types:

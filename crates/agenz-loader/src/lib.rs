@@ -17,8 +17,8 @@ pub mod yaml;
 
 use agenz_expr::{Compiled, Compiler, TypeEnv};
 use agenz_model::{
-    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, Program, Requirements,
-    Span, Step, StepId, ToolRunner, Ty, channel_kind,
+    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, ModelDecl, Program,
+    Requirements, Step, StepId, ToolRunner, Ty, channel_kind,
 };
 use indexmap::{IndexMap, IndexSet};
 
@@ -335,30 +335,32 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
     if !all_ok || steps.is_empty() {
         return None;
     }
-    let next_spans: Vec<Option<Span>> = srcs.iter().map(|s| s.node.get("next").map(|n| n.span)).collect();
-    graph::analyze(&mut steps, &reads, &state, &tools, &types, &next_spans, d);
+    let nodes: Vec<&yaml::Node> = srcs.iter().map(|s| s.node).collect();
+    graph::analyze(&mut steps, &reads, &state, &tools, &types, &nodes, d);
 
     // Capabilities.
-    let mut warned = std::collections::HashSet::new();
-    for (id, s) in &steps {
-        let path = join("steps", id.as_str());
-        match &s.action {
-            Action::Prompt(p) => check_caps(
-                &p.model,
-                p.returns.is_some(),
-                !p.tools.is_empty(),
-                &path,
-                s.span,
-                &models,
-                &gateways,
-                opts,
-                &mut warned,
-                d,
-            ),
-            Action::Classify(c) => {
-                check_caps(&c.model, true, false, &path, s.span, &models, &gateways, opts, &mut warned, d)
+    if let Some(caps_fn) = opts.caps {
+        let caps = model_caps(&root, &models, &gateways, caps_fn, d);
+        for (s, src) in steps.values().zip(&srcs) {
+            // What the step needs of its model, each at the key that asks for it.
+            let (model, needs) = match &s.action {
+                Action::Prompt(p) => {
+                    let mut needs = vec![];
+                    if p.returns.is_some() {
+                        needs.push(("returns", CapNeed::Json));
+                    }
+                    if !p.tools.is_empty() {
+                        needs.push(("tools", CapNeed::Tools));
+                    }
+                    (&p.model, needs)
+                }
+                Action::Classify(c) => (&c.model, vec![("classify", CapNeed::Json)]),
+                _ => continue,
+            };
+            for (key, need) in needs {
+                let at = src.node.get(key).unwrap_or(src.node);
+                missing_caps(model, need, key, &join(&src.path, key), at, &models, &caps, d);
             }
-            _ => {}
         }
     }
     if pinned_memory && !asks.is_empty() {
@@ -447,10 +449,14 @@ fn infer_state(
         match declared.get(field) {
             Some(ft) => {
                 if !ft.accepts(types, r) {
-                    let at = s.node.get("save").unwrap_or(s.node);
+                    // At `save:` when written; a step that saves under its own name, at the step.
+                    let (path, at) = match s.node.get("save") {
+                        Some(v) => (join(&s.path, "save"), v),
+                        None => (s.path.clone(), s.node),
+                    };
                     d.at(
                         DiagCode::TypeMismatch,
-                        &s.path,
+                        &path,
                         at,
                         format!("step `{}` gives {}, which `{field}` ({}) cannot hold", s.id, word(r), field_word(ft)),
                     );
@@ -480,70 +486,77 @@ fn field_word(ft: &FieldType) -> String {
     }
 }
 
-/// `MissingCapability` / `UnknownModelCaps` for a model and its fallbacks.
-#[allow(clippy::too_many_arguments)]
-fn check_caps(
-    model: &str,
-    need_json: bool,
-    need_tools: bool,
-    path: &str,
-    span: Span,
-    models: &IndexMap<String, agenz_model::ModelDecl>,
+/// A capability a step needs of its model.
+#[derive(Clone, Copy)]
+enum CapNeed {
+    /// Structured output: `returns:`, `classify:`.
+    Json,
+    /// Tool calls: `tools:`.
+    Tools,
+}
+
+/// Each model's capabilities from the table (`None` when unknown), with an
+/// `UnknownModelCaps` warning at every model the table does not know, used or not.
+/// Models on a custom gateway, or on one that does not exist (reported), are not looked
+/// up.
+fn model_caps(
+    root: &yaml::Node,
+    models: &IndexMap<String, ModelDecl>,
     gateways: &IndexMap<String, GatewayDecl>,
-    opts: &LoadOptions,
-    warned: &mut std::collections::HashSet<(String, String)>,
+    caps_fn: &CapsFn,
+    d: &mut Diags,
+) -> IndexMap<String, Option<Caps>> {
+    let mut out = IndexMap::new();
+    for (name, m) in models {
+        let Some(g) = gateways.get(&m.gateway).filter(|g| g.kind != GatewayKind::Custom) else { continue };
+        let caps = caps_fn(g, &m.model);
+        if caps.is_none() {
+            let (path, at) = match root.get("models").and_then(|n| n.get(name)) {
+                Some(n) => (join("models", name), n),
+                None => ("model".to_string(), root.get("model").unwrap_or(root)),
+            };
+            d.at(
+                DiagCode::UnknownModelCaps,
+                &path,
+                at,
+                format!(
+                    "the capabilities of `{}` on `{}` are unknown; assuming it supports structured output and tool calls",
+                    m.model, m.gateway
+                ),
+            );
+        }
+        out.insert(name.clone(), caps);
+    }
+    out
+}
+
+/// `MissingCapability` at `path` when `model`, or a model it falls back to, is known to
+/// lack what the step's `key` needs.
+#[allow(clippy::too_many_arguments)]
+fn missing_caps(
+    model: &str,
+    need: CapNeed,
+    key: &str,
+    path: &str,
+    at: &yaml::Node,
+    models: &IndexMap<String, ModelDecl>,
+    caps: &IndexMap<String, Option<Caps>>,
     d: &mut Diags,
 ) {
-    let Some(caps_fn) = opts.caps else { return };
-    if !need_json && !need_tools {
-        return;
-    }
     let Some(m) = models.get(model) else { return };
-    let mut chain = vec![m];
-    chain.extend(m.fallback.iter().filter_map(|f| models.get(f)));
-    for t in chain {
-        let Some(g) = gateways.get(&t.gateway) else { continue };
-        if g.kind == GatewayKind::Custom {
-            continue;
-        }
-        match caps_fn(g, &t.model) {
-            Some(Caps { json_schema, tools, .. }) => {
-                if need_json && !json_schema {
-                    d.push(
-                        DiagCode::MissingCapability,
-                        path,
-                        Some(span),
-                        format!(
-                            "model `{}` on `{}` does not support structured output, which `returns:` needs",
-                            t.model, t.gateway
-                        ),
-                    );
-                }
-                if need_tools && !tools {
-                    d.push(
-                        DiagCode::MissingCapability,
-                        path,
-                        Some(span),
-                        format!(
-                            "model `{}` on `{}` does not support tool calls, which `tools:` needs",
-                            t.model, t.gateway
-                        ),
-                    );
-                }
-            }
-            None => {
-                if warned.insert((t.gateway.clone(), t.model.clone())) {
-                    d.push(
-                        DiagCode::UnknownModelCaps,
-                        path,
-                        Some(span),
-                        format!(
-                            "the capabilities of `{}` on `{}` are unknown; assuming it supports what this step uses",
-                            t.model, t.gateway
-                        ),
-                    );
-                }
-            }
+    for t in std::iter::once(m).chain(m.fallback.iter().filter_map(|f| models.get(f))) {
+        let Some(Some(c)) = caps.get(&t.name) else { continue };
+        let (has, what) = match need {
+            CapNeed::Json => (c.json_schema, "structured output"),
+            CapNeed::Tools => (c.tools, "tool calls"),
+        };
+        if !has {
+            d.at(
+                DiagCode::MissingCapability,
+                path,
+                at,
+                format!("model `{}` on `{}` does not support {what}, which `{key}:` needs", t.model, t.gateway),
+            );
         }
     }
 }

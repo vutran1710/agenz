@@ -1,0 +1,11 @@
+# expect: MissingCapability @ steps.s.classify
+name: t
+model: text-only-1
+steps:
+  s:
+    classify: $input
+    next:
+      question: a
+      other: a
+  a:
+    prompt: hi

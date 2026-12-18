@@ -1,0 +1,11 @@
+# expect: Parse @ steps.s.pick
+name: t
+model: anthropic/claude-haiku-5-5
+types:
+  Section: one of [product, hiring]
+steps:
+  s:
+    ask: user
+    question: Which sections?
+    choices: Section
+    pick: several

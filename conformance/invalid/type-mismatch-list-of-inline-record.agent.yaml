@@ -1,4 +1,4 @@
-# expect: Parse @ steps.research.returns
+# expect: TypeMismatch @ steps.research.returns
 # `list of` takes a type word or a type name, never `{ … }`.
 name: inline-list
 model: anthropic/claude-haiku-5-5

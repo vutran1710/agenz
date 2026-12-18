@@ -1,0 +1,8 @@
+# expect: TypeMismatch @ steps.cost
+name: t
+model: anthropic/claude-haiku-5-5
+state:
+  cost: total
+steps:
+  cost:
+    prompt: hi

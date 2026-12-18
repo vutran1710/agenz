@@ -1,4 +1,4 @@
-# warn: MixedOutput @ steps.a
+# warn: MixedOutput @ steps.b
 name: t
 model: anthropic/claude-haiku-5-5
 types:

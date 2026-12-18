@@ -1,0 +1,9 @@
+# expect: MissingCapability @ steps.a.tools
+name: t
+model: text-only-1
+tools:
+  lookup: {}
+steps:
+  a:
+    prompt: hi
+    tools: [lookup]

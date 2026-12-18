@@ -1,4 +1,4 @@
-# expect: TypeMismatch @ steps.research
+# expect: TypeMismatch @ steps.research.save
 name: t
 model: anthropic/claude-haiku-5-5
 types:

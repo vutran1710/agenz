@@ -1,0 +1,11 @@
+# warn: UnknownModelCaps @ models.backup
+# warn: UnknownModelCaps @ models.spare
+name: t
+models:
+  main: { use: anthropic/claude-haiku-5-5, fallback: [backup] }
+  backup: mystery-backup
+  spare: { use: mystery-model-9 }
+steps:
+  a:
+    prompt: hi
+    model: main

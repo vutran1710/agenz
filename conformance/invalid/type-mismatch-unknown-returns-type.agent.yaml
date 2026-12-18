@@ -1,4 +1,4 @@
-# expect: UnknownName @ steps.review.returns
+# expect: TypeMismatch @ steps.review.returns
 name: bad-returns-type
 model: anthropic/claude-haiku-5-5
 types:

@@ -1,4 +1,4 @@
-# expect: Parse @ tools.cancel_order.input
+# expect: TypeMismatch @ tools.cancel_order.input
 # A tool's `input:` is a type name, not an inline record.
 name: inline-input
 model: anthropic/claude-haiku-5-5
