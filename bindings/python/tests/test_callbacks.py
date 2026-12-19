@@ -322,6 +322,21 @@ async def test_custom_gateway_reply_shapes(write, mode: str, reply: Any, text: s
     assert req["messages"][-1]["parts"][0]["text"] == "hi?"
 
 
+@pytest.mark.parametrize(
+    ("reply", "confidence"),
+    [("Done.\nconfidence: 0.7", 0.7), ("Done.", 0.5)],
+    ids=["rated", "unrated"],
+)
+async def test_output_meta(write, reply: str, confidence: float) -> None:
+    # The model rates its answer on a last line, which never reaches the output.
+    a = agenz.agent(write("llm", LLM), llms={"internal": lambda r: reply})
+    r = await a.run("hi")
+    assert r.status == "completed", r
+    assert r.output == "Done."
+    assert r.output_meta == agenz.Meta(confidence=confidence)
+    assert r.to_dict()["output_meta"] == {"confidence": confidence}
+
+
 async def test_custom_gateway_usage(write) -> None:
     a = agenz.agent(
         write("llm", LLM),
@@ -340,7 +355,8 @@ async def test_custom_gateway_with_tool_rounds(write, mode: str) -> None:
 
     def proxy(request: dict) -> Any:
         assert request["tools"][0]["name"] == "lookup_order"
-        if len(request["messages"]) == 1:
+        # The first turn: the rating instruction (system) and the user's message.
+        if request["messages"][-1]["role"] == "user":
             return {"tool_calls": [{"id": "c1", "name": "lookup_order", "arguments": {"order_id": "A-1"}}]}
         result = request["messages"][-1]["parts"][0]
         assert result["type"] == "tool_result" and result["content"] == {"status": "shipped"}

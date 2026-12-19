@@ -34,6 +34,7 @@ export function toRunResult(w: Obj): Api.RunResult {
       usage: toUsage(w.meta?.usage),
       stoppedBy: w.meta?.stopped_by ?? null,
     },
+    outputMeta: w.output_meta ?? undefined,
   });
 }
 
@@ -115,7 +116,14 @@ export function toEvent(w: Obj): Api.RunEvent {
         hook: w.hook,
       });
     case "step_ended":
-      return defined({ ...base, type: "step_ended" as const, step: w.step, branch, durationMs: w.duration_ms });
+      return defined({
+        ...base,
+        type: "step_ended" as const,
+        step: w.step,
+        branch,
+        durationMs: w.duration_ms,
+        meta: w.meta ?? undefined,
+      });
     case "run_ended":
       return { ...base, type: "run_ended", result: toRunResult(w.result) };
     default:

@@ -1,0 +1,19 @@
+# classify rates its category 0.4; the tool rates its result 0.6 with `_meta`, which
+# stays beside the value, not in it; `averaged` averages what it read: 0.5.
+agent: ../agents/57-meta.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice
+mock:
+  steps: { topic: refund }
+  confidence: { topic: 0.4 }
+  tools:
+    lookup: { status: paid, _meta: { confidence: 0.6, source: crm } }
+expect:
+  status: completed
+  ran: [topic, order, pick, averaged]
+  output: { topic: refund, status: paid }
+  meta:
+    topic: { confidence: 0.4 }
+    order: { confidence: 0.6, source: crm }
+    averaged: { confidence: 0.5, checked_by: desk }
+    output: { confidence: 0.5 }

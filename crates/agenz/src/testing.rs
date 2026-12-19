@@ -30,7 +30,8 @@ pub struct MockCall {
     pub input: Value,
 }
 
-/// `mock.confidence` of one classify step: one value, or a list read one per run of
+/// `mock.confidence` of one model step (classify, any other ready-made step, a prompt):
+/// how sure the model is of its mocked answer. One value, or a list read one per run of
 /// the step (the last repeats), like `sequences`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
@@ -59,8 +60,8 @@ pub struct Mocks {
     /// Step -> answers for its successive runs (the last repeats).
     #[serde(default)]
     pub sequences: IndexMap<String, Vec<Value>>,
-    /// Classify step -> confidence of the mocked category: one value, or one per model
-    /// call in the step run (the last repeats).
+    /// Model step -> the model's rating of its mocked answer: one value, or one per
+    /// model call in the step run (the last repeats). Unset: 1.
     #[serde(default)]
     pub confidence: IndexMap<String, Confidence>,
     /// Prompt step -> tool calls the model makes before answering.
@@ -294,6 +295,7 @@ const EXPECT_KEYS: &[&str] = &[
     "runs",
     "steps",
     "stopped_by",
+    "meta",
     "output",
     "partial",
     "state",
@@ -746,6 +748,26 @@ fn check_expect(expect: &Map<String, Value>, o: &Observed) -> Vec<String> {
                 }
                 for (i, (w, h)) in items.iter().zip(&have).enumerate() {
                     match_partial_object(&format!("said[{i}]"), w, h, &mut f);
+                }
+            }
+            // `_meta` beside each step's last result (its last `step_ended`), and beside
+            // the run's output under `output`, matched partially.
+            "meta" => {
+                for (step, w) in want.as_object().into_iter().flatten() {
+                    let have = if step == "output" {
+                        r.output_meta.as_ref().map(|m| m.to_value())
+                    } else {
+                        o.all_events.iter().rev().find_map(|e| match &e.event {
+                            Event::StepEnded { step: s, meta, .. } if s.as_str() == step => {
+                                Some(meta.as_ref().map(|m| m.to_value()).unwrap_or(Value::Null))
+                            }
+                            _ => None,
+                        })
+                    };
+                    match have {
+                        Some(h) => match_partial_object(&format!("meta.{step}"), w, &h, &mut f),
+                        None => f.push(format!("meta.{step}: expected {}, got nothing (it never ended)", compact(w))),
+                    }
                 }
             }
             other => f.push(format!("unknown expectation `{other}`")),

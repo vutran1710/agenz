@@ -459,6 +459,23 @@ describe("custom gateways", () => {
     expect(r.meta.usage).toEqual(usage);
   });
 
+  // The model rates its answer on a last line, which never reaches the output.
+  test.each([
+    { name: "rated", reply: "Done.\nconfidence: 0.7", confidence: 0.7 },
+    { name: "unrated", reply: "Done.", confidence: 0.5 },
+  ])("outputMeta: $name", async ({ reply, confidence }) => {
+    const support = await agent(files.llm, { llms: { internal: async () => reply } });
+    const ended: number[] = [];
+    const s = support.stream("x");
+    for await (const e of s) {
+      if (e.type === "step_ended" && e.meta) ended.push(e.meta.confidence);
+    }
+    const r = await s.result();
+    expect(r.output).toBe("Done.");
+    expect(r.outputMeta).toEqual({ confidence });
+    expect(ended).toEqual([confidence]);
+  });
+
   // What the model is told about a tool: the file's `description:` and `input:` win, and
   // what the app registers fills whichever the file leaves out.
   const fileSchema = {

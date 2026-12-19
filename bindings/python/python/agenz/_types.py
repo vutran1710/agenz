@@ -235,6 +235,23 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class Meta:
+    """What a step tells about its result, beside it (`_meta`): how sure it is
+    (`confidence`, from 0 to 1), and any other facts it added (`extra`)."""
+
+    confidence: float = 1.0
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def _from_dict(cls, d: Mapping[str, Any]) -> Meta:
+        extra = {k: v for k, v in d.items() if k != "confidence"}
+        return cls(confidence=float(d.get("confidence", 1.0)), extra=extra)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"confidence": self.confidence, **self.extra}
+
+
+@dataclass(frozen=True)
 class RunMeta:
     steps: int
     """Step runs, all loops included."""
@@ -300,6 +317,8 @@ class RunResult:
     error: RunError | None = None
     """`failed` only."""
     meta: RunMeta = field(default_factory=lambda: RunMeta(0, {}, 0, Usage(), None))
+    output_meta: Meta | None = None
+    """With `output`: its `_meta` (how sure the last step is of it, and what it added)."""
 
     @classmethod
     def _from_dict(cls, d: Mapping[str, Any]) -> RunResult:
@@ -313,6 +332,7 @@ class RunResult:
             pending=[AskRequest._from_dict(p) for p in d.get("pending", [])],
             error=RunError(e["kind"], e["message"], e.get("step")) if e else None,
             meta=RunMeta._from_dict(d.get("meta") or {}),
+            output_meta=Meta._from_dict(d["output_meta"]) if d.get("output_meta") else None,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -326,6 +346,8 @@ class RunResult:
         if self.error is not None:
             d["error"] = self.error.to_dict()
         d["meta"] = self.meta.to_dict()
+        if self.output_meta is not None:
+            d["output_meta"] = self.output_meta.to_dict()
         return d
 
 

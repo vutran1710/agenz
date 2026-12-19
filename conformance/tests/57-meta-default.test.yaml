@@ -1,0 +1,16 @@
+# Without `meta:`, a step is as sure as the least sure value it read: min(0.4, 0.6).
+agent: ../agents/57-meta.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: Where is my parcel?
+mock:
+  steps: { topic: other }
+  confidence: { topic: 0.4 }
+  tools:
+    lookup: { status: shipped, _meta: { confidence: 0.6 } }
+expect:
+  status: completed
+  ran: [topic, order, pick, least]
+  output: { topic: other, status: shipped }
+  meta:
+    least: { confidence: 0.4 }
+    output: { confidence: 0.4 }

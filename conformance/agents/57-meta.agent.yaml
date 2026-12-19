@@ -1,0 +1,24 @@
+# Every value carries `_meta`: how sure the step that made it is (`confidence`, from 0
+# to 1), and any other facts it adds. A step is as sure as the least sure value it
+# read, unless `meta: { confidence: … }` combines them otherwise (`max`, `avg`, a
+# number, or an expression). A tool can rate its result by returning `_meta`.
+name: meta
+model: anthropic/claude-haiku-5-5
+tools:
+  lookup: {}
+steps:
+  topic:
+    type: classify
+    min_confidence: 0.3
+    next: { refund: order, other: order }
+  order:
+    tool: lookup
+    with: { text: $input }
+  pick:
+    match: $topic
+    next: { refund: averaged, other: least }
+  averaged:
+    return: { topic: $topic, status: $order.status }
+    meta: { confidence: avg, checked_by: desk }
+  least:
+    return: { topic: $topic, status: $order.status }

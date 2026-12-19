@@ -63,6 +63,15 @@ export interface RunMeta {
   stoppedBy: string | null;
 }
 
+/**
+ * What a step tells about its result, beside it (`_meta`): how sure it is (`confidence`,
+ * from 0 to 1), and any other facts it added.
+ */
+export interface Meta {
+  confidence: number;
+  [key: string]: Json;
+}
+
 /** What every way of running an agent ends in. */
 export interface RunResult<Output = Json> {
   runId: string;
@@ -77,6 +86,8 @@ export interface RunResult<Output = Json> {
   /** `failed` only. */
   error?: RunError;
   meta: RunMeta;
+  /** With `output`: its `_meta` (how sure the last step is of it, and what it added). */
+  outputMeta?: Meta;
 }
 
 // ---------------------------------------------------------------- Asking people
@@ -224,6 +235,8 @@ export interface StepEndedEvent extends EventEnvelope {
   step: string;
   branch?: number;
   durationMs: number;
+  /** The `_meta` of the step's result, when it has one. */
+  meta?: Meta;
 }
 
 export interface RunEndedEvent extends EventEnvelope {
