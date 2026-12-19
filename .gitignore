@@ -13,3 +13,6 @@
 # Local browser-automation output
 .playwright-mcp/
 _site/
+
+# Local secrets (API keys); never committed
+.secrets

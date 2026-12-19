@@ -33,8 +33,11 @@ You can edit the file in the page. Saving (⌘S or Save) checks it with the serv
 are underlined where they are, and a file that loads becomes the one the chat runs, with
 its graph redrawn. Your version stays in your browser; Reset goes back to the shipped
 file. The file is locked while a run is going, and the chat waits while it has unsaved
-changes, so the file you see is always the one that runs. One limit: the server runs no
-`command:` but the one `issue_refund` ships with.
+changes, so the file you see is always the one that runs. The parts that run programs or
+reach outside the agent stay as shipped: `tools:`, `ask:`, `gateways:` and `checkpoints:`
+must match the shipped file, `prompts:` holds texts rather than a folder, and no edited
+part may set `command`, `http`, `mcp`, `url`, `via` and the like. A file the server can't
+read for that check is refused.
 
 ```sh
 npm install
