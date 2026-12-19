@@ -221,7 +221,8 @@ steps:
     type: extract
     returns: Ref
     ask: customer
-    next: s
+    match: $run.runs.s < 3
+    next: { true: s, false: end }
 "#;
 
 /// A step in a cycle asks every field again on its next run: no answer from the first

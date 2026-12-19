@@ -20,6 +20,10 @@ gateways below.
   of `meta:` add facts (`meta: { source: crm }`). Fields keep their writes' `_meta`;
   parallel branches keep their own.
 - **New helpers** `min`, `max` and `avg` take a list of numbers.
+- **A loop needs a way out.** `NoExit` (an error) names the steps of a loop that can
+  never reach the end of the run, such as `a → b → a` with no other edge. Stopping at
+  `limits.max_steps` is not a way out: route on `$run.runs.<step>` to a step that leads
+  on, or to `end`.
 - **Results and events**: `RunResult.output_meta` (Python `output_meta`, Node
   `outputMeta`) and `step_ended.meta`. Test files can check them with `expect.meta: {
   <step>: { confidence: … }, output: { … } }`, and `mock.confidence` now works for any

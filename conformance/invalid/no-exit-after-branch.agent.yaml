@@ -1,0 +1,12 @@
+# expect: NoExit @ steps.wait_more
+# One case leaves, but the step it leads to only loops on itself.
+name: stuck-wait
+model: anthropic/claude-haiku-5-5
+tools: { poll: {} }
+steps:
+  topic:
+    type: classify
+    next: { done: end, pending: wait_more }
+  wait_more:
+    tool: poll
+    next: wait_more

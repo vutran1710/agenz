@@ -65,6 +65,8 @@ pub enum DiagCode {
     ParallelOverwrite,
     /// The branches of `next: [a, b]` meet at a step before the run can end (extension).
     UnjoinedBranches,
+    /// Every step that can run can reach the end: no loop is without a way out.
+    NoExit,
     /// A step where parallel branches join has no single previous step: it does not read
     /// `$input`, written or implicit.
     JoinInput,
@@ -122,6 +124,7 @@ impl DiagCode {
             DiagCode::NestingTooDeep => "NestingTooDeep",
             DiagCode::ParallelOverwrite => "ParallelOverwrite",
             DiagCode::UnjoinedBranches => "UnjoinedBranches",
+            DiagCode::NoExit => "NoExit",
             DiagCode::JoinInput => "JoinInput",
             DiagCode::TypeMismatch => "TypeMismatch",
             DiagCode::AskOptions => "AskOptions",
@@ -157,6 +160,7 @@ impl DiagCode {
             NestingTooDeep,
             ParallelOverwrite,
             UnjoinedBranches,
+            NoExit,
             JoinInput,
             TypeMismatch,
             AskOptions,

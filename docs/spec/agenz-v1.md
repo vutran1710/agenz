@@ -639,6 +639,7 @@ Loading runs every check and reports every failure at once, in plain words with 
 | `NestingTooDeep` | error | Parallel groups nest at most one level |
 | `ParallelOverwrite` | error | Branches never both write a `last` field |
 | `UnjoinedBranches` | error | Branches meet at a join before the run ends; nested groups before the outer join |
+| `NoExit` | error | Every step that can run can reach the end: a loop has a way out (`max_steps` stopping a run is not one) |
 | `JoinInput` | error | A join, or a step it passes its empty input to, doesn't read `$input` (written or by default) |
 | `TypeMismatch` | error | Types, tool inputs and patterns type-check where types are known |
 | `AskOptions` | error | `min`/`max` only with `pick: many`; `default` is a valid answer |

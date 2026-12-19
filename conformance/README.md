@@ -49,6 +49,7 @@ Where the diagnostic points:
 | `NestingTooDeep`, `ParallelOverwrite`, `UnjoinedBranches` | the fork: `steps.<name>.next`, or `steps.<name>.next.<case>` for a case fork |
 | `UnresolvableRead` | `steps.<name>.wait` |
 | `JoinInput` | the step that reads `$input`: `steps.<name>` |
+| `NoExit` | the first step of the stuck loop, in file order: `steps.<name>` |
 | `AskOptions` | `steps.<name>.min`, `.max` or `.default` |
 | `MissingCapability` | the key that needs it: `steps.<name>.returns`, `.tools` or `.classify` |
 | `PausableWithMemoryStore` | `checkpoints` |

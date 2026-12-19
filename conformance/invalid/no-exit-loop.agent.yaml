@@ -1,0 +1,15 @@
+# expect: NoExit @ steps.draft
+# `draft` and `review` only lead to each other: a run that reaches them can never end.
+# Every step that can run must be able to reach the end by some path.
+name: endless-review
+model: anthropic/claude-haiku-5-5
+types:
+  Review: { ok: yes/no, notes: text }
+steps:
+  draft:
+    prompt: "Write a reply to: {{ $run.input }}"
+  review:
+    prompt: "Check this reply: {{ $draft }}"
+    returns: Review
+    match: $review.ok
+    next: { yes: draft, no: draft }

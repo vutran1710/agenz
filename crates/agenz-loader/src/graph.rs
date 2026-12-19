@@ -81,6 +81,26 @@ impl Graph {
         seen
     }
 
+    /// Nodes from which the end can be reached, by any edge (`on_error:` included).
+    fn reach_end(&self) -> HashSet<usize> {
+        let mut pred = vec![vec![]; self.n + 1];
+        for (x, out) in self.succ.iter().enumerate() {
+            for &(y, _) in out {
+                pred[y].push(x);
+            }
+        }
+        let mut seen = HashSet::from([self.exit()]);
+        let mut q = VecDeque::from([self.exit()]);
+        while let Some(y) = q.pop_front() {
+            for &x in &pred[y] {
+                if seen.insert(x) {
+                    q.push_back(x);
+                }
+            }
+        }
+        seen
+    }
+
     /// Whether every path from `h` to the end goes through `j` (and `h` can reach it).
     fn post_dominates(&self, j: usize, h: usize) -> bool {
         if j == h {
@@ -206,6 +226,32 @@ pub(crate) fn analyze(
                 ),
             );
         }
+    }
+
+    // Every step that can run can reach the end: a loop needs a way out. One error per
+    // stuck group, at its first step as written, naming the steps it is stuck between.
+    let to_end = g.reach_end();
+    let mut reported: HashSet<usize> = HashSet::new();
+    for i in 0..g.n {
+        if !reachable.contains(&i) || to_end.contains(&i) || reported.contains(&i) {
+            continue;
+        }
+        let mut group: Vec<usize> = g.reach_without(i, None).into_iter().filter(|&j| j < g.n).collect();
+        group.sort_unstable();
+        reported.extend(group.iter().copied());
+        let shown = names(&id_refs, group.iter().copied());
+        let what = match shown.as_slice() {
+            [one] => format!("step {one} only leads back to itself"),
+            many => format!("steps {} only lead to each other", many.join(", ")),
+        };
+        d.push(
+            DiagCode::NoExit,
+            &path(i),
+            span(i),
+            format!(
+                "{what}: a run that gets here can never end; give one of them a `next:` case that leads on (or to `end`), and route on `$run.runs.<step>` to bound the loop"
+            ),
+        );
     }
 
     // Joins and branch regions.
