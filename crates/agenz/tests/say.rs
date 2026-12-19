@@ -292,3 +292,122 @@ async fn on_error_edge_says_at_target() {
     assert!(pay_ended < at && at < fix_called, "{evs:?}");
     assert_eq!(saids(&evs).len(), 1);
 }
+
+/// A failing tool whose `on_error: skip` takes a case with a `say:`: the case's
+/// message is told, whether the case ends the run or goes to a step.
+#[rstest]
+#[case::to_end("end")]
+#[case::to_step("fix")]
+#[tokio::test]
+async fn skip_edge_tells_its_say(#[case] to: &str) {
+    let src = format!(
+        "name: t\ntools:\n  pay: {{}}\n  fix: {{}}\nsteps:\n  pay:\n    tool: pay\n    on_error: skip\n    match: $run.steps > 0\n    next:\n      true: {{ to: {to}, say: {{ user: \"Could not pay {{{{ $input }}}}.\" }} }}\n      false: end\n  fix:\n    tool: fix\n"
+    );
+    let b = AgentBuilder::from_source(src, None)
+        .tool("pay", |_, _| async { Err(HostError::Failed { message: "card declined".into() }) })
+        .tool("fix", |_, _| async { Ok(json!("fixed")) });
+    let (evs, r) = events(b, "A-1").await;
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    assert_eq!(saids(&evs), [("user".into(), "Could not pay A-1.".into(), "edge".into())], "{evs:?}");
+}
+
+/// An `on_error` edge's message that cannot be rendered (here it prints a field an
+/// earlier tool's result lacks) does not hide the step's own error: the run fails with it.
+#[tokio::test]
+async fn on_error_say_failure_keeps_the_error() {
+    let src = "name: t\ntools:\n  get: {}\n  pay: {}\n  fix: {}\nsteps:\n  get:\n    tool: get\n    save: info\n    next: pay\n  pay:\n    tool: pay\n    on_error: { to: fix, say: { user: \"Failed: {{ $info.code }}\" } }\n  fix:\n    tool: fix\n";
+    let b = AgentBuilder::from_source(src.to_string(), None)
+        .tool("get", |_, _| async { Ok(json!({})) })
+        .tool("pay", |_, _| async { Err(HostError::Failed { message: "card declined".into() }) })
+        .tool("fix", |_, _| async { Ok(json!("fixed")) });
+    let (_, r) = events(b, "A-1").await;
+    assert_eq!(r.status, RunStatus::Failed, "{r:?}");
+    let msg = r.error.map(|e| e.message).unwrap_or_default();
+    assert!(msg.contains("card declined"), "{msg}");
+}
+
+/// A message after the action that is not delivered, with `on_error` a step: the
+/// edge's own `say:` is told (keyed `.on_error.`), and the target receives what the
+/// failing step received.
+#[tokio::test]
+async fn after_hook_failure_to_a_step_tells_its_edge() {
+    let (_, url) = lead(500).await;
+    let src = source(
+        "customer",
+        "    on_error: { to: fix, say: { oncall: \"Could not tell the lead about {{ $input }}.\" } }\n",
+        "  fix:\n    tool: fix\n    with: { got: $input }\n",
+    )
+    .replace("say: { customer: { message", "say: { lead: { message")
+    .replace("  pay: {}\n", "  pay: {}\n  fix: {}\n");
+    let slack = Arc::new(Slack::default());
+    let got: Seen = Seen::default();
+    let g = got.clone();
+    let b = builder(&src, &url, slack.clone()).tool("fix", move |args, _| {
+        g.lock().unwrap().push(args);
+        async { Ok(json!("fixed")) }
+    });
+    let (_, r) = events(b, "A-1").await;
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    let keys: Vec<String> = slack.said.lock().unwrap().iter().map(|q| q.key.clone()).collect();
+    assert_eq!(keys, ["pay#1.on_error.oncall"]);
+    assert_eq!(slack.said.lock().unwrap()[0].message, "Could not tell the lead about A-1.");
+    assert_eq!(got.lock().unwrap()[0]["got"], json!("A-1"));
+}
+
+/// A channel that takes longer than the step's time.
+#[derive(Default)]
+struct SlowSlack;
+
+#[async_trait]
+impl HumanChannel for SlowSlack {
+    fn kind(&self) -> &str {
+        "slack"
+    }
+    async fn ask(&self, _: &PersonDecl, _: &AskRequest, _: &Cx) -> Result<HumanReply, HostError> {
+        Ok(HumanReply::Defer)
+    }
+    async fn say(&self, _: &PersonDecl, _: &SayRequest, _: &Cx) -> Result<(), HostError> {
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        Ok(())
+    }
+}
+
+/// The step's time runs out while a message after the action is being delivered: the
+/// action ran, so its result stands, and `on_error` decides the rest.
+#[rstest]
+#[case::skip("    on_error: skip\n", RunStatus::Completed)]
+#[case::fail("", RunStatus::Failed)]
+#[tokio::test]
+async fn timeout_in_after_hook_keeps_the_result(#[case] on_error: &str, #[case] status: RunStatus) {
+    let src = source("oncall", on_error, "  done:\n    return: { paid: $pay }\n")
+        .replace("    say_before: { oncall: \"Paying {{ $input }}.\" }\n", "    timeout: 150ms\n")
+        .replace("  pay:\n    tool: pay\n", "  pay:\n    tool: pay\n    next: done\n");
+    let b = AgentBuilder::from_source(src, None)
+        .env_map([("LEAD_URL".to_string(), "http://x/".to_string())])
+        .person("frontdesk", |_, _| futures::future::ready(Ok(HumanReply::Answer(json!("ok")))))
+        .tool("pay", |_, _| async { Ok(json!({"amount": 5})) })
+        .channel(Arc::new(SlowSlack));
+    let agent = b.build().unwrap();
+    let r = agent.run("A-1").await.unwrap();
+    assert_eq!(r.status, status, "{r:?}");
+    if status == RunStatus::Completed {
+        assert_eq!(r.output, Some(json!({"paid": {"amount": 5}})));
+    } else {
+        assert_eq!(r.meta.stopped_by.as_deref(), Some("timeout:pay"), "{r:?}");
+    }
+}
+
+/// A `return:` step whose `say:` is not delivered: `on_error` applies, as on any step.
+#[rstest]
+#[case::skip("    on_error: skip\n", RunStatus::Completed)]
+#[case::fail("", RunStatus::Failed)]
+#[tokio::test]
+async fn return_step_hook_failure_applies_on_error(#[case] on_error: &str, #[case] status: RunStatus) {
+    let (_, url) = lead(500).await;
+    let src = format!(
+        "name: t\nask:\n  lead:\n    http: {{ url: $env.LEAD_URL, retry: {{ attempts: 1, backoff: fixed }} }}\nsteps:\n  done:\n    return: 1\n    say: {{ lead: \"finished\" }}\n{on_error}"
+    );
+    let b = AgentBuilder::from_source(src, None).env_map([("LEAD_URL".to_string(), url)]);
+    let (_, r) = events(b, "A-1").await;
+    assert_eq!(r.status, status, "{r:?}");
+}

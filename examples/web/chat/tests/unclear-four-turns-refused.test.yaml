@@ -27,4 +27,4 @@ then:
       status: completed
       runs: { topic: 4, clarify: 4 }
       not_ran: [order, approval]
-      said: [{ to: customer, hook: edge, message: { contains: I can only help with refunds } }]
+      said: [{ to: customer, hook: edge, message: { contains: "I still can't tell what went wrong" } }]

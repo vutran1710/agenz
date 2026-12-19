@@ -1416,7 +1416,9 @@ impl<'a, 's> Pass2<'a, 's> {
                     Some((step, t)) => match self.step_ref(step, t, &join(&epath, "to")) {
                         Some(target) => {
                             if let Some(sv) = v.get("say") {
-                                match self.says(sv, &join(&epath, "say"), id, true) {
+                                // Taken when the step failed: its message sees the state
+                                // before it, never what the step would have saved.
+                                match self.says(sv, &join(&epath, "say"), id, false) {
                                     Some(h) => on_error_say = h,
                                     None => ok = false,
                                 }

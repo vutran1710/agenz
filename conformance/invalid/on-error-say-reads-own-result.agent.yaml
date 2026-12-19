@@ -1,0 +1,17 @@
+# expect: UnresolvableRead @ steps.pay
+# An `on_error` edge is taken when the step failed: its message sees the state before
+# the step, so it cannot read what the step would have saved.
+name: on-error-say-reads-own-result
+model: anthropic/claude-haiku-5-5
+tools:
+  pay: { description: Pay }
+  fix: { description: Fix }
+ask:
+  customer: pause
+steps:
+  pay:
+    tool: pay
+    save: paid
+    on_error: { to: fix, say: { customer: "Payment failed: {{ $paid.code }}" } }
+  fix:
+    tool: fix

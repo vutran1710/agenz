@@ -167,12 +167,17 @@ For thread T at step S:
    so on; saving a list into a list field adds each item). Writes on a branch thread
    go to its `state` and `writes`. T's `last` becomes the result (steps without a
    result leave it). Then the `say:` messages go (keyed `<step>#<n>.after.<person>`);
-   they can read the result. A failed delivery is a step error: the action is not run
-   again, and `on_error` decides.
+   they can read the result. A failed delivery, or the step's time running out while
+   one is being told, is not undone into a failed action: the result stays saved (the
+   step keeps it as `acted`), and `on_error` decides (`fail`, `skip` as decided, or the
+   step, which receives what this one received). A `return:` step is handled the same.
 7. **Next.** `Default` → the next step written, or the end. `To` → its target. `Cases`
    → evaluate `match_on` (or the result), take the first case whose pattern matches,
    go to its target; a case written `{ to, say }` first tells its people (keyed
-   `<step>#<n>.edge.<person>`). No case matching at run time (an
+   `<step>#<n>.edge.<person>`). The step itself takes the case and tells it, so the
+   message matches the route; a step failed with `on_error: skip` does the same for
+   its null result. An `on_error: { to, say }` edge is keyed
+   `<step>#<n>.on_error.<person>` and told as its target starts. No case matching at run time (an
    untyped value) is a step error. `end` on the main thread ends the run.
 
 Every write emits `state_updated`; every step ends with `step_ended`.

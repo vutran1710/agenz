@@ -72,10 +72,12 @@ pub(crate) enum Outcome {
     },
     /// Waiting for a person.
     Paused,
-    /// `stopped_by`: the limit behind the error, if any.
+    /// `stopped_by`: the limit behind the error, if any. `case`: with `on_error: skip`,
+    /// the `next:` case the step took for its null result (its `say:` already told).
     Failed {
         error: RunError,
         stopped_by: Option<String>,
+        case: Option<usize>,
     },
     Cancelled,
 }
@@ -113,7 +115,13 @@ struct StepRun {
     progress: Mutex<Progress>,
     /// The token every callback of this step gets.
     cx_cancel: CancellationToken,
+    /// The action's result, once it ran: kept if the step's time runs out while its
+    /// messages after the action are being delivered.
+    acted: Mutex<Option<Acted>>,
 }
+
+/// An action that ran: its result, the inline answers, and whether it was `return`.
+type Acted = (Option<Value>, IndexMap<String, Value>, bool);
 
 /// Run one step and report what happened.
 pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
@@ -131,10 +139,10 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
     };
     let Some(step) = program.steps.get(&id).cloned() else {
         let e = RunError::new(ErrorKind::Internal, format!("unknown step `{id}`"));
-        return base(Outcome::Failed { error: e, stopped_by: None }, &job);
+        return base(Outcome::Failed { error: e, stopped_by: None, case: None }, &job);
     };
     if let Some((e, stopped_by)) = job.wait_error.take() {
-        return base(Outcome::Failed { error: e, stopped_by }, &job);
+        return base(Outcome::Failed { error: e, stopped_by, case: None }, &job);
     }
     let limit = step.timeout.unwrap_or(program.limits.step_timeout).duration();
     let grace = sh.inner.opts.abandon_after;
@@ -149,6 +157,7 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
         log: Mutex::default(),
         progress: Mutex::new(progress),
         cx_cancel,
+        acted: Mutex::default(),
     };
     enum Stop {
         Timeout,
@@ -176,22 +185,36 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
     .instrument(span)
     .await;
     let cancelled = run.job.cancel.is_cancelled();
+    let timed_out = || {
+        RunError::new(ErrorKind::Timeout, format!("step `{id}` timed out after {}", agenz_model::Dur::from(limit)))
+            .in_step(&id)
+    };
+    let acted = run.acted.lock().unwrap_or_else(|p| p.into_inner()).take();
     let outcome = match res {
         Ok(Ok(Body::Done { result, locals, returned, case, hook_error })) => {
             Outcome::Done { result, locals, returned, case, hook_error: hook_error.map(|e| e.in_step(&id)) }
         }
         Ok(Ok(Body::Paused)) => Outcome::Paused,
         Ok(Err(e)) if e.kind == ErrorKind::Cancelled && cancelled => Outcome::Cancelled,
-        Ok(Err(e)) => Outcome::Failed { error: e.in_step(&id), stopped_by: None },
-        Err(Stop::Timeout) => Outcome::Failed {
-            error: RunError::new(
-                ErrorKind::Timeout,
-                format!("step `{id}` timed out after {}", agenz_model::Dur::from(limit)),
-            )
-            .in_step(&id),
-            stopped_by: Some(format!("timeout:{id}")),
+        Ok(Err(e)) => Outcome::Failed { error: e.in_step(&id), stopped_by: None, case: None },
+        // The action ran and its time ran out while its messages were being told: the
+        // result stands, and the timeout is a message not delivered (`on_error` decides).
+        Err(Stop::Timeout) => match acted {
+            Some((result, locals, returned)) => {
+                Outcome::Done { result, locals, returned, case: None, hook_error: Some(timed_out()) }
+            }
+            None => Outcome::Failed { error: timed_out(), stopped_by: Some(format!("timeout:{id}")), case: None },
         },
         Err(Stop::Cancelled) => Outcome::Cancelled,
+    };
+    // `on_error: skip`: the step goes on as if it gave null, so it takes a `next:` case
+    // like any step, and tells that case's `say:` (not delivered: dropped, as skip says).
+    let outcome = match outcome {
+        Outcome::Failed { error, stopped_by, .. } if matches!(run.step.on_error, agenz_model::OnError::Skip) => {
+            let case = run.skip_case().await;
+            Outcome::Failed { error, stopped_by, case }
+        }
+        o => o,
     };
     let log = run.log.into_inner().unwrap_or_else(|p| p.into_inner());
     let mut progress = run.progress.into_inner().unwrap_or_else(|p| p.into_inner());
@@ -353,6 +376,7 @@ impl StepRun {
             Action::Return { value } => (Some(self.eval(value, &locals)?), true),
             Action::Route => (None, false),
         };
+        *self.acted.lock().unwrap_or_else(|p| p.into_inner()) = Some((result.clone(), locals.clone(), returned));
         // After the action: the step's `say:`, then the `say:` of the case it takes.
         // A delivery error no longer undoes the action: the driver applies `on_error`.
         let mut case = None;
@@ -377,6 +401,22 @@ impl StepRun {
             }
         }
         Ok(Body::Done { result, locals, returned, case, hook_error })
+    }
+
+    /// The `next:` case a step skipped with `on_error: skip` takes for its null result,
+    /// with that case's `say:` told (bounded by the grace period; not delivered: dropped).
+    async fn skip_case(&self) -> Option<usize> {
+        let agenz_model::Next::Cases { cases } = &self.step.next else { return None };
+        let locals = IndexMap::new();
+        let i = {
+            let scope = ThreadScope { state: &self.job.view, ..self.scope(&locals) };
+            crate::flow::next_case(&self.sh.inner.compiled, &self.step, &Value::Null, &scope).ok()?
+        };
+        if !cases[i].say.is_empty() {
+            let grace = self.sh.inner.opts.abandon_after;
+            let _ = tokio::time::timeout(grace, self.hooks(&cases[i].say, Hook::Edge, &locals, None)).await;
+        }
+        Some(i)
     }
 
     /// The state as the step's own `say:` and its edges see it: with its result saved.

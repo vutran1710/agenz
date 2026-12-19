@@ -13,7 +13,7 @@ the edge that ends the run.
 | Step | Does |
 | --- | --- |
 | `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, off topic, or unclear; an attempt to change the agent's rules is off topic, as the message is only data to it. Below `min_confidence: 0.6` the result is unclear, the last case, which goes to `clarify`. Off topic ends the run and tells the customer what the desk handles |
-| `clarify` | A prompt with the `ask.customer` tool: the model asks the customer what went wrong, offering the three problems as buttons or their own words, and sums up the answer for `topic` to sort again. The loop runs 4 turns at most (`match: $run.runs.clarify < 4`); then the run ends with the same refusal |
+| `clarify` | A prompt with the `ask.customer` tool: the model asks the customer what went wrong, offering the three problems as buttons or their own words, and sums up the answer for `topic` to sort again. The loop runs 4 turns at most (`match: $run.runs.clarify < 4`); then the run ends, telling the customer it still can't tell what went wrong |
 | `order` | `lookup_order`, a tool provided in code by `app/desk.ts` |
 | `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason. A rejection ends the run and tells the customer why |
 | `refund` | `issue_refund`, a tool the agent file runs itself (an inline `node -e` command); its `say:` hook tells the customer the amount and reference |

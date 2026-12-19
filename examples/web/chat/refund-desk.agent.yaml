@@ -48,7 +48,7 @@ steps:
     match: $run.runs.clarify < 4         # the topic-clarify loop: 4 turns at most
     next:
       true: topic
-      false: { to: end, say: { customer: "I can only help with refunds for this order: charged twice, never arrived, or damaged." } }
+      false: { to: end, say: { customer: "I still can't tell what went wrong with this order. I can refund it if it was charged twice, never arrived, or arrived damaged." } }
 
   order:
     tool: lookup_order

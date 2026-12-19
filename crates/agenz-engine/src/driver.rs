@@ -539,24 +539,38 @@ impl Driver {
             Event::StepEnded { step: o.step.clone(), branch, duration_ms: o.started.elapsed().as_millis() as u64 };
         match o.outcome {
             Outcome::Paused => unreachable!("handled above"),
-            Outcome::Done { result, returned: true, .. } => {
+            Outcome::Done { result, returned: true, hook_error, .. } => {
                 self.sh.emitter.emit(ended);
-                if id == MAIN_THREAD {
-                    let t = self.thread_mut(id);
-                    t.last = result;
-                    t.at = None;
-                    t.progress = None;
-                } else {
-                    let e = RunError::new(ErrorKind::Internal, "`return` in a parallel branch").in_step(&o.step);
-                    self.fail_thread(id, e, None)?;
+                // A message after `return` not delivered: `on_error` applies, as on any
+                // step (`skip`: the run returns as decided, the message dropped).
+                match (hook_error, &step.on_error) {
+                    (Some(e), OnError::Fail) => {
+                        let stopped_by = (e.kind == ErrorKind::Timeout).then(|| format!("timeout:{}", step.id));
+                        self.thread_mut(id).last = result;
+                        self.fail_thread(id, e, stopped_by)?;
+                    }
+                    (Some(e), OnError::Goto(s)) => {
+                        self.thread_mut(id).last = result;
+                        self.take_on_error(id, step, s, e, &o.progress)?;
+                    }
+                    _ if id == MAIN_THREAD => {
+                        let t = self.thread_mut(id);
+                        t.last = result;
+                        t.at = None;
+                        t.progress = None;
+                    }
+                    _ => {
+                        let e = RunError::new(ErrorKind::Internal, "`return` in a parallel branch").in_step(&o.step);
+                        self.fail_thread(id, e, None)?;
+                    }
                 }
             }
             Outcome::Done { result, locals, returned: false, case, hook_error } => {
                 self.complete_step(id, step, Done { result, locals: &locals, case, hook_error }, o.progress, ended)?;
             }
-            Outcome::Failed { error, stopped_by } => {
+            Outcome::Failed { error, stopped_by, case } => {
                 self.sh.emitter.emit(ended);
-                self.step_failed(id, step, error, stopped_by, o.progress)?;
+                self.step_failed(id, step, error, stopped_by, case, o.progress)?;
             }
             Outcome::Cancelled => {
                 self.sh.emitter.emit(ended);
@@ -564,7 +578,7 @@ impl Driver {
                     return Err(End::Stopped("cancelled".into()));
                 }
                 let e = RunError::new(ErrorKind::Cancelled, "cancelled").in_step(&step.id);
-                self.step_failed(id, step, e, None, o.progress)?;
+                self.step_failed(id, step, e, None, None, o.progress)?;
             }
         }
         if self.sh.inner.opts.persist_every_step {
@@ -620,25 +634,32 @@ impl Driver {
                         let stopped_by = (e.kind == ErrorKind::Timeout).then(|| format!("timeout:{}", step.id));
                         self.fail_thread(id, e, stopped_by)
                     }
-                    (Some(_), OnError::Goto(s)) => {
-                        let t = self.thread_mut(id);
-                        t.at = Some(s.clone());
-                        t.status = ThreadStatus::Running;
-                        Ok(())
+                    // The `on_error` step receives what this step received, as for any error.
+                    (Some(e), OnError::Goto(s)) => {
+                        self.thread_mut(id).input = Some(input);
+                        self.take_on_error(id, step, s, e, &prog)
                     }
                     _ => self.go(id, &step.id, mv, prog.seq),
                 }
             }
             Err(e) => {
                 self.sh.emitter.emit(ended);
-                self.step_failed(id, step, e.in_step(&step.id), None, prog)
+                self.step_failed(id, step, e.in_step(&step.id), None, None, prog)
             }
         }
     }
 
     /// A step error goes to `on_error`: `fail` fails the thread, `skip` gives a null
     /// result (nothing saved) and follows `next:`, a step name goes there.
-    fn step_failed(&mut self, id: u32, step: &Step, e: RunError, stopped_by: Option<String>, prog: Progress) -> Flow {
+    fn step_failed(
+        &mut self,
+        id: u32,
+        step: &Step,
+        e: RunError,
+        stopped_by: Option<String>,
+        case: Option<usize>,
+        prog: Progress,
+    ) -> Flow {
         let stopped_by = stopped_by.or_else(|| (e.kind == ErrorKind::Timeout).then(|| format!("timeout:{}", step.id)));
         self.thread_mut(id).progress = None;
         match &step.on_error {
@@ -646,6 +667,10 @@ impl Driver {
             OnError::Skip => {
                 if !matches!(step.action, Action::Route) {
                     self.thread_mut(id).last = Some(Value::Null);
+                }
+                // The case the step took for its null result (its `say:` told there).
+                if let Some(mv) = case.and_then(|i| flow::case_move(step, i)) {
+                    return self.go(id, &step.id, mv, prog.seq);
                 }
                 let locals = IndexMap::new();
                 let input = self.input_of(id);
@@ -666,23 +691,40 @@ impl Driver {
                     Err(e2) => self.fail_thread(id, e2.in_step(&step.id), None),
                 }
             }
-            OnError::Goto(s) => {
-                let carry = match self.edge_says(id, step, &step.on_error_say, &prog) {
-                    Ok(c) => c,
-                    Err(e2) => return self.fail_thread(id, e2.in_step(&step.id), None),
-                };
-                let t = self.thread_mut(id);
-                t.at = Some(s.clone());
-                t.status = ThreadStatus::Running;
-                t.carry = carry;
-                Ok(())
-            }
+            OnError::Goto(s) => self.take_on_error(id, step, s, e, &prog),
         }
+    }
+
+    /// Take the `on_error` edge to step `to` after `e`: its `say:` is told as `to`
+    /// starts. A message that cannot be rendered fails the thread with `e` itself, the
+    /// message's own error noted in it.
+    fn take_on_error(&mut self, id: u32, step: &Step, to: &StepId, e: RunError, prog: &Progress) -> Flow {
+        let carry = match self.edge_says(id, step, &step.on_error_say, prog, "on_error") {
+            Ok(c) => c,
+            Err(e2) => {
+                let mut e = e;
+                e.message = format!("{} (and its `on_error` message could not be told: {})", e.message, e2.message);
+                return self.fail_thread(id, e, None);
+            }
+        };
+        let t = self.thread_mut(id);
+        t.at = Some(to.clone());
+        t.status = ThreadStatus::Running;
+        t.carry = carry;
+        Ok(())
     }
 
     /// Render an edge's `say:` from where the thread is (the failing step's input and
     /// the state before it), to be told as the thread's next step starts.
-    fn edge_says(&self, id: u32, step: &Step, says: &[SayHook], prog: &Progress) -> Result<Vec<SayRequest>, RunError> {
+    /// `seg` is the key's segment for the edge (`<step>#<n>.<seg>.<person>`).
+    fn edge_says(
+        &self,
+        id: u32,
+        step: &Step,
+        says: &[SayHook],
+        prog: &Progress,
+        seg: &str,
+    ) -> Result<Vec<SayRequest>, RunError> {
         if says.is_empty() {
             return Ok(vec![]);
         }
@@ -712,7 +754,7 @@ impl Driver {
                     None => None,
                 };
                 Ok(SayRequest {
-                    key: format!("{at}.edge.{}", h.to),
+                    key: format!("{at}.{seg}.{}", h.to),
                     run_id: self.sh.run_id,
                     step: step.id.clone(),
                     to: h.to.clone(),
