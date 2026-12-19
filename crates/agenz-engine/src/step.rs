@@ -856,22 +856,36 @@ impl StepRun {
             return Ok(Turn::Final(self.final_value(pa.returns.as_ref(), v, "mocked answer")?));
         }
         let p = self.p();
-        let req = ChatRequest {
-            model: String::new(),
-            messages: pp.messages.clone(),
-            tools: llm::tool_specs(p, &pa.tools, &self.sh.inner.registry),
-            response_format: pa.returns.as_ref().map(|t| llm::response_format(p, t)),
-            params: Default::default(),
-            stream: false,
-        };
-        let cx = self.cx();
-        let left = || self.left();
-        let resp = llm::call_model(&self.sh, &pa.model, req, &cx, self.token_sink(), &left).await?;
-        if resp.message.tool_calls().is_empty() || pa.tools.is_empty() {
+        // A final answer that does not fit `returns:` is shown back to the model with
+        // what is wrong, up to `REPAIRS` times; the repair turns stay out of `progress`.
+        let mut messages = pp.messages.clone();
+        let mut repairs = 0;
+        loop {
+            let req = ChatRequest {
+                model: String::new(),
+                messages: messages.clone(),
+                tools: llm::tool_specs(p, &pa.tools, &self.sh.inner.registry),
+                response_format: pa.returns.as_ref().map(|t| llm::response_format(p, t)),
+                params: Default::default(),
+                stream: false,
+            };
+            let cx = self.cx();
+            let left = || self.left();
+            let resp = llm::call_model(&self.sh, &pa.model, req, &cx, self.token_sink(), &left).await?;
+            if !(resp.message.tool_calls().is_empty() || pa.tools.is_empty()) {
+                return Ok(Turn::Calls(resp.message));
+            }
             let text = resp.message.joined_text();
-            return Ok(Turn::Final(self.final_value(pa.returns.as_ref(), Value::String(text), "the model's reply")?));
+            match self.final_value(pa.returns.as_ref(), Value::String(text.clone()), "the model's reply") {
+                Ok(v) => return Ok(Turn::Final(v)),
+                Err(e) if e.kind == ErrorKind::InvalidOutput && repairs < llm::REPAIRS => {
+                    repairs += 1;
+                    messages.push(Message::assistant(text));
+                    messages.push(Message::user(llm::repair_prompt(&e.message)));
+                }
+                Err(e) => return Err(e),
+            }
         }
-        Ok(Turn::Calls(resp.message))
     }
 
     /// `prompt`: the model, with the tools it may call (each through its `confirm:`),

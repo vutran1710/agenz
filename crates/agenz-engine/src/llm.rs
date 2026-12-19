@@ -176,3 +176,12 @@ mod tests {
         assert_eq!(parse_json(src).ok(), expected);
     }
 }
+
+/// How many times a model is asked to fix a reply that does not fit its type, after its
+/// first reply. Internal: there is no setting.
+pub(crate) const REPAIRS: u32 = 2;
+
+/// What the model is told when its reply does not fit.
+pub(crate) fn repair_prompt(problem: &str) -> String {
+    format!("Your answer does not match the required format: {problem}. Reply again with only the corrected answer.")
+}

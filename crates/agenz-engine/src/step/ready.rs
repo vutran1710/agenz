@@ -20,6 +20,9 @@ use crate::llm;
 use crate::scope::eval_value;
 use crate::shared::ReadyProgress;
 
+/// Checks a live reply's text; an `InvalidOutput` error is shown back to the model.
+type Check<'a> = Option<&'a (dyn Fn(&str) -> Result<(), RunError> + Send + Sync)>;
+
 /// What one model call gave: the mock's value with its confidence, or the model's text.
 enum Called {
     Mocked(Value, f64),
@@ -101,7 +104,9 @@ impl StepRun {
     }
 
     /// One model call: mocked (one mock lookup per call), or the model with this
-    /// system prompt, user message and response format.
+    /// system prompt, user message and response format. A live reply that fails `check`
+    /// is shown back to the model with what is wrong, up to `llm::REPAIRS` times.
+    #[allow(clippy::too_many_arguments)]
     async fn ready_call(
         &self,
         ra: &ReadyAction,
@@ -110,6 +115,7 @@ impl StepRun {
         user: String,
         response_format: Option<ResponseFormat>,
         stream: bool,
+        check: Check<'_>,
     ) -> Result<Called, RunError> {
         let call = rp.calls;
         rp.calls += 1;
@@ -121,19 +127,31 @@ impl StepRun {
             let v = m.value.clone().map_err(|e| RunError::new(ErrorKind::Gateway, e))?;
             return Ok(Called::Mocked(v, m.confidence_at(call)));
         }
-        let req = ChatRequest {
-            model: String::new(),
-            messages: vec![Message::system(system), Message::user(user)],
-            tools: vec![],
-            response_format,
-            params: Default::default(),
-            stream: false,
-        };
-        let cx = self.cx();
-        let left = || self.left();
-        let tokens = if stream { self.token_sink() } else { None };
-        let resp = llm::call_model(&self.sh, &ra.model, req, &cx, tokens, &left).await?;
-        Ok(Called::Live(resp.message.joined_text()))
+        let mut messages = vec![Message::system(system), Message::user(user)];
+        let mut repairs = 0;
+        loop {
+            let req = ChatRequest {
+                model: String::new(),
+                messages: messages.clone(),
+                tools: vec![],
+                response_format: response_format.clone(),
+                params: Default::default(),
+                stream: false,
+            };
+            let cx = self.cx();
+            let left = || self.left();
+            let tokens = if stream { self.token_sink() } else { None };
+            let resp = llm::call_model(&self.sh, &ra.model, req, &cx, tokens, &left).await?;
+            let text = resp.message.joined_text();
+            match check.map(|c| c(&text)) {
+                Some(Err(e)) if e.kind == ErrorKind::InvalidOutput && repairs < llm::REPAIRS => {
+                    repairs += 1;
+                    messages.push(Message::assistant(text));
+                    messages.push(Message::user(llm::repair_prompt(&e.message)));
+                }
+                _ => return Ok(Called::Live(text)),
+            }
+        }
     }
 
     /// A live JSON reply, parsed.
@@ -154,27 +172,38 @@ impl StepRun {
     ) -> Result<(String, f64), RunError> {
         let user = format!("Categories: {}\n\n{value}", c.categories.join(", "));
         let system = system_prompt(ReadyKind::Classify).to_string();
-        let (class, confidence) =
-            match self.ready_call(ra, rp, system, user, Some(classify_format(c.categories)), false).await? {
-                Called::Mocked(Value::String(s), conf) => (s, conf),
-                Called::Mocked(Value::Object(o), conf) => (
-                    o.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
-                    o.get("confidence").and_then(Value::as_f64).unwrap_or(conf),
-                ),
-                Called::Mocked(other, _) => {
-                    return Err(invalid(format!(
-                        "a mocked category must be text, found {}",
-                        agenz_model::json::compact(&other)
-                    )));
-                }
-                Called::Live(t) => {
-                    let v = Self::json_reply(&t, "the classification")?;
-                    (
-                        v.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
-                        v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0),
-                    )
-                }
-            };
+        let check = |t: &str| -> Result<(), RunError> {
+            let class =
+                Self::json_reply(t, "the classification")?.get("class").and_then(Value::as_str).map(String::from);
+            match class {
+                Some(k) if c.categories.contains(&k) => Ok(()),
+                Some(k) => Err(invalid(format!("`{k}` is not a category ({})", c.categories.join(", ")))),
+                None => Err(invalid("the classification has no `class`")),
+            }
+        };
+        let (class, confidence) = match self
+            .ready_call(ra, rp, system, user, Some(classify_format(c.categories)), false, Some(&check))
+            .await?
+        {
+            Called::Mocked(Value::String(s), conf) => (s, conf),
+            Called::Mocked(Value::Object(o), conf) => (
+                o.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
+                o.get("confidence").and_then(Value::as_f64).unwrap_or(conf),
+            ),
+            Called::Mocked(other, _) => {
+                return Err(invalid(format!(
+                    "a mocked category must be text, found {}",
+                    agenz_model::json::compact(&other)
+                )));
+            }
+            Called::Live(t) => {
+                let v = Self::json_reply(&t, "the classification")?;
+                (
+                    v.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0),
+                )
+            }
+        };
         if !c.categories.contains(&class) {
             return Err(invalid(format!("`{class}` is not a category ({})", c.categories.join(", "))));
         }
@@ -211,8 +240,15 @@ impl StepRun {
             "required": ["question", "labels"],
             "additionalProperties": false
         });
-        let got =
-            self.ready_call(ra, rp, TRANSLATE_PROMPT.to_string(), user, Some(format("translation", schema)), false);
+        let got = self.ready_call(
+            ra,
+            rp,
+            TRANSLATE_PROMPT.to_string(),
+            user,
+            Some(format("translation", schema)),
+            false,
+            None,
+        );
         match got.await {
             Ok(Called::Live(t)) => match llm::parse_json(&t) {
                 Ok(v) => rp.translated = Some(v),
@@ -263,7 +299,11 @@ impl StepRun {
         let user = format!("Fields:\n{}\n\n{value}", fields.join("\n"));
         let schema = self.nullable_record(&rec.fields);
         let system = system_prompt(ReadyKind::Extract).to_string();
-        let v = match self.ready_call(ra, rp, system, user, Some(format("extraction", schema)), false).await? {
+        let json_check = |t: &str| Self::json_reply(t, "the extraction").map(|_| ());
+        let v = match self
+            .ready_call(ra, rp, system, user, Some(format("extraction", schema)), false, Some(&json_check))
+            .await?
+        {
             Called::Mocked(v, _) => v,
             Called::Live(t) => Self::json_reply(&t, "the extraction")?,
         };
@@ -299,8 +339,15 @@ impl StepRun {
             let user = format!("Field: {}\n\n{answer}", Self::field_line(field, ty));
             let value = "value".to_string();
             let schema = self.nullable_record([(&value, ty)]);
-            let called =
-                self.ready_call(ra, rp, EXTRACT_FIELD_PROMPT.to_string(), user, Some(format("field", schema)), false);
+            let called = self.ready_call(
+                ra,
+                rp,
+                EXTRACT_FIELD_PROMPT.to_string(),
+                user,
+                Some(format("field", schema)),
+                false,
+                None,
+            );
             match called.await? {
                 Called::Live(t) => Self::json_reply(&t, "the field's value")?.get("value").cloned().unwrap_or_default(),
                 Called::Mocked(v, _) => v,
@@ -394,8 +441,15 @@ impl StepRun {
             "additionalProperties": false
         });
         let system = system_prompt(ReadyKind::Guard).to_string();
+        let check = |t: &str| -> Result<(), RunError> {
+            let v = Self::json_reply(t, "the guard's verdict")?;
+            match v.get("verdict").and_then(Value::as_str).map(str::to_lowercase).as_deref() {
+                Some("safe" | "unsafe") => Ok(()),
+                _ => Err(invalid(format!("the guard's verdict is not `safe` or `unsafe`: {t}"))),
+            }
+        };
         let v = match self
-            .ready_call(ra, &mut rp, system, value.to_string(), Some(format("guard", schema)), false)
+            .ready_call(ra, &mut rp, system, value.to_string(), Some(format("guard", schema)), false, Some(&check))
             .await?
         {
             Called::Mocked(v, _) => v,
@@ -435,7 +489,7 @@ impl StepRun {
         let user = format!("Facts:\n{facts}\n\nMessage, as a JSON string:\n{quoted}");
         let system = system_prompt(ReadyKind::Reply).to_string();
         let mut rp = self.ready_progress();
-        self.text_reply(self.ready_call(ra, &mut rp, system, user, None, true).await?)
+        self.text_reply(self.ready_call(ra, &mut rp, system, user, None, true, None).await?)
     }
 
     async fn ready_summarize(&self, ra: &ReadyAction, length: Length, value: &str) -> Result<Value, RunError> {
@@ -444,7 +498,7 @@ impl StepRun {
         }
         let system = system_prompt(ReadyKind::Summarize).replace("{length}", length_words(length));
         let mut rp = self.ready_progress();
-        self.text_reply(self.ready_call(ra, &mut rp, system, value.to_string(), None, false).await?)
+        self.text_reply(self.ready_call(ra, &mut rp, system, value.to_string(), None, false, None).await?)
     }
 
     fn text_reply(&self, called: Called) -> Result<Value, RunError> {
