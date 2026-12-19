@@ -28,6 +28,7 @@ mod clock;
 mod driver;
 mod flow;
 mod llm;
+mod meta;
 mod scope;
 mod shared;
 mod state;

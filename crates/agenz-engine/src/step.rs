@@ -10,7 +10,7 @@ use std::time::Duration;
 use agenz_model::{
     AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, Hook, HostError, Message, Need,
     Part, PersonTool, Pick, PromptAction, RunAction, RunError, SayHook, SayRequest, Step, StepId, ToolAction, ToolDecl,
-    ToolRunner, Ty, ValueExpr,
+    Meta, ToolRunner, Ty, ValueExpr,
 };
 use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
 use indexmap::IndexMap;
@@ -39,8 +39,12 @@ pub(crate) struct StepJob {
     pub step: StepId,
     /// What the step receives: `$input`.
     pub input: Value,
+    /// `$input._meta`.
+    pub input_meta: Meta,
     /// The thread's state.
     pub view: IndexMap<String, Value>,
+    /// `_meta` of the state's fields.
+    pub metas: IndexMap<String, Meta>,
     pub runs: IndexMap<String, u32>,
     pub steps: u32,
     /// Answers received (by `resume` or earlier in this step), by key.
@@ -69,6 +73,8 @@ pub(crate) enum Outcome {
         case: Option<usize>,
         /// A message after the action that was not delivered: `on_error` decides.
         hook_error: Option<RunError>,
+        /// The result's `_meta` (`None` without a result).
+        meta: Option<Meta>,
     },
     /// Waiting for a person.
     Paused,
@@ -92,6 +98,8 @@ pub(crate) struct StepOutcome {
     pub progress: Progress,
 }
 
+// One per step run, moved straight into an `Outcome`: boxing would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 enum Body {
     Done {
         result: Option<Value>,
@@ -101,6 +109,7 @@ enum Body {
         case: Option<usize>,
         /// A `say:` or case `say:` that could not be delivered after the action ran.
         hook_error: Option<RunError>,
+        meta: Option<Meta>,
     },
     Paused,
 }
@@ -118,10 +127,14 @@ struct StepRun {
     /// The action's result, once it ran: kept if the step's time runs out while its
     /// messages after the action are being delivered.
     acted: Mutex<Option<Acted>>,
+    /// The step's own rating of its result, when it has one (a model's, a tool's
+    /// `_meta`, a person's answer).
+    own: Mutex<Option<Meta>>,
 }
 
-/// An action that ran: its result, the inline answers, and whether it was `return`.
-type Acted = (Option<Value>, IndexMap<String, Value>, bool);
+/// An action that ran: its result, the inline answers, whether it was `return`, and
+/// the result's `_meta`.
+type Acted = (Option<Value>, IndexMap<String, Value>, bool, Option<Meta>);
 
 /// Run one step and report what happened.
 pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
@@ -158,6 +171,7 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
         progress: Mutex::new(progress),
         cx_cancel,
         acted: Mutex::default(),
+        own: Mutex::default(),
     };
     enum Stop {
         Timeout,
@@ -191,8 +205,8 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
     };
     let acted = run.acted.lock().unwrap_or_else(|p| p.into_inner()).take();
     let outcome = match res {
-        Ok(Ok(Body::Done { result, locals, returned, case, hook_error })) => {
-            Outcome::Done { result, locals, returned, case, hook_error: hook_error.map(|e| e.in_step(&id)) }
+        Ok(Ok(Body::Done { result, locals, returned, case, hook_error, meta })) => {
+            Outcome::Done { result, locals, returned, case, hook_error: hook_error.map(|e| e.in_step(&id)), meta }
         }
         Ok(Ok(Body::Paused)) => Outcome::Paused,
         Ok(Err(e)) if e.kind == ErrorKind::Cancelled && cancelled => Outcome::Cancelled,
@@ -200,8 +214,8 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
         // The action ran and its time ran out while its messages were being told: the
         // result stands, and the timeout is a message not delivered (`on_error` decides).
         Err(Stop::Timeout) => match acted {
-            Some((result, locals, returned)) => {
-                Outcome::Done { result, locals, returned, case: None, hook_error: Some(timed_out()) }
+            Some((result, locals, returned, meta)) => {
+                Outcome::Done { result, locals, returned, case: None, hook_error: Some(timed_out()), meta }
             }
             None => Outcome::Failed { error: timed_out(), stopped_by: Some(format!("timeout:{id}")), case: None },
         },
@@ -293,7 +307,50 @@ impl StepRun {
             runs: &self.job.runs,
             steps: self.job.steps,
             locals,
+            metas: &self.job.metas,
+            input_meta: &self.job.input_meta,
         }
+    }
+
+    /// Set the step's own rating of its result.
+    fn rate(&self, m: Meta) {
+        *self.own.lock().unwrap_or_else(|p| p.into_inner()) = Some(m);
+    }
+
+    /// The result's `_meta`: the step's own rating combined, as `meta.confidence` says,
+    /// with the confidence of each value it read that holds something now; then the
+    /// extra fields of its own rating and of `meta:`.
+    fn result_meta(&self, result: &Value, locals: &IndexMap<String, Value>) -> Result<Meta, RunError> {
+        let own = self.own.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let scope = self.scope(locals);
+        let reads: Vec<f64> = self
+            .step
+            .rated_reads
+            .iter()
+            .filter(|r| scope.present(r))
+            .map(|r| scope.meta_of(r).confidence)
+            .collect();
+        let spec = &self.step.meta;
+        let base = crate::meta::combine(&spec.confidence, own.as_ref().map(|m| m.confidence), &reads);
+        let mut meta = Meta { confidence: base, extra: own.map(|m| m.extra).unwrap_or_default() };
+        if spec.is_default() {
+            return Ok(meta);
+        }
+        // `meta:` may read the step's own result, with `_meta` as combined so far.
+        let mut view = self.view_with(Some(result));
+        view.insert(self.step.id.to_string(), result.clone());
+        let mut metas = self.job.metas.clone();
+        metas.insert(self.step.id.to_string(), meta.clone());
+        let scope = ThreadScope { state: &view, metas: &metas, ..self.scope(locals) };
+        if let agenz_model::Combine::Expr(e) = &spec.confidence {
+            let v = self.sh.inner.compiled.eval(*e, &scope).map_err(RunError::from)?;
+            meta.confidence = crate::meta::checked(&v)?;
+        }
+        for (k, ve) in &spec.extra {
+            let v = eval_value(&self.sh.inner.compiled, ve, &scope).map_err(RunError::from)?;
+            meta.extra.insert(k.clone(), v);
+        }
+        Ok(meta)
     }
 
     fn eval(&self, v: &ValueExpr, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
@@ -376,7 +433,30 @@ impl StepRun {
             Action::Return { value } => (Some(self.eval(value, &locals)?), true),
             Action::Route => (None, false),
         };
-        *self.acted.lock().unwrap_or_else(|p| p.into_inner()) = Some((result.clone(), locals.clone(), returned));
+        let mut result = result;
+        if matches!(step.action, Action::Tool(_) | Action::Run(_))
+            && let Some(v) = result.as_mut()
+        {
+            let what = match &step.action {
+                Action::Tool(ta) => format!("tool `{}`", ta.tool),
+                Action::Run(ra) => format!("handler `{}`", ra.handler),
+                _ => unreachable!(),
+            };
+            match agenz_model::lift_meta(v) {
+                Ok(Some(m)) => self.rate(m),
+                Ok(None) => {}
+                Err(e) => return Err(RunError::new(ErrorKind::Host, format!("{what} returned a bad `_meta`: {e}"))),
+            }
+        }
+        if matches!(step.action, Action::Ask(_)) && self.own.lock().unwrap_or_else(|p| p.into_inner()).is_none() {
+            self.rate(Meta::certain());
+        }
+        let meta = match &result {
+            Some(v) => Some(self.result_meta(v, &locals)?),
+            None => None,
+        };
+        *self.acted.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((result.clone(), locals.clone(), returned, meta.clone()));
         // After the action: the step's `say:`, then the `say:` of the case it takes.
         // A delivery error no longer undoes the action: the driver applies `on_error`.
         let mut case = None;
@@ -400,7 +480,7 @@ impl StepRun {
                 }
             }
         }
-        Ok(Body::Done { result, locals, returned, case, hook_error })
+        Ok(Body::Done { result, locals, returned, case, hook_error, meta })
     }
 
     /// The `next:` case a step skipped with `on_error: skip` takes for its null result,
@@ -566,6 +646,8 @@ impl StepRun {
                     RunError::new(ErrorKind::InvalidAnswer, format!("the default answer of `{key}`: {m}"))
                 })?;
                 self.log().answers.insert(key.clone(), v.clone());
+                // Nobody answered: the default is a guess.
+                self.rate(Meta::empty());
                 Ok(v)
             }
             None => Err(RunError::new(ErrorKind::Timeout, format!("nobody answered `{key}` in time"))),

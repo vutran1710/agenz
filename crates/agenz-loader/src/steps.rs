@@ -719,6 +719,8 @@ impl<'a, 's> Pass2<'a, 's> {
         };
         let mut spec = MetaSpec::default();
         let mut ok = true;
+        // Evaluated after the action, like `match:`: it may read the step's own result.
+        let was = std::mem::replace(&mut self.in_match, true);
         for (k, _, v) in entries {
             let kpath = join(&mpath, k);
             if k == "confidence" {
@@ -751,6 +753,7 @@ impl<'a, 's> Pass2<'a, 's> {
                 }
             }
         }
+        self.in_match = was;
         ok.then_some(spec)
     }
 

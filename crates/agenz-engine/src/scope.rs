@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use agenz_expr::{Compiled, Scope};
-use agenz_model::{EvalError, ValueExpr};
+use agenz_model::{EvalError, Meta, ValueExpr};
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
@@ -22,6 +22,37 @@ pub(crate) struct ThreadScope<'a> {
     pub steps: u32,
     /// `_` in checks, inline-ask placeholders, a confirmation's tool input fields.
     pub locals: &'a IndexMap<String, Value>,
+    /// `_meta` of the fields in `state`.
+    pub metas: &'a IndexMap<String, Meta>,
+    /// `_meta` of `input`.
+    pub input_meta: &'a Meta,
+}
+
+impl ThreadScope<'_> {
+    /// The `_meta` of what a root names: a written field's own, confidence 1 for a value
+    /// with none (the run's text, app facts, a run saved before 0.5), 0 for nothing.
+    pub fn meta_of(&self, root: &str) -> Meta {
+        match root {
+            "input" => self.input_meta.clone(),
+            "run.input" | "context" => Meta::certain(),
+            f if self.masked.iter().any(|m| m == f) => Meta::empty(),
+            f => match (self.metas.get(f), self.state.get(f)) {
+                (Some(m), _) => m.clone(),
+                (None, Some(v)) if !v.is_null() => Meta::certain(),
+                _ => Meta::empty(),
+            },
+        }
+    }
+
+    /// Whether a root holds a value now: only those count toward a step's confidence.
+    pub fn present(&self, root: &str) -> bool {
+        match root {
+            "input" => !self.input.is_null(),
+            "run.input" | "context" => true,
+            f if self.masked.iter().any(|m| m == f) => false,
+            f => self.state.get(f).is_some_and(|v| !v.is_null()),
+        }
+    }
 }
 
 impl Scope for ThreadScope<'_> {
@@ -62,6 +93,9 @@ impl Scope for ThreadScope<'_> {
     }
     fn local(&self, name: &str) -> Option<Cow<'_, Value>> {
         self.locals.get(name).map(Cow::Borrowed)
+    }
+    fn meta(&self, root: &str) -> Value {
+        self.meta_of(root).to_value()
     }
 }
 

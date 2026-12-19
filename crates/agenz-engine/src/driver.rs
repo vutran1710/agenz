@@ -12,7 +12,7 @@ use agenz_model::checkpoint::CHECKPOINT_SCHEMA_VERSION;
 use agenz_model::{
     Action, AgentRef, AskRequest, Branch, Checkpoint, ErrorKind, Event, Hook, MAIN_THREAD, OnError, OnLimit, Program,
     ReadyKind, RunError, RunId, RunInput, RunMeta, RunResult, RunStatus, SayHook, SayRequest, Step, StepId, StoreError,
-    Thread, ThreadStatus, Wait, Write,
+    Meta, Thread, ThreadStatus, Wait, Write,
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -137,6 +137,19 @@ impl Driver {
         &mut self.cp.threads[i]
     }
 
+    /// The `_meta` of the state a thread sees.
+    fn metas(&self, id: u32) -> &IndexMap<String, Meta> {
+        match self.thread(id).and_then(|t| t.branch.as_ref()) {
+            Some(b) => &b.metas,
+            None => &self.cp.metas,
+        }
+    }
+
+    /// The `_meta` of what the thread's next step receives.
+    fn input_meta_of(&self, id: u32) -> Meta {
+        self.thread(id).and_then(|t| t.input_meta.clone()).unwrap_or_default()
+    }
+
     /// The state a thread sees: the main state, or a branch's own.
     fn view(&self, id: u32) -> &IndexMap<String, Value> {
         match self.thread(id).and_then(|t| t.branch.as_ref()) {
@@ -233,6 +246,7 @@ impl Driver {
             let mut changed: Vec<&str> = vec![];
             for w in writes {
                 state::apply(&p, &mut self.cp.state, w)?;
+                state::apply_meta(&p, &mut self.cp.metas, w);
                 if !changed.contains(&w.field.as_str()) {
                     changed.push(&w.field);
                 }
@@ -245,6 +259,7 @@ impl Driver {
             let b = self.thread_mut(id).branch.as_mut().expect("branch");
             for w in writes {
                 state::apply(&p, &mut b.state, w)?;
+                state::apply_meta(&p, &mut b.metas, w);
                 b.writes.push(w.clone());
             }
         }
@@ -460,7 +475,9 @@ impl Driver {
     /// Start a step's task (`step_started`).
     fn start(&mut self, id: u32, step: &Step, prog: Progress, wait_error: Option<(RunError, Option<String>)>) {
         let view = self.view(id).clone();
+        let metas = self.metas(id).clone();
         let input = self.input_of(id);
+        let input_meta = self.input_meta_of(id);
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
         let carry = {
             let t = self.thread_mut(id);
@@ -478,7 +495,9 @@ impl Driver {
             branch,
             step: step.id.clone(),
             input,
+            input_meta,
             view,
+            metas,
             runs: self.cp.runs.clone(),
             steps: self.cp.steps_executed,
             answers: self.cp.answers.clone(),
@@ -535,12 +554,21 @@ impl Driver {
         self.cp.answers.retain(|k, _| !drop_keys.contains(k) && !own(k));
         self.cp.ask_deadlines.retain(|k, _| !drop_keys.contains(k) && !own(k));
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
-        let ended =
-            Event::StepEnded { step: o.step.clone(), branch, duration_ms: o.started.elapsed().as_millis() as u64, meta: None };
+        let ended_meta = match &o.outcome {
+            Outcome::Done { meta, .. } => meta.clone(),
+            _ => None,
+        };
+        let ended = Event::StepEnded {
+            step: o.step.clone(),
+            branch,
+            duration_ms: o.started.elapsed().as_millis() as u64,
+            meta: ended_meta,
+        };
         match o.outcome {
             Outcome::Paused => unreachable!("handled above"),
-            Outcome::Done { result, returned: true, hook_error, .. } => {
+            Outcome::Done { result, returned: true, hook_error, meta, .. } => {
                 self.sh.emitter.emit(ended);
+                self.thread_mut(id).last_meta = meta;
                 // A message after `return` not delivered: `on_error` applies, as on any
                 // step (`skip`: the run returns as decided, the message dropped).
                 match (hook_error, &step.on_error) {
@@ -565,8 +593,9 @@ impl Driver {
                     }
                 }
             }
-            Outcome::Done { result, locals, returned: false, case, hook_error } => {
-                self.complete_step(id, step, Done { result, locals: &locals, case, hook_error }, o.progress, ended)?;
+            Outcome::Done { result, locals, returned: false, case, hook_error, meta } => {
+                let done = Done { result, meta, locals: &locals, case, hook_error };
+                self.complete_step(id, step, done, o.progress, ended)?;
             }
             Outcome::Failed { error, stopped_by, case } => {
                 self.sh.emitter.emit(ended);
@@ -590,17 +619,20 @@ impl Driver {
     /// Save the result, then follow `next:` (evaluated on the state after the save).
     /// `done` is the step's finished run.
     fn complete_step(&mut self, id: u32, step: &Step, done: Done<'_>, prog: Progress, ended: Event) -> Flow {
-        let Done { result, locals, case, hook_error } = done;
+        let Done { result, meta, locals, case, hook_error } = done;
         let p = self.p();
         let writes: Vec<Write> = match (&step.save, &result) {
-            (Some(f), Some(v)) => vec![Write::new(f.clone(), v.clone())],
+            (Some(f), Some(v)) => vec![Write { field: f.clone(), value: v.clone(), meta: meta.clone() }],
             _ => vec![],
         };
         let mut view = self.view(id).clone();
+        let mut metas = self.metas(id).clone();
         let input = self.input_of(id);
+        let input_meta = self.input_meta_of(id);
         let mv = (|| {
             for w in &writes {
                 state::apply(&p, &mut view, w)?;
+                state::apply_meta(&p, &mut metas, w);
             }
             let scope = ThreadScope {
                 sh: &self.sh,
@@ -610,6 +642,8 @@ impl Driver {
                 runs: &self.cp.runs,
                 steps: self.cp.steps_executed,
                 locals,
+                metas: &metas,
+                input_meta: &input_meta,
             };
             if let Some(mv) = case.and_then(|i| flow::case_move(step, i)) {
                 return Ok(mv);
@@ -620,11 +654,16 @@ impl Driver {
             Ok(mv) => {
                 self.apply_writes(id, &writes).map_err(|e| End::Failed(e.in_step(&step.id), None))?;
                 let passed = passes_on(&p, step, &input, result.as_ref());
+                let keeps_input = passes_input(step);
                 let t = self.thread_mut(id);
                 if result.is_some() {
                     t.last = result;
+                    t.last_meta = meta.clone();
                 }
                 t.input = Some(passed);
+                if !keeps_input {
+                    t.input_meta = meta;
+                }
                 t.progress = None;
                 self.sh.emitter.emit(ended);
                 // A message after the action was not delivered: the result stands, and
@@ -636,7 +675,9 @@ impl Driver {
                     }
                     // The `on_error` step receives what this step received, as for any error.
                     (Some(e), OnError::Goto(s)) => {
-                        self.thread_mut(id).input = Some(input);
+                        let t = self.thread_mut(id);
+                        t.input = Some(input);
+                        t.input_meta = Some(input_meta);
                         self.take_on_error(id, step, s, e, &prog)
                     }
                     _ => self.go(id, &step.id, mv, prog.seq),
@@ -666,7 +707,9 @@ impl Driver {
             OnError::Fail => self.fail_thread(id, e, stopped_by),
             OnError::Skip => {
                 if !matches!(step.action, Action::Route) {
-                    self.thread_mut(id).last = Some(Value::Null);
+                    let t = self.thread_mut(id);
+                    t.last = Some(Value::Null);
+                    t.last_meta = Some(Meta::empty());
                 }
                 // The case the step took for its null result (its `say:` told there).
                 if let Some(mv) = case.and_then(|i| flow::case_move(step, i)) {
@@ -674,6 +717,7 @@ impl Driver {
                 }
                 let locals = IndexMap::new();
                 let input = self.input_of(id);
+                let input_meta = self.input_meta_of(id);
                 let mv = {
                     let scope = ThreadScope {
                         sh: &self.sh,
@@ -683,6 +727,8 @@ impl Driver {
                         runs: &self.cp.runs,
                         steps: self.cp.steps_executed,
                         locals: &locals,
+                        metas: self.metas(id),
+                        input_meta: &input_meta,
                     };
                     flow::next_move(&self.sh.inner.compiled, step, &Value::Null, &scope)
                 };
@@ -730,6 +776,7 @@ impl Driver {
         }
         let locals = IndexMap::new();
         let input = self.input_of(id);
+        let input_meta = self.input_meta_of(id);
         let scope = ThreadScope {
             sh: &self.sh,
             input: &input,
@@ -738,6 +785,8 @@ impl Driver {
             runs: &self.cp.runs,
             steps: self.cp.steps_executed,
             locals: &locals,
+            metas: self.metas(id),
+            input_meta: &input_meta,
         };
         let runs = self.cp.runs.get(step.id.as_str()).copied().unwrap_or(1);
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
@@ -803,6 +852,8 @@ impl Driver {
         seq: u32,
     ) {
         let snapshot = self.view(id).clone();
+        let snapshot_metas = self.metas(id).clone();
+        let passed_meta = self.thread(id).and_then(|t| t.input_meta.clone());
         // Each branch receives what the forking step passed on; the join has no single
         // previous step, so it receives nothing (null).
         let passed = self.thread_mut(id).input.replace(Value::Null);
@@ -811,7 +862,7 @@ impl Driver {
             let next_id = first + index as u32;
             self.cp.threads.push(Thread {
                 id: next_id,
-                input_meta: None,
+                input_meta: passed_meta.clone(),
                 last_meta: None,
                 status: ThreadStatus::Running,
                 at: Some(start.clone()),
@@ -819,7 +870,7 @@ impl Driver {
                 input: passed.clone(),
                 branch: Some(Branch {
                     parent: id,
-                    metas: IndexMap::new(),
+                    metas: snapshot_metas.clone(),
                     fork: from.clone(),
                     start,
                     group: seq,
@@ -995,6 +1046,7 @@ impl Driver {
         }
         self.tasks.abort_all();
         let last = self.thread(MAIN_THREAD).and_then(|t| t.last.clone());
+        let last_meta = self.thread(MAIN_THREAD).and_then(|t| t.last_meta.clone()).unwrap_or_default();
         let (status, output, partial, error, stopped_by) = match end {
             End::Completed => (RunStatus::Completed, Some(last.unwrap_or(Value::Null)), None, None, None),
             End::Failed(e, sb) => (RunStatus::Failed, None, None, Some(e), sb),
@@ -1007,9 +1059,10 @@ impl Driver {
         self.cp.ask_deadlines.clear();
         self.cp.usage = self.sh.usage.lock().expect("usage").clone();
         self.cp.active_time_ms = self.sh.clock.elapsed().as_millis() as u64;
+        let output_meta = output.as_ref().map(|_| last_meta);
         let mut result = RunResult {
             run_id: self.cp.run_id,
-            output_meta: None,
+            output_meta,
             agent: self.sh.inner.program.name.clone(),
             status,
             output,
@@ -1270,6 +1323,16 @@ fn _assert_send() {
 /// routing step, `classify`, `guard`) passes on what it received; an ask with
 /// `allow_other` answered in the person's own words passes on the words as text; every
 /// other step passes on its result.
+/// Whether a step passes on what it received (and so its `_meta`): routing steps,
+/// `classify` and `guard`.
+fn passes_input(step: &Step) -> bool {
+    match &step.action {
+        Action::Route => true,
+        Action::Ready(r) => matches!(r.kind.kind(), ReadyKind::Classify | ReadyKind::Guard),
+        _ => false,
+    }
+}
+
 fn passes_on(p: &Program, step: &Step, input: &Value, result: Option<&Value>) -> Value {
     match &step.action {
         Action::Route => input.clone(),
@@ -1288,6 +1351,8 @@ fn passes_on(p: &Program, step: &Step, input: &Value, result: Option<&Value>) ->
 /// chose one), and a message after its action that could not be delivered.
 pub(crate) struct Done<'a> {
     pub result: Option<Value>,
+    /// The result's `_meta`.
+    pub meta: Option<Meta>,
     pub locals: &'a IndexMap<String, Value>,
     pub case: Option<usize>,
     pub hook_error: Option<RunError>,

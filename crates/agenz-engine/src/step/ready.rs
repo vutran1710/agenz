@@ -8,7 +8,7 @@ use agenz_model::ready::{
 };
 use agenz_model::schema::{SchemaMode, schema_for};
 use agenz_model::{
-    AskId, AskKind, ChatRequest, ErrorKind, EvalError, Length, Message, Ready, ReadyAction, ReadyKind, RecordTy,
+    AskId, AskKind, ChatRequest, ErrorKind, EvalError, Length, Message, Meta, Ready, ReadyAction, ReadyKind, RecordTy,
     ResponseFormat, RunError, Ty, ValueExpr,
 };
 use indexmap::IndexMap;
@@ -215,6 +215,7 @@ impl StepRun {
         let mut rp = self.ready_progress();
         let (class, confidence) = self.sort(ra, &mut rp, c, value).await?;
         self.keep(&rp);
+        self.rate(Meta::with_confidence(confidence));
         let class = if confidence >= c.min { class } else { c.categories.last().cloned().unwrap_or_default() };
         Ok(Value::String(class))
     }

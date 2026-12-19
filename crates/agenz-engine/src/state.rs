@@ -25,3 +25,18 @@ pub(crate) fn apply(program: &Program, state: &mut IndexMap<String, Value>, w: &
     state.insert(w.field.clone(), next);
     Ok(())
 }
+
+/// Keep a write's `_meta` beside its value: a field that keeps the latest value keeps
+/// the latest `_meta`; any other reducer keeps the lowest confidence of its writes, with
+/// the extra fields of the last.
+pub(crate) fn apply_meta(program: &Program, metas: &mut IndexMap<String, agenz_model::Meta>, w: &Write) {
+    let new = w.meta.clone().unwrap_or_default();
+    let keeps_latest = matches!(field_type(program, &w.field).as_ref(), FieldType::Last { .. });
+    let merged = match metas.get(&w.field) {
+        Some(old) if !keeps_latest => {
+            agenz_model::Meta { confidence: old.confidence.min(new.confidence), extra: new.extra }
+        }
+        _ => new,
+    };
+    metas.insert(w.field.clone(), merged);
+}
