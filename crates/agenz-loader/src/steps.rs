@@ -7,8 +7,8 @@
 use agenz_expr::ask::{AskCall, AskChoices, NAMED_ARGS, extract_asks};
 use agenz_expr::{Compiler, TypeEnv};
 use agenz_model::{
-    Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, DEFAULT_MAX_TOOL_ROUNDS, DiagCode, Dur,
-    ExprRef, FieldType, MatchOn, ModelDecl, Need, Next, OnError, Pattern, PersonDecl, PersonTool, Pick, PromptAction,
+    Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, Combine, DEFAULT_MAX_TOOL_ROUNDS, DiagCode, Dur,
+    ExprRef, FieldType, MatchOn, MetaSpec, ModelDecl, Need, Next, OnError, Pattern, PersonDecl, PersonTool, Pick, PromptAction,
     ReadyKind, RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction, ToolDecl, Ty,
     TypeDef, TypeTable, ValueExpr, Wait,
 };
@@ -50,7 +50,7 @@ pub(crate) enum Act {
 }
 
 const ACTIONS: &[&str] = &["prompt", "tool", "ask", "run", "return"];
-const COMMON: &[&str] = &["next", "match", "save", "wait", "check", "timeout", "on_error", "say", "say_before"];
+const COMMON: &[&str] = &["next", "match", "save", "wait", "check", "timeout", "on_error", "say", "say_before", "meta"];
 const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "returns"];
 /// The `classify:` action, replaced by `type: classify` in 0.2.0.
 const REMOVED_CLASSIFY: &str = "the `classify:` action was replaced by `type: classify` in 0.2.0: categories are \
@@ -643,6 +643,10 @@ pub(crate) struct Pass2<'a, 's> {
     locals: Vec<String>,
     /// The current step reads `$input`.
     reads_input: bool,
+    /// Compiling the step's action: roots read now count toward its confidence.
+    rating: bool,
+    /// The roots whose confidence counts (`Step::rated_reads`).
+    rated: IndexSet<String>,
     /// Inline asks found so far in the current step: their placeholders
     /// (`$__ask0`, `$__ask1`, ...) are numbered across all of the step's values.
     asks_in_step: usize,
@@ -691,14 +695,80 @@ impl<'a, 's> Pass2<'a, 's> {
             in_match: false,
             locals: vec![],
             reads_input: false,
+            rating: false,
+            rated: IndexSet::new(),
             asks_in_step: 0,
         }
+    }
+
+    /// A record written in the file may not set `_meta`: the engine does.
+    fn no_meta_key(&mut self, node: &Node, path: &str) {
+        if let Some(m) = node.get("_meta") {
+            self.d.at(DiagCode::ReservedField, &join(path, "_meta"), m, "`_meta` is set by the engine; use `meta:` on the step");
+        }
+    }
+
+    /// `meta:`: `confidence` (`min`, `max`, `avg` or an expression) and extra fields.
+    fn meta_spec(&mut self, n: &Node, path: &str, id: &str) -> Option<MetaSpec> {
+        const BAD: &str = "`meta.confidence` is `min`, `max`, `avg` or an expression giving a number from 0 to 1";
+        let Some(m) = n.get("meta") else { return Some(MetaSpec::default()) };
+        let mpath = join(path, "meta");
+        let Some(entries) = m.as_map() else {
+            self.d.at(DiagCode::Parse, &mpath, m, "`meta` is a map: `{ confidence: min, source: crm }`");
+            return None;
+        };
+        let mut spec = MetaSpec::default();
+        let mut ok = true;
+        for (k, _, v) in entries {
+            let kpath = join(&mpath, k);
+            if k == "confidence" {
+                match v.as_str() {
+                    Some("min") => spec.confidence = Combine::Min,
+                    Some("max") => spec.confidence = Combine::Max,
+                    Some("avg") => spec.confidence = Combine::Avg,
+                    _ => match self.value(v, &kpath, id, "meta.confidence") {
+                        Some((ValueExpr::Expr(e), t)) if matches!(t.strip_optional(), Ty::Int | Ty::Number | Ty::Json) => {
+                            spec.confidence = Combine::Expr(e.id)
+                        }
+                        Some((ValueExpr::Literal { value }, _))
+                            if value.as_f64().is_some_and(|c| (0.0..=1.0).contains(&c)) =>
+                        {
+                            spec.confidence = Combine::Fixed(value.as_f64().unwrap_or(1.0))
+                        }
+                        Some(_) => {
+                            self.d.at(DiagCode::InvalidMeta, &kpath, v, BAD);
+                            ok = false;
+                        }
+                        None => ok = false,
+                    },
+                }
+            } else {
+                match self.value(v, &kpath, id, &format!("meta.{k}")) {
+                    Some((ve, _)) => {
+                        spec.extra.insert(k.clone(), ve);
+                    }
+                    None => ok = false,
+                }
+            }
+        }
+        ok.then_some(spec)
     }
 
     fn note_roots(&mut self, roots: impl IntoIterator<Item = String>) {
         for r in roots {
             if r == "input" && !self.locals.contains(&r) {
                 self.reads_input = true;
+            }
+            if self.rating && !self.locals.contains(&r) {
+                let rated = match r.as_str() {
+                    "input" | "context" => Some(r.clone()),
+                    "run" => Some("run.input".to_string()),
+                    f if self.state.contains_key(f) => Some(r.clone()),
+                    _ => None,
+                };
+                if let Some(x) = rated {
+                    self.rated.insert(x);
+                }
             }
             if self.locals.contains(&r) || !self.state.contains_key(&r) {
                 continue;
@@ -1109,6 +1179,8 @@ impl<'a, 's> Pass2<'a, 's> {
         self.reads_input = false;
         self.in_match = false;
         self.asks_in_step = 0;
+        self.rated.clear();
+        self.rating = true;
         let n = s.node;
         let path = s.path.as_str();
         let id = s.id.as_str();
@@ -1240,6 +1312,9 @@ impl<'a, 's> Pass2<'a, 's> {
                     && self.tools.get(&name).and_then(|t| t.input.as_ref()).is_some_and(|input| {
                         !misfits(self.types, &Ty::record(Vec::<(String, Ty)>::new()), input).is_empty()
                     });
+                if let Some(w) = n.get("with") {
+                    self.no_meta_key(w, &join(path, "with"));
+                }
                 let with = match n.get("with") {
                     Some(w) => match self.value(w, &join(path, "with"), id, "with") {
                         Some((v, ty)) => Some((v, ty, w)),
@@ -1311,6 +1386,9 @@ impl<'a, 's> Pass2<'a, 's> {
                 if !self.handlers.contains(&handler) {
                     self.handlers.push(handler.clone());
                 }
+                if let Some(w) = n.get("with") {
+                    self.no_meta_key(w, &join(path, "with"));
+                }
                 let with = match n.get("with") {
                     Some(w) => match self.value(w, &join(path, "with"), id, "with") {
                         Some((v, _)) => Some(v),
@@ -1335,6 +1413,7 @@ impl<'a, 's> Pass2<'a, 's> {
             }
             Act::Return => {
                 let v = n.get("return").expect("return");
+                self.no_meta_key(v, &join(path, "return"));
                 let (value, ty) = self.value(v, &join(path, "return"), id, "return")?;
                 result_ty = ty;
                 for k in ["next", "match"] {
@@ -1352,6 +1431,8 @@ impl<'a, 's> Pass2<'a, 's> {
             Act::Route => Action::Route,
             Act::Ready(kind) => ready::action(self, s, shape, kind)?,
         };
+        self.rating = false;
+        let meta = self.meta_spec(n, path, id)?;
 
         // say_before: reads what is there before the action; say: may read the result.
         let say_before = match n.get("say_before") {
@@ -1472,8 +1553,8 @@ impl<'a, 's> Pass2<'a, 's> {
         }
         let step = Step {
             id: StepId::new(id),
-            meta: Default::default(),
-            rated_reads: vec![],
+            meta,
+            rated_reads: self.rated.iter().cloned().collect(),
             action,
             save: shape.save.clone(),
             next,

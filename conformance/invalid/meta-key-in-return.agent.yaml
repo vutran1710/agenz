@@ -1,0 +1,7 @@
+# expect: ReservedField @ steps.done.return._meta
+# `_meta` is set by the engine: a record written in the file can't carry it. Use `meta:`.
+name: meta-key-in-return
+model: anthropic/claude-haiku-5-5
+steps:
+  done:
+    return: { answer: ok, _meta: { confidence: 0.9 } }

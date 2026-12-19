@@ -1,0 +1,8 @@
+# expect: InvalidMeta @ steps.reply.meta.confidence
+# A confidence is a number from 0 to 1.
+name: meta-confidence-range
+model: anthropic/claude-haiku-5-5
+steps:
+  reply:
+    prompt: Answer the customer.
+    meta: { confidence: 1.5 }

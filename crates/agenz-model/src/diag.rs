@@ -51,6 +51,10 @@ pub enum DiagCode {
     UnknownTool,
     /// `ask:` and `confirm:` use only people in `ask:` (or the implicit `user`).
     UnknownPerson,
+    /// `_meta` is set by the engine: a record written in the file may not have it.
+    ReservedField,
+    /// `meta.confidence` is `min`, `max`, `avg` or an expression giving a number 0 to 1.
+    InvalidMeta,
     /// `next:` cases cover every possible value, or include `_`.
     NonExhaustiveMatch,
     /// A step never waits for a result that cannot arrive.
@@ -111,6 +115,8 @@ impl DiagCode {
             DiagCode::ReservedName => "ReservedName",
             DiagCode::UnknownTool => "UnknownTool",
             DiagCode::UnknownPerson => "UnknownPerson",
+            DiagCode::ReservedField => "ReservedField",
+            DiagCode::InvalidMeta => "InvalidMeta",
             DiagCode::NonExhaustiveMatch => "NonExhaustiveMatch",
             DiagCode::UnresolvableRead => "UnresolvableRead",
             DiagCode::NestingTooDeep => "NestingTooDeep",
@@ -144,6 +150,8 @@ impl DiagCode {
             InvalidName,
             UnknownTool,
             UnknownPerson,
+            ReservedField,
+            InvalidMeta,
             NonExhaustiveMatch,
             UnresolvableRead,
             NestingTooDeep,

@@ -1,0 +1,8 @@
+# expect: InvalidMeta @ steps.reply.meta.confidence
+# `confidence` is `min`, `max`, `avg` or an expression giving a number, not a word.
+name: meta-confidence-text
+model: anthropic/claude-haiku-5-5
+steps:
+  reply:
+    prompt: Answer the customer.
+    meta: { confidence: high }

@@ -249,3 +249,51 @@ fn ready_text_steps(
         other => panic!("unexpected {other:?}"),
     }
 }
+
+/// `meta:` on a step: how confidence combines (default `min`) and extra fields.
+#[rstest]
+#[case::default("    prompt: hi\n", agenz_model::Combine::Min, &[])]
+#[case::avg("    prompt: hi\n    meta: { confidence: avg }\n", agenz_model::Combine::Avg, &[])]
+#[case::max("    prompt: hi\n    meta: { confidence: max }\n", agenz_model::Combine::Max, &[])]
+#[case::expr_and_extra(
+    "    prompt: hi\n    meta: { confidence: \"min([$input._meta.confidence, 0.5])\", source: crm }\n",
+    agenz_model::Combine::Expr(agenz_model::ExprId(0)),
+    &["source"]
+)]
+fn meta_settings(#[case] step: &str, #[case] want: agenz_model::Combine, #[case] extra: &[&str]) {
+    let l = common::load_str(&format!("{H}steps:\n  a:\n{step}")).unwrap();
+    let m = &l.program.steps[&StepId::new("a")].meta;
+    match (&m.confidence, &want) {
+        (agenz_model::Combine::Expr(_), agenz_model::Combine::Expr(_)) => {}
+        (got, want) => assert_eq!(got, want),
+    }
+    assert_eq!(m.extra.keys().map(String::as_str).collect::<Vec<_>>(), extra);
+}
+
+/// What a step reads for its confidence: its prompt, `with:`, `from:` or action, plus
+/// `$input` when it works on it by default. Not `match:` or `say:`.
+#[rstest]
+#[case::prompt(
+    "  order:\n    prompt: find it\n  a:\n    prompt: \"Sum {{ $order }} for {{ $run.input }} and {{ $context.id }}\"\n    say: { user: \"{{ $missing_never }}\" }\n",
+    &["order", "run.input", "context"]
+)]
+#[case::ready_default("  a:\n    type: summarize\n", &["input"])]
+#[case::ready_from("  x:\n    prompt: hi\n  a:\n    type: summarize\n    from: $x\n", &["x"])]
+#[case::return_record(
+    "  x:\n    prompt: hi\n  y:\n    prompt: hi\n  a:\n    return: { total: \"$x + $y\" }\n",
+    &["x", "y"]
+)]
+#[case::not_match(
+    "  x:\n    prompt: hi\n  a:\n    prompt: hi\n    match: $x\n    next: { _: end }\n",
+    &[]
+)]
+fn rated_reads(#[case] steps: &str, #[case] want: &[&str]) {
+    let src = format!("{H}ask: {{ user: pause }}\nsteps:\n{steps}");
+    let l = common::load_str(&src.replace("{{ $missing_never }}", "hi")).unwrap_or_else(|e| panic!("{e:?}"));
+    let a = &l.program.steps[&StepId::new("a")];
+    let mut got = a.rated_reads.clone();
+    got.sort();
+    let mut want: Vec<String> = want.iter().map(|s| s.to_string()).collect();
+    want.sort();
+    assert_eq!(got, want);
+}

@@ -70,6 +70,8 @@ pub enum Combine {
     Min,
     Max,
     Avg,
+    /// A number written in the file.
+    Fixed(f64),
     /// A CEL expression giving a number from 0 to 1.
     Expr(ExprId),
 }
