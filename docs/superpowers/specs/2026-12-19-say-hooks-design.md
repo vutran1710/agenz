@@ -160,6 +160,12 @@ Decided with the user after the design above. Where they differ, this wins.
     or multi-select, with or without the person's own words (`pick`, `allow_other`).
     With no choices the answer is free text. The run pauses as for a tool's `confirm:` and resumes with the answer as
     the tool's result. The ask key is `<step>.ask.<n>`.
+- **A say is `say(who, message, metadata?)`.** A hook's person takes text, or the long
+  form `{ message: "…", metadata: <value> }`; metadata is any value (it may read
+  results), sent with the message: in the `said` event, the `http` POST body and a
+  plugin's `say`. A prompt step's model can call it as a tool too: `tools:
+  [say.customer]` or `[say]`, input `{ message, metadata? }`; it does not wait, and the
+  tool's result is that it was delivered.
 - So a clarifying question is a prompt step, and its output (the model's reply, written
   knowing the whole exchange) is what the next step receives:
 
