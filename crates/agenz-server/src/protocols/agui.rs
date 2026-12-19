@@ -287,8 +287,12 @@ impl Mapper {
             Event::AskPending { .. } => {}
             // Told to a named person, not necessarily the one watching the run: the app
             // decides whether to show it.
-            Event::Said { step, branch, to, message } => {
-                out.push(json!({"type": "CUSTOM", "name": "agenz.said", "value": {"step": step_name(step, *branch), "to": to, "message": message}}));
+            Event::Said { step, branch, to, message, metadata, hook } => {
+                let mut value = json!({"step": step_name(step, *branch), "to": to, "message": message, "hook": hook});
+                if let Some(m) = metadata {
+                    value["metadata"] = m.clone();
+                }
+                out.push(json!({"type": "CUSTOM", "name": "agenz.said", "value": value}));
             }
             Event::RunEnded { result } => out.extend(self.finish(result)),
         }
@@ -393,7 +397,7 @@ mod tests {
         &["TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT"]
     )]
     #[case::state(Event::StateUpdated { field: "count".into(), value: json!(2) }, &["STATE_DELTA"])]
-    #[case::said(Event::Said { step: "s".into(), branch: None, to: "lead".into(), message: "done".into() }, &["CUSTOM"])]
+    #[case::said(Event::Said { step: "s".into(), branch: None, to: "lead".into(), message: "done".into(), metadata: None, hook: agenz::model::Hook::After }, &["CUSTOM"])]
     fn event_mapping(#[case] event: Event, #[case] want: &[&str]) {
         let mut m = Mapper::new("t", "r");
         let out = m.map(&env(RunId::new(), event));

@@ -151,6 +151,15 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<Dur>,
     pub on_error: OnError,
+    /// `say_before:`: told once the step has its input, before its action runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub say_before: Vec<SayHook>,
+    /// `say:`: told after the step succeeds, before it routes; may read its result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub say: Vec<SayHook>,
+    /// `on_error: { to: <step>, say: … }`: told as the run takes that edge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_error_say: Vec<SayHook>,
     /// State fields this step reads anywhere (action, `with`, prompts, `match`,
     /// `check`), for waiting on parallel branches. Computed by the loader.
     pub reads: Vec<String>,
@@ -177,14 +186,13 @@ pub enum Action {
     /// `type: <kind>`: a ready-made step whose prompt is fixed inside Agenz.
     Ready(ReadyAction),
     Ask(AskAction),
-    /// `say: <person>`: tells them `message`, without waiting.
-    Say(SayAction),
     Run(RunAction),
     /// `return:`: ends the run with this value as its output.
     Return {
         value: ValueExpr,
     },
-    /// No action and a `match:`: only decides where to go.
+    /// No action: a `match:` that only decides where to go, or only hooks (`say:`).
+    /// Passes its input on.
     Route,
 }
 
@@ -195,7 +203,6 @@ impl Action {
             Action::Tool(_) => "tool",
             Action::Ready(r) => r.kind.kind().as_str(),
             Action::Ask(_) => "ask",
-            Action::Say(_) => "say",
             Action::Run(_) => "run",
             Action::Return { .. } => "return",
             Action::Route => "route",
@@ -328,11 +335,15 @@ pub struct AskAction {
     pub ask: AskId,
 }
 
+/// One message of a `say:` hook: `{ person: message }`. Telling does not wait.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SayAction {
+pub struct SayHook {
     /// Who is told: a name from the agent's `ask:` block, or `user`.
     pub to: String,
     pub message: TemplateRef,
+    /// `{ person: { message: …, metadata: … } }`: structured data sent with the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ValueExpr>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -457,6 +468,9 @@ pub struct Case {
     /// the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// `{ to: …, say: … }`: told when the run takes this case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub say: Vec<SayHook>,
 }
 
 /// A `next:` case pattern, resolved against the matched value's type.

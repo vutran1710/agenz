@@ -1,4 +1,5 @@
-# expect: Parse @ steps.a.next.yes
+# expect: Parse @ steps.a.next.yes.description
+# A case written as a mapping has `to:` and may have `say:`; nothing else.
 name: t
 model: anthropic/claude-haiku-5-5
 steps:

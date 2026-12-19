@@ -36,17 +36,44 @@ pub struct AskRequest {
     pub deadline_ms: Option<u64>,
 }
 
-/// What a person told something by a `say:` step receives. Nothing is answered.
+/// What a person told something by a `say:` hook receives. Nothing is answered.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SayRequest {
-    /// `<step>#<n>`: the step and how many times it has run, the same on every
-    /// delivery attempt of one message.
+    /// `<step>#<n>.<hook>.<person>` (`<step>#<n>.<branch>.…` in a parallel branch):
+    /// the same on every delivery attempt of one message.
     pub key: String,
     pub run_id: RunId,
     pub step: StepId,
     /// Who is told: a name from the agent's `ask:` block, or `user`.
     pub to: String,
     pub message: String,
+    /// Structured data sent with the message (`{ message, metadata }`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
+    /// When it was sent: before the step's action, after the step, or on an edge.
+    pub hook: Hook,
+}
+
+/// When a `say:` hook fires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hook {
+    /// `say_before:`: the step has its input; its action has not run.
+    Before,
+    /// `say:`: the step succeeded.
+    After,
+    /// A case's, or `on_error`'s, `say:`: the run takes that edge.
+    Edge,
+}
+
+impl Hook {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Hook::Before => "before",
+            Hook::After => "after",
+            Hook::Edge => "edge",
+        }
+    }
 }
 
 /// An ask, or a confirmation before a tool call.

@@ -1,0 +1,10 @@
+# expect: Parse @ steps.done.say
+# `say:` is a map `{ person: message }`.
+name: say-not-a-map
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+steps:
+  done:
+    prompt: "Summarize {{ $input }}"
+    say: [customer]

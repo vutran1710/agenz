@@ -721,6 +721,7 @@ impl Agent {
                             label: format!("{p:?}"),
                             target: target(t),
                             description: None,
+                            say: vec![],
                         })
                         .collect(),
                 },
@@ -768,6 +769,9 @@ impl Agent {
                     checks,
                     timeout: s.timeout,
                     on_error: s.on_error.clone(),
+                    say_before: vec![],
+                    say: vec![],
+                    on_error_say: vec![],
                     reads,
                     result_ty: s.result_ty(&self),
                     span: Default::default(),

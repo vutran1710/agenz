@@ -171,6 +171,33 @@ async fn stream_yields_tokens_and_ends_with_run_ended() {
     assert_eq!(s.result().await.unwrap().output, Some(json!("hello there friend")));
 }
 
+/// A step's output reaches the next step whole: the next step starts only after the
+/// streaming step ends, and its `$input` is the complete reply, never a part of it.
+#[tokio::test]
+async fn next_step_gets_the_whole_output() {
+    let llm = ScriptedLlm::new([Reply::text("Refunded in full")]);
+    let body = "name: s\nsteps:\n  answer:\n    prompt: hi\n  told:\n    return: { got: $input }\n";
+    let agent = builder(body, &llm).build().unwrap();
+    let mut s = agent.stream("");
+    let mut seen = vec![];
+    while let Some(e) = s.next().await {
+        seen.push(match &e.event {
+            Event::Token { .. } => "token".to_string(),
+            Event::StepStarted { step, .. } => format!("start {step}"),
+            Event::StepEnded { step, .. } => format!("end {step}"),
+            other => other.type_name().to_string(),
+        });
+    }
+    let r = s.result().await.unwrap();
+    assert_eq!(r.output, Some(json!({"got": "Refunded in full"})), "{r:?}");
+    let tokens = seen.iter().filter(|e| *e == "token").count();
+    assert!(tokens > 1, "the reply streamed in parts: {seen:?}");
+    let ended = seen.iter().position(|e| e == "end answer").unwrap();
+    let started = seen.iter().position(|e| e == "start told").unwrap();
+    let last_token = seen.iter().rposition(|e| e == "token").unwrap();
+    assert!(last_token < ended && ended < started, "{seen:?}");
+}
+
 /// `$input` is the text; `$context` the app's facts, with missing keys empty.
 #[tokio::test]
 async fn input_and_context_reach_the_prompt() {

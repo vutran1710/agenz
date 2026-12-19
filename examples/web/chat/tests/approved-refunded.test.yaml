@@ -20,4 +20,4 @@ then:
     expect:
       status: completed
       ran: [topic, order, approval, refund, paid]
-      output: Refunded 42 USD. Reference RF-1.
+      said: [{ to: customer, message: Refunded 42 USD. Reference RF-1. }]

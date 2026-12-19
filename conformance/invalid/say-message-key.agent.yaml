@@ -1,0 +1,10 @@
+# expect: Parse @ steps.done.message
+# `message:` is gone: the message goes with the person, `say: { customer: "…" }`.
+name: say-message-key
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+steps:
+  done:
+    prompt: "Summarize {{ $input }}"
+    message: "Done."

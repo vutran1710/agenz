@@ -1,0 +1,10 @@
+# expect: Parse @ steps.tell.say
+# `say:` is a hook: a map `{ person: message }` on any step, not a step of its own.
+name: say-action
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+steps:
+  tell:
+    say: customer
+    message: "Order {{ $input }} is refunded."

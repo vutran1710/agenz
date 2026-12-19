@@ -4,7 +4,9 @@
 use std::fmt::Write as _;
 
 use agenz::model::ready::{DEFAULT_MIN_CONFIDENCE, EXTRACT_FIELD_PROMPT, length_words, system_prompt};
-use agenz::model::{Action, AskId, Length, Program, Ready, ReadyAction, Step, ValueExpr};
+use agenz::model::{
+    Action, AskId, Length, Next, OnError, Program, Ready, ReadyAction, SayHook, Step, Target, ValueExpr,
+};
 
 /// The explanation of `s`, ending in a newline.
 pub fn step(p: &Program, s: &Step) -> String {
@@ -13,7 +15,41 @@ pub fn step(p: &Program, s: &Step) -> String {
         Action::Ready(r) => ready(p, s, r, &mut out),
         a => plain(s, a, &mut out),
     }
+    hooks(s, &mut out);
     out
+}
+
+/// Each hook's message, as its person gets it, under `say_before <person>:`,
+/// `say <person>:`, `case <label> → <target>, says to <person>:`.
+fn hooks(s: &Step, out: &mut String) {
+    let each = |out: &mut String, heading: &str, says: &[SayHook]| {
+        for h in says {
+            block(out, &format!("{heading}{}:", h.to), &h.message.src);
+            if let Some(m) = &h.metadata {
+                setting(out, "metadata", src(m), false);
+            }
+        }
+    };
+    each(out, "say_before ", &s.say_before);
+    each(out, "say ", &s.say);
+    if let Next::Cases { cases } = &s.next {
+        for c in cases {
+            each(out, &format!("case {} → {}, says to ", c.label, target(&c.target)), &c.say);
+        }
+    }
+    if let OnError::Goto(t) = &s.on_error {
+        each(out, &format!("on_error → {t}, says to "), &s.on_error_say);
+    }
+}
+
+fn target(t: &Target) -> String {
+    match t {
+        Target::End => "end".into(),
+        Target::Step { step } => step.to_string(),
+        Target::Parallel { branches, .. } => {
+            format!("[{}]", branches.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(", "))
+        }
+    }
 }
 
 /// A value as written: an expression's or template's text, a literal as JSON.
@@ -114,10 +150,6 @@ fn plain(s: &Step, a: &Action, out: &mut String) {
             }
         }
         Action::Ask(ask) => setting(out, "asks", &ask.ask, false),
-        Action::Say(say) => {
-            setting(out, "tells", &say.to, false);
-            setting(out, "message", &say.message.src, false);
-        }
         Action::Return { value } => setting(out, "return", src(value), false),
         _ => {}
     }

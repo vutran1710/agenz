@@ -18,4 +18,4 @@ then:
       status: completed
       runs: { topic: 2, clarify: 1 }
       not_ran: [order, approval]
-      output: { contains: I can only help with refunds }
+      said: [{ to: customer, message: { contains: I can only help with refunds } }]

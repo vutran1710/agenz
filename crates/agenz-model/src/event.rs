@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ask::AskRequest;
+use crate::ask::{AskRequest, Hook};
 use crate::ids::{RunId, StepId};
 use crate::result::RunResult;
 
@@ -47,13 +47,16 @@ pub enum Event {
     AskPending {
         request: AskRequest,
     },
-    /// A `say:` step told `to` something.
+    /// A `say:` hook told `to` something; sent once it is delivered.
     Said {
         step: StepId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<u32>,
         to: String,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        metadata: Option<Value>,
+        hook: Hook,
     },
     StepEnded {
         step: StepId,

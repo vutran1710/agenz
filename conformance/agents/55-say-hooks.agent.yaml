@@ -1,18 +1,26 @@
-# `say:` tells a declared person something and does not wait. Its result is the
-# message; it passes on what it received, so the step after it works on the same value.
-name: say
+# `say:` is a hook: `say_before:` once the step has its input, `say:` after it
+# succeeds, and a case or `on_error` target's `say:` when the run takes that edge. A
+# step with only hooks passes its input on.
+name: say-hooks
 model: anthropic/claude-haiku-5-5
+types:
+  Decision: one of [approve, reject]
 ask:
   customer: pause
   lead: pause
 steps:
   draft:
     prompt: "Write a one-line apology for: {{ $input }}"
-  apologise:
-    say: customer
-    message: "{{ $input }}"
+    say_before: { lead: "Drafting an apology for \"{{ $input }}\"." }
+    say: { customer: "{{ $draft }}" }
+  review:
+    ask: { lead: "Send this apology? {{ $draft }}" }
+    choices: Decision
+    next:
+      approve: { to: notify, say: { customer: "Your apology was approved." } }
+      reject: { to: end, say: { customer: "We will get back to you." } }
   notify:
-    say: lead
-    message: "We apologised for \"{{ $run.input }}\": {{ $apologise }}"
+    say: { lead: "We apologised for \"{{ $run.input }}\": {{ $input }}" }
+    next: done
   done:
-    return: { kept: $input, told_lead: $notify }
+    return: { kept: $draft }

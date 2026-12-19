@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agenz_model::{
-    AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, HostError, Message, Need, Part,
-    PromptAction, RunAction, RunError, SayAction, SayRequest, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty,
+    AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, Hook, HostError, Message, Need,
+    Part, PromptAction, RunAction, RunError, SayHook, SayRequest, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty,
     ValueExpr,
 };
 use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
@@ -63,6 +63,10 @@ pub(crate) enum Outcome {
         result: Option<Value>,
         locals: IndexMap<String, Value>,
         returned: bool,
+        /// The `next:` case the step took, if it chose one.
+        case: Option<usize>,
+        /// A message after the action that was not delivered: `on_error` decides.
+        hook_error: Option<RunError>,
     },
     /// Waiting for a person.
     Paused,
@@ -85,7 +89,15 @@ pub(crate) struct StepOutcome {
 }
 
 enum Body {
-    Done { result: Option<Value>, locals: IndexMap<String, Value>, returned: bool },
+    Done {
+        result: Option<Value>,
+        locals: IndexMap<String, Value>,
+        returned: bool,
+        /// The `next:` case taken, when the step chose it (to send its `say:`).
+        case: Option<usize>,
+        /// A `say:` or case `say:` that could not be delivered after the action ran.
+        hook_error: Option<RunError>,
+    },
     Paused,
 }
 
@@ -163,7 +175,9 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
     .await;
     let cancelled = run.job.cancel.is_cancelled();
     let outcome = match res {
-        Ok(Ok(Body::Done { result, locals, returned })) => Outcome::Done { result, locals, returned },
+        Ok(Ok(Body::Done { result, locals, returned, case, hook_error })) => {
+            Outcome::Done { result, locals, returned, case, hook_error: hook_error.map(|e| e.in_step(&id)) }
+        }
         Ok(Ok(Body::Paused)) => Outcome::Paused,
         Ok(Err(e)) if e.kind == ErrorKind::Cancelled && cancelled => Outcome::Cancelled,
         Ok(Err(e)) => Outcome::Failed { error: e.in_step(&id), stopped_by: None },
@@ -205,7 +219,7 @@ fn value_exprs(step: &Step) -> Vec<&ExprRef> {
             }
         }
         Action::Return { value } => vals.push(value),
-        Action::Prompt(_) | Action::Ask(_) | Action::Say(_) | Action::Route => {}
+        Action::Prompt(_) | Action::Ask(_) | Action::Route => {}
     }
     match &step.match_on {
         Some(MatchOn::One(v)) => vals.push(v),
@@ -302,10 +316,11 @@ impl StepRun {
             return Ok(Body::Paused);
         }
         self.checks(&locals)?;
+        let step = self.step.clone();
+        self.hooks(&step.say_before, Hook::Before, &locals, None).await?;
         if !self.resolve_inline(&value_exprs(&self.step), &mut locals).await? {
             return Ok(Body::Paused);
         }
-        let step = self.step.clone();
         let (result, returned) = match &step.action {
             Action::Prompt(pa) => match self.prompt(pa, &locals).await? {
                 Some(v) => (Some(v), false),
@@ -326,12 +341,112 @@ impl StepRun {
                     None => return Ok(Body::Paused),
                 }
             }
-            Action::Say(sa) => (Some(self.say(sa, &locals).await?), false),
             Action::Run(ra) => (Some(self.run_handler(ra, &locals).await?), false),
             Action::Return { value } => (Some(self.eval(value, &locals)?), true),
             Action::Route => (None, false),
         };
-        Ok(Body::Done { result, locals, returned })
+        // After the action: the step's `say:`, then the `say:` of the case it takes.
+        // A delivery error no longer undoes the action: the driver applies `on_error`.
+        let mut case = None;
+        let mut hook_error = None;
+        if let Err(e) = self.hooks(&step.say, Hook::After, &locals, result.as_ref()).await {
+            hook_error = Some(e);
+        }
+        if let agenz_model::Next::Cases { cases } = &step.next
+            && cases.iter().any(|c| !c.say.is_empty())
+            && !returned
+        {
+            let view = self.view_with(result.as_ref());
+            let scope = ThreadScope { state: &view, ..self.scope(&locals) };
+            let value = result.clone().unwrap_or(Value::Null);
+            if let Ok(i) = crate::flow::next_case(&self.sh.inner.compiled, &step, &value, &scope) {
+                case = Some(i);
+                if hook_error.is_none()
+                    && let Err(e) = self.hooks(&cases[i].say, Hook::Edge, &locals, result.as_ref()).await
+                {
+                    hook_error = Some(e);
+                }
+            }
+        }
+        Ok(Body::Done { result, locals, returned, case, hook_error })
+    }
+
+    /// The state as the step's own `say:` and its edges see it: with its result saved.
+    fn view_with(&self, result: Option<&Value>) -> IndexMap<String, Value> {
+        let mut view = self.job.view.clone();
+        if let (Some(f), Some(v)) = (&self.step.save, result) {
+            // A reducer that refuses it fails later, in the driver, with its own error.
+            let _ = crate::state::apply(self.p(), &mut view, &agenz_model::Write::new(f.clone(), v.clone()));
+        }
+        view
+    }
+
+    /// Send `says` in order: render each message (with the step's result visible when
+    /// given), hand it to the person's channel, then emit `said`. A message this step
+    /// run already delivered (before a pause) is not sent again.
+    async fn hooks(
+        &self,
+        says: &[SayHook],
+        hook: Hook,
+        locals: &IndexMap<String, Value>,
+        result: Option<&Value>,
+    ) -> Result<(), RunError> {
+        if says.is_empty() {
+            return Ok(());
+        }
+        let view = if hook == Hook::Before { self.job.view.clone() } else { self.view_with(result) };
+        let scope = ThreadScope { state: &view, ..self.scope(locals) };
+        let runs = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
+        let at = match self.job.branch {
+            Some(b) => format!("{}#{runs}.{b}", self.step.id),
+            None => format!("{}#{runs}", self.step.id),
+        };
+        for h in says {
+            let key = format!("{at}.{}.{}", hook.as_str(), h.to);
+            if self.progress().said.contains(&key) {
+                continue;
+            }
+            let message = self.sh.inner.compiled.render(h.message.id, &scope).map_err(RunError::from)?;
+            let metadata = match &h.metadata {
+                Some(m) => Some(eval_value(&self.sh.inner.compiled, m, &scope).map_err(RunError::from)?),
+                None => None,
+            };
+            self.tell(SayRequest {
+                key: key.clone(),
+                run_id: self.sh.run_id,
+                step: self.step.id.clone(),
+                to: h.to.clone(),
+                message,
+                metadata,
+                hook,
+            })
+            .await?;
+            self.progress().said.push(key);
+        }
+        Ok(())
+    }
+
+    /// Hand one message to its person's channel; `said` once it is delivered.
+    async fn tell(&self, req: SayRequest) -> Result<(), RunError> {
+        let to = ask::person(self.p(), &req.to);
+        let cx = self.cx();
+        let span = tracing::info_span!("agenz.host", agenz.step = %self.step.id, callback = "say", to = %req.to);
+        self.sh.inner.host.tell_person(&to, &req, &cx).instrument(span).await.map_err(|e| {
+            let mut err = RunError::from(e);
+            if err.kind == ErrorKind::Host {
+                err.message = format!("telling `{}`: {}", req.to, err.message);
+            }
+            err
+        })?;
+        self.sh.emitter.emit(Event::Said {
+            step: self.step.id.clone(),
+            branch: self.job.branch,
+            to: req.to,
+            message: req.message,
+            metadata: req.metadata,
+            hook: req.hook,
+        });
+        Ok(())
     }
 
     fn decl(&self, id: &agenz_model::AskId) -> Result<&AskDecl, RunError> {
@@ -666,36 +781,6 @@ impl StepRun {
             }
             err
         })
-    }
-
-    /// `say:`: render the message, put it in the run's events, and hand it to the
-    /// person's channel. The result is the message.
-    async fn say(&self, sa: &SayAction, locals: &IndexMap<String, Value>) -> Result<Value, RunError> {
-        let message = self.sh.inner.compiled.render(sa.message.id, &self.scope(locals)).map_err(RunError::from)?;
-        let runs = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
-        let key = match self.job.branch {
-            Some(b) => format!("{}#{runs}.{b}", self.step.id),
-            None => format!("{}#{runs}", self.step.id),
-        };
-        let req = SayRequest { key, run_id: self.sh.run_id, step: self.step.id.clone(), to: sa.to.clone(), message };
-        let to = ask::person(self.p(), &sa.to);
-        let cx = self.cx();
-        let span = tracing::info_span!("agenz.host", agenz.step = %self.step.id, callback = "say", to = %sa.to);
-        self.sh.inner.host.tell_person(&to, &req, &cx).instrument(span).await.map_err(|e| {
-            let mut err = RunError::from(e);
-            if err.kind == ErrorKind::Host {
-                err.message = format!("telling `{}`: {}", sa.to, err.message);
-            }
-            err
-        })?;
-        // Only once it is delivered: a failed `say` shows as the step's error.
-        self.sh.emitter.emit(Event::Said {
-            step: self.step.id.clone(),
-            branch: self.job.branch,
-            to: sa.to.clone(),
-            message: req.message.clone(),
-        });
-        Ok(Value::String(req.message))
     }
 
     // ---------------------------------------------------------------------------------

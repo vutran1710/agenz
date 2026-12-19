@@ -1,12 +1,14 @@
-# Two `say` steps in a row, neither waits; the step after them receives the draft.
-agent: ../agents/55-say.agent.yaml
+# Hooks fire around their steps and on the case taken; the hook-only step passes on
+# what it received.
+agent: ../agents/55-say-hooks.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: late parcel
 mock:
   steps: { draft: Sorry your parcel is late. }
+  people: { review: approve }
 expect:
   status: completed
-  runs: { apologise: 1, notify: 1 }
-  output:
-    kept: Sorry your parcel is late.
-    told_lead: "We apologised for \"late parcel\": Sorry your parcel is late."
+  ran: [draft, review, notify, done]
+  output: { kept: Sorry your parcel is late. }
+  # draft: before, after; review: its case's message before it ends; notify: after
+  events: [run_started, step_started, said, said, step_ended, step_started, said, step_ended, step_started, said, step_ended, run_ended]

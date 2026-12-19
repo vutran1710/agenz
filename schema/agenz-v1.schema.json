@@ -279,7 +279,7 @@
         },
         {
           "type": "object",
-          "description": "A `type: classify` category's target, written `{ to: ... }`.",
+          "description": "A target with a message told when the run takes this case: `{ to: ..., say: { person: message } }`.",
           "required": [
             "to"
           ],
@@ -287,6 +287,9 @@
           "properties": {
             "to": {
               "$ref": "#/$defs/target"
+            },
+            "say": {
+              "$ref": "#/$defs/sayHook"
             }
           }
         }
@@ -309,7 +312,7 @@
       ]
     },
     "step": {
-      "description": "A step: one action (`prompt`, `tool`, `ask`, `say`, `run`, `return`), or a ready-made step (`type:`). A step with no action is a prompt step whose text is in the prompts folder or map under its name, or, with `match:`, a routing step. Each step receives one value, `$input`: what the user typed for the first step, otherwise what the step before it passed on.",
+      "description": "A step: one action (`prompt`, `tool`, `ask`, `run`, `return`), or a ready-made step (`type:`). A step with no action is a prompt step whose text is in the prompts folder or map under its name, or, with `match:` or only `say:` hooks, a routing step that passes on what it received. Each step receives one value, `$input`: what the user typed for the first step, otherwise what the step before it passed on.",
       "anyOf": [
         {
           "type": "null"
@@ -336,12 +339,19 @@
               "description": "A tool from `tools:`."
             },
             "ask": {
-              "$ref": "#/$defs/names",
-              "description": "Who to ask: a person from `ask:` (or `user`), or a list with `need:`. On `type: extract`, who is asked when a required field is missing; without it nobody is. `type: classify` never asks."
+              "description": "An `ask:` step: `{ person: question }`, each person from `ask:` (or `user`) with their question; several with `need:`. On `type: extract`, a name: who is asked when a required field is missing; without it nobody is. `type: classify` never asks.",
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/personWords"
+                },
+                {
+                  "$ref": "#/$defs/names"
+                }
+              ]
             },
             "say": {
-              "type": "string",
-              "description": "Tell a person from `ask:` (or `user`) the `message`, without waiting for an answer. The result is the message; the step passes on what it received."
+              "$ref": "#/$defs/sayHook",
+              "description": "Told after the step succeeds, before it routes; the messages may read the step's own result."
             },
             "run": {
               "type": "string",
@@ -354,10 +364,6 @@
             "with": {
               "$ref": "#/$defs/value",
               "description": "The value sent to the tool or handler. Without it, a tool whose `input:` is declared is sent `$input`."
-            },
-            "message": {
-              "type": "string",
-              "description": "What a `say:` step says (a template)."
             },
             "system": {
               "type": "string"
@@ -417,9 +423,6 @@
               "minimum": 0,
               "maximum": 1,
               "description": "`type: classify`: below this confidence the result is the last case; default 0.6."
-            },
-            "question": {
-              "type": "string"
             },
             "choices": {
               "type": "string",
@@ -511,8 +514,31 @@
               "$ref": "#/$defs/duration"
             },
             "on_error": {
-              "type": "string",
-              "description": "`fail` (default), `skip`, or a step to go to."
+              "description": "`fail` (default), `skip`, a step to go to, or `{ to: step, say: { person: message } }`.",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "to"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "to": {
+                      "type": "string"
+                    },
+                    "say": {
+                      "$ref": "#/$defs/sayHook"
+                    }
+                  }
+                }
+              ]
+            },
+            "say_before": {
+              "$ref": "#/$defs/sayHook",
+              "description": "Told once the step has its input, before its action runs."
             }
           },
           "additionalProperties": false,
@@ -540,7 +566,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -564,7 +592,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -588,7 +618,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -608,7 +640,6 @@
                 "propertyNames": {
                   "enum": [
                     "ask",
-                    "question",
                     "choices",
                     "pick",
                     "min",
@@ -624,37 +655,16 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
-                  ]
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "say"
-                ]
-              },
-              "then": {
-                "propertyNames": {
-                  "enum": [
+                    "on_error",
                     "say",
-                    "message",
-                    "next",
-                    "match",
-                    "save",
-                    "wait",
-                    "max_runs",
-                    "on_max",
-                    "check",
-                    "timeout",
-                    "on_error"
+                    "say_before"
                   ]
                 },
-                "required": [
-                  "say",
-                  "message"
-                ]
+                "properties": {
+                  "ask": {
+                    "$ref": "#/$defs/personWords"
+                  }
+                }
               }
             },
             {
@@ -672,7 +682,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -702,7 +714,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -735,7 +749,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -765,7 +781,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -796,7 +814,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -827,7 +847,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -890,7 +912,9 @@
                     "on_max",
                     "check",
                     "timeout",
-                    "on_error"
+                    "on_error",
+                    "say",
+                    "say_before"
                   ]
                 }
               }
@@ -979,42 +1003,6 @@
                   {
                     "required": [
                       "return",
-                      "type"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "prompt",
-                      "say"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "tool",
-                      "say"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "ask",
-                      "say"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "say",
-                      "run"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "say",
-                      "return"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "say",
                       "type"
                     ]
                   }
@@ -1310,25 +1298,13 @@
           "minimum": 0
         },
         "confirm": {
-          "description": "Ask a person before every call: a person, or `{ ask, question }`.",
+          "description": "Ask a person before every call: a person (default question), or `{ person: question }`.",
           "oneOf": [
             {
               "$ref": "#/$defs/names"
             },
             {
-              "type": "object",
-              "required": [
-                "ask"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "ask": {
-                  "$ref": "#/$defs/names"
-                },
-                "question": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/$defs/personWords"
             }
           ]
         }
@@ -1439,6 +1415,41 @@
           }
         }
       ]
+    },
+    "sayHook": {
+      "description": "Tell people without waiting: `{ person: message }` (a template), or `{ person: { message, metadata } }`. Each person is from `ask:` (or `user`).",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "message"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "metadata": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "personWords": {
+      "description": "`{ person: question }`: each person from `ask:` (or `user`) with their own words (a template).",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string"
+      }
     }
   }
 }

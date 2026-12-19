@@ -320,11 +320,9 @@ ask:
   lead: pause
 steps:
   tell:
-    say: oncall
-    message: "{{ $input }} is down."
+    say: { oncall: "{{ $input }} is down." }
   note:
-    say: lead
-    message: "Paged oncall about {{ $input }}."
+    say: { lead: "Paged oncall about {{ $input }}." }
 """
 
 

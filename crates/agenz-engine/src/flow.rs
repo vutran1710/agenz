@@ -36,23 +36,37 @@ pub(crate) fn next_move(c: &Compiled, step: &Step, result: &Value, scope: &dyn S
     match &step.next {
         Next::Default { to } => Ok(to.clone().map(Move::Step).unwrap_or(Move::End)),
         Next::To { target } => Ok(target_move(target)),
-        Next::Cases { cases } => {
-            let value = match &step.match_on {
-                None => result.clone(),
-                Some(MatchOn::One(v)) => eval_or_null(c, v, scope).map_err(RunError::from)?,
-                Some(MatchOn::Tuple(vs)) => Value::Array(
-                    vs.iter().map(|v| eval_or_null(c, v, scope)).collect::<Result<_, _>>().map_err(RunError::from)?,
-                ),
-            };
-            cases.iter().find(|k| matches(&k.pattern, &value)).map(|k| target_move(&k.target)).ok_or_else(|| {
-                let labels: Vec<&str> = cases.iter().map(|k| k.label.as_str()).collect();
-                RunError::new(
-                    ErrorKind::Eval,
-                    format!("no case of `next:` matches {} (cases: {})", compact(&value), labels.join(", ")),
-                )
-            })
-        }
+        Next::Cases { cases } => next_case(c, step, result, scope).map(|i| target_move(&cases[i].target)),
     }
+}
+
+/// The move of case `i` of a step's `next:` cases.
+pub(crate) fn case_move(step: &Step, i: usize) -> Option<Move> {
+    match &step.next {
+        Next::Cases { cases } => cases.get(i).map(|k| target_move(&k.target)),
+        _ => None,
+    }
+}
+
+/// Which of a step's `next:` cases matches (see `next_move`).
+pub(crate) fn next_case(c: &Compiled, step: &Step, result: &Value, scope: &dyn Scope) -> Result<usize, RunError> {
+    let Next::Cases { cases } = &step.next else {
+        return Err(RunError::new(ErrorKind::Internal, "the step has no `next:` cases"));
+    };
+    let value = match &step.match_on {
+        None => result.clone(),
+        Some(MatchOn::One(v)) => eval_or_null(c, v, scope).map_err(RunError::from)?,
+        Some(MatchOn::Tuple(vs)) => Value::Array(
+            vs.iter().map(|v| eval_or_null(c, v, scope)).collect::<Result<_, _>>().map_err(RunError::from)?,
+        ),
+    };
+    cases.iter().position(|k| matches(&k.pattern, &value)).ok_or_else(|| {
+        let labels: Vec<&str> = cases.iter().map(|k| k.label.as_str()).collect();
+        RunError::new(
+            ErrorKind::Eval,
+            format!("no case of `next:` matches {} (cases: {})", compact(&value), labels.join(", ")),
+        )
+    })
 }
 
 fn yes_no(v: &Value) -> Option<bool> {

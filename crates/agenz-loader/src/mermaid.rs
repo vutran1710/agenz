@@ -3,7 +3,18 @@
 
 use std::fmt::Write as _;
 
-use agenz_model::{Action, Next, OnError, OnMax, Program, ReadyKind, Step, Target};
+use agenz_model::{Action, Next, OnError, OnMax, Program, ReadyKind, SayHook, Step, Target};
+
+/// `tells customer, lead`: who a hook list tells.
+fn tells(says: &[SayHook]) -> Option<String> {
+    let mut who: Vec<&str> = vec![];
+    for h in says {
+        if !who.contains(&h.to.as_str()) {
+            who.push(&h.to);
+        }
+    }
+    (!who.is_empty()).then(|| format!("tells {}", who.join(", ")))
+}
 
 fn esc(s: &str) -> String {
     s.replace('"', "#quot;")
@@ -20,6 +31,10 @@ fn node(id: &str, step: &Step) -> String {
     if let Some(m) = &step.max_runs {
         let _ = write!(label, "<br/>max {} runs", m.max);
     }
+    let hooks: Vec<SayHook> = step.say_before.iter().chain(&step.say).cloned().collect();
+    if let Some(t) = tells(&hooks) {
+        let _ = write!(label, "<br/>{t}");
+    }
     let l = esc(&label);
     match &step.action {
         Action::Route => format!("{{\"{l}\"}}"),
@@ -28,7 +43,6 @@ fn node(id: &str, step: &Step) -> String {
             ReadyKind::Extract | ReadyKind::Reply | ReadyKind::Summarize => format!("[\"{l}\"]"),
         },
         Action::Ask(_) => format!("[/\"{l}\"/]"),
-        Action::Say(_) => format!("[\\\"{l}\"\\]"),
         Action::Tool(_) => format!("[[\"{l}\"]]"),
         Action::Return { .. } => format!("([\"{l}\"])"),
         Action::Prompt(_) | Action::Run(_) => format!("[\"{l}\"]"),
@@ -76,13 +90,21 @@ pub fn graph(program: &Program) -> String {
                 Next::To { target } => edge(&mut out, from, target, None),
                 Next::Cases { cases } => {
                     for c in cases {
-                        edge(&mut out, from, &c.target, Some(&c.label));
+                        let label = match tells(&c.say) {
+                            Some(t) => format!("{} ({t})", c.label),
+                            None => c.label.clone(),
+                        };
+                        edge(&mut out, from, &c.target, Some(&label));
                     }
                 }
             }
         }
         if let OnError::Goto(t) = &step.on_error {
-            let _ = writeln!(out, "  {} -. \"on error\" .-> {}", node_id(from), node_id(t.as_str()));
+            let label = match tells(&step.on_error_say) {
+                Some(w) => format!("on error ({w})"),
+                None => "on error".into(),
+            };
+            let _ = writeln!(out, "  {} -. \"{}\" .-> {}", node_id(from), esc(&label), node_id(t.as_str()));
         }
         if let Some(m) = &step.max_runs {
             match &m.on_max {

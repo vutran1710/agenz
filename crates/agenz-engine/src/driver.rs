@@ -576,8 +576,8 @@ impl Driver {
                     self.fail_thread(id, e, None)?;
                 }
             }
-            Outcome::Done { result, locals, returned: false } => {
-                self.complete_step(id, step, result, &locals, o.progress, ended)?;
+            Outcome::Done { result, locals, returned: false, case, hook_error } => {
+                self.complete_step(id, step, Done { result, locals: &locals, case, hook_error }, o.progress, ended)?;
             }
             Outcome::Failed { error, stopped_by } => {
                 self.sh.emitter.emit(ended);
@@ -599,15 +599,9 @@ impl Driver {
     }
 
     /// Save the result, then follow `next:` (evaluated on the state after the save).
-    fn complete_step(
-        &mut self,
-        id: u32,
-        step: &Step,
-        result: Option<Value>,
-        locals: &IndexMap<String, Value>,
-        prog: Progress,
-        ended: Event,
-    ) -> Flow {
+    /// `done` is the step's finished run.
+    fn complete_step(&mut self, id: u32, step: &Step, done: Done<'_>, prog: Progress, ended: Event) -> Flow {
+        let Done { result, locals, case, hook_error } = done;
         let p = self.p();
         let writes: Vec<Write> = match (&step.save, &result) {
             (Some(f), Some(v)) => vec![Write::new(f.clone(), v.clone())],
@@ -628,6 +622,9 @@ impl Driver {
                 steps: self.cp.steps_executed,
                 locals,
             };
+            if let Some(mv) = case.and_then(|i| flow::case_move(step, i)) {
+                return Ok(mv);
+            }
             flow::next_move(&self.sh.inner.compiled, step, result.as_ref().unwrap_or(&Value::Null), &scope)
         })();
         match mv {
@@ -641,7 +638,21 @@ impl Driver {
                 t.input = Some(passed);
                 t.progress = None;
                 self.sh.emitter.emit(ended);
-                self.go(id, &step.id, mv, prog.seq)
+                // A message after the action was not delivered: the result stands, and
+                // `on_error` decides where to go (`skip`: as decided, the message dropped).
+                match (hook_error, &step.on_error) {
+                    (Some(e), OnError::Fail) => {
+                        let stopped_by = (e.kind == ErrorKind::Timeout).then(|| format!("timeout:{}", step.id));
+                        self.fail_thread(id, e, stopped_by)
+                    }
+                    (Some(_), OnError::Goto(s)) => {
+                        let t = self.thread_mut(id);
+                        t.at = Some(s.clone());
+                        t.status = ThreadStatus::Running;
+                        Ok(())
+                    }
+                    _ => self.go(id, &step.id, mv, prog.seq),
+                }
             }
             Err(e) => {
                 self.sh.emitter.emit(ended);
@@ -1185,7 +1196,7 @@ fn _assert_send() {
 /// other step passes on its result.
 fn passes_on(p: &Program, step: &Step, input: &Value, result: Option<&Value>) -> Value {
     match &step.action {
-        Action::Route | Action::Say(_) => input.clone(),
+        Action::Route => input.clone(),
         Action::Ready(r) if matches!(r.kind.kind(), ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
         Action::Ask(a) if p.asks.get(&a.ask).is_some_and(|d| d.allow_other) => match result {
             Some(Value::Object(m)) if m.len() == 1 && m.get("other").is_some_and(Value::is_string) => {
@@ -1195,4 +1206,13 @@ fn passes_on(p: &Program, step: &Step, input: &Value, result: Option<&Value>) ->
         },
         _ => result.cloned().unwrap_or(Value::Null),
     }
+}
+
+/// A step that finished: its result, its inline-ask answers, the case it took (if it
+/// chose one), and a message after its action that could not be delivered.
+pub(crate) struct Done<'a> {
+    pub result: Option<Value>,
+    pub locals: &'a IndexMap<String, Value>,
+    pub case: Option<usize>,
+    pub hook_error: Option<RunError>,
 }

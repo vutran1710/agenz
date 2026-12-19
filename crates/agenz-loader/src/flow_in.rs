@@ -1,8 +1,8 @@
 //! What each step receives as `$input`, by type, before the steps are compiled.
 //!
 //! A step receives what the step before it passed on; the first step receives what the
-//! user typed (text). A step that only decides (a routing step, `classify`, `guard`)
-//! passes on what it received; an ask that takes the person's own words passes on
+//! user typed (text). A step that only decides or tells (a routing step, a step with
+//! only `say:` hooks, `classify`, `guard`) passes on what it received; an ask that takes the person's own words passes on
 //! either a choice or text, so untyped; every other step passes on its result. Where
 //! several steps lead into one and pass on different types, its `$input` is untyped and
 //! checked when the step runs.
@@ -52,7 +52,9 @@ fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
     let mut same = vec![];
     let mut skip = false;
     for key in ["on_error", "on_max"] {
-        match n.get(key).and_then(Node::as_str) {
+        // `on_error: { to: step, say: … }`: its target.
+        let v = n.get(key).map(|v| v.get("to").unwrap_or(v));
+        match v.and_then(Node::as_str) {
             Some("skip") if key == "on_error" => skip = true,
             Some("fail" | "stop") | None => {}
             Some(s) => same.push(s.to_string()),
@@ -64,7 +66,7 @@ fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
 /// What a step passes on, given what it received.
 fn passes_on(shape: &Shape, input: &Ty) -> Ty {
     match shape.act {
-        Act::Route | Act::Say | Act::Ready(ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
+        Act::Route | Act::Ready(ReadyKind::Classify | ReadyKind::Guard) => input.clone(),
         Act::Ask if shape.ask.as_ref().is_some_and(|a| a.allow_other) => Ty::Json,
         _ => shape.result_ty.clone(),
     }

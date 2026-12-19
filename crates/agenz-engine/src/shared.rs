@@ -109,6 +109,10 @@ pub(crate) struct Progress {
     /// Ask keys this step is waiting on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<String>,
+    /// Keys of the `say:` messages this step run has delivered, so a step resumed
+    /// after a pause does not send them again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
     /// A prompt step's conversation, kept across confirmations that paused it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptProgress>,

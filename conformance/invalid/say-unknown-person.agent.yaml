@@ -1,0 +1,9 @@
+# expect: UnknownPerson @ steps.done.say.ghost
+name: say-unknown-person
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+steps:
+  done:
+    prompt: "Summarize {{ $input }}"
+    say: { ghost: "Here it is: {{ $done }}" }

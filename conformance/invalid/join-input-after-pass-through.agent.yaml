@@ -16,7 +16,6 @@ steps:
     prompt: "Search the docs for {{ $input }}"
     next: meet
   meet:
-    say: lead
-    message: "{{ $one }} {{ $two }}"
+    say: { lead: "{{ $one }} {{ $two }}" }
   out:
     return: { got: $input }

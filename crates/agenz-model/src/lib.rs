@@ -21,7 +21,7 @@ pub mod result;
 pub mod schema;
 pub mod types;
 
-pub use ask::{AskKind, AskRequest, Choice, SayRequest};
+pub use ask::{AskKind, AskRequest, Choice, Hook, SayRequest};
 pub use chat::{Caps, ChatRequest, ChatResponse, Finish, Message, Part, ResponseFormat, Role, ToolSpec, Usage};
 pub use checkpoint::{AgentRef, Branch, Checkpoint, MAIN_THREAD, Thread, ThreadStatus};
 pub use diag::{DiagCode, Diagnostic, Level, LoadErrors, Span};

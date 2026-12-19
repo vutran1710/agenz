@@ -67,15 +67,12 @@ steps:
     next: paid
 
   paid:
-    say: customer
-    message: "Refunded {{ $refund.amount }} USD. Reference {{ $refund.refund_id }}."
+    say: { customer: "Refunded {{ $refund.amount }} USD. Reference {{ $refund.refund_id }}." }
     next: end
 
   declined:
-    say: customer
-    message: "No refund: {{ $approval.reject.reason }}"
+    say: { customer: "No refund: {{ $approval.reject.reason }}" }
     next: end
 
   refuse:
-    say: customer
-    message: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged."
+    say: { customer: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged." }

@@ -9,8 +9,8 @@ use agenz_expr::{Compiler, TypeEnv};
 use agenz_model::{
     Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, DEFAULT_MAX_TOOL_ROUNDS, DiagCode, Dur,
     ExprRef, FieldType, MatchOn, MaxRuns, ModelDecl, Need, Next, OnError, OnMax, Pattern, PersonDecl, Pick,
-    PromptAction, ReadyKind, RecordTy, RunAction, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction, ToolDecl,
-    Ty, TypeDef, TypeTable, ValueExpr, Wait,
+    PromptAction, ReadyKind, RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction,
+    ToolDecl, Ty, TypeDef, TypeTable, ValueExpr, Wait,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
@@ -40,8 +40,6 @@ pub(crate) enum Act {
     PromptFromFile,
     Tool,
     Ask,
-    /// `say: <person>`: tells them `message`.
-    Say,
     Run,
     Return,
     Route,
@@ -51,20 +49,20 @@ pub(crate) enum Act {
     Invalid,
 }
 
-const ACTIONS: &[&str] = &["prompt", "tool", "ask", "say", "run", "return"];
-const COMMON: &[&str] = &["next", "match", "save", "wait", "max_runs", "on_max", "check", "timeout", "on_error"];
+const ACTIONS: &[&str] = &["prompt", "tool", "ask", "run", "return"];
+const COMMON: &[&str] =
+    &["next", "match", "save", "wait", "max_runs", "on_max", "check", "timeout", "on_error", "say", "say_before"];
 const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "returns"];
 /// The `classify:` action, replaced by `type: classify` in 0.2.0.
 const REMOVED_CLASSIFY: &str = "the `classify:` action was replaced by `type: classify` in 0.2.0: categories are \
      names only (descriptions and `unsure:` are gone), and it reads `from:` (default `$input`)";
 const ASK_KEYS: &[&str] = &["question", "choices", "pick", "min", "max", "allow_other", "default", "need"];
 const VALUE_KEYS: &[&str] = &["with"];
-const SAY_KEYS: &[&str] = &["message"];
 const READY_KEYS: &[&str] = &["type", "from", "using", "language", "length"];
 
 fn all_step_keys() -> Vec<&'static str> {
     let mut v: Vec<&str> = vec![];
-    for group in [ACTIONS, COMMON, PROMPT_KEYS, ASK_KEYS, VALUE_KEYS, SAY_KEYS, READY_KEYS, &["min_confidence"]] {
+    for group in [ACTIONS, COMMON, PROMPT_KEYS, ASK_KEYS, VALUE_KEYS, READY_KEYS, &["min_confidence"]] {
         for k in group {
             if !v.contains(k) {
                 v.push(k);
@@ -80,7 +78,6 @@ fn keys_for(act: Act) -> Vec<&'static str> {
         Act::Prompt | Act::PromptFromFile => v.extend(PROMPT_KEYS),
         Act::Tool | Act::Run => v.extend(VALUE_KEYS),
         Act::Ask => v.extend(ASK_KEYS),
-        Act::Say => v.extend(SAY_KEYS),
         Act::Ready(k) => {
             v.retain(|c| *c != "match" || k != ReadyKind::Classify);
             v.extend(ready::keys(k));
@@ -95,7 +92,6 @@ fn act_name(act: Act) -> &'static str {
         Act::Prompt | Act::PromptFromFile => "prompt",
         Act::Tool => "tool",
         Act::Ask => "ask",
-        Act::Say => "say",
         Act::Run => "run",
         Act::Return => "return",
         Act::Route => "routing",
@@ -168,6 +164,10 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
         if !all.contains(&k.as_str()) {
             let hint = match k.as_str() {
                 "set" => " (steps change state only through `save:`)".to_string(),
+                "message" => format!(
+                    ": `message:` is gone, the message goes with the person: {}",
+                    map_form("say", n.get("say").unwrap_or(&Node { kind: NodeKind::Null, span: *span }))
+                ),
                 "for_each" | "as" | "max_parallel" => {
                     " (a step runs once: return a list to work on many items, e.g. `returns: list of Finding`)"
                         .to_string()
@@ -189,7 +189,7 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
             [] => {
                 if dc.prompts.has(&s.id) {
                     Act::PromptFromFile
-                } else if n.get("match").is_some() {
+                } else if n.get("match").is_some() || n.get("say").is_some() || n.get("say_before").is_some() {
                     Act::Route
                 } else {
                     d.push(DiagCode::StepKind, &s.path, Some(s.span), no_action_msg(&s.id, dc.prompts));
@@ -200,7 +200,6 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
                 "prompt" => Act::Prompt,
                 "tool" => Act::Tool,
                 "ask" => Act::Ask,
-                "say" => Act::Say,
                 "run" => Act::Run,
                 _ => Act::Return,
             },
@@ -247,10 +246,6 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
             out.ask = step_ask(s, dc, d);
             out.result_ty = out.ask.as_ref().map(|a| a.result_ty.clone()).unwrap_or(Ty::Json);
         }
-        Act::Say => {
-            out.result_ty = Ty::String;
-            step_say(s, dc, d);
-        }
         Act::Ready(kind) => ready::shape(&mut out, s, kind, dc, d),
         Act::Return | Act::Route => out.result_ty = Ty::Null,
         Act::Invalid => {}
@@ -286,7 +281,7 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
 
 fn no_action_msg(id: &str, prompts: &Prompts) -> String {
     format!(
-        "step `{id}` has no action: give it one (`prompt:`, `tool:`, `ask:`, `say:`, `run:` or `return:`), make it a \
+        "step `{id}` has no action: give it one (`prompt:`, `tool:`, `ask:`, `run:` or `return:`), make it a \
          ready-made step (`type: classify`, ...), add its text as `{}`, or add `match:` to make it a routing step",
         prompts.place(id)
     )
@@ -546,25 +541,6 @@ fn default_answer(
 }
 
 /// A `say:` step: one declared person, and a `message` that is text.
-fn step_say(s: &StepSrc, dc: &Decls, d: &mut Diags) {
-    let n = s.node;
-    let who = n.get("say").expect("a say step");
-    let path = join(&s.path, "say");
-    match who.as_str() {
-        Some(p) if !p.is_empty() => {
-            people_of(&[(p.to_string(), who.span)], &path, dc.people, d);
-        }
-        _ => d.at(DiagCode::Parse, &path, who, "`say:` names one person from `ask:` (or `user`)"),
-    }
-    match n.get("message") {
-        None => d.at(DiagCode::Parse, &s.path, who, "a `say:` step needs a `message`"),
-        Some(m) if m.as_str().is_none() => {
-            d.at(DiagCode::Parse, &join(&s.path, "message"), m, "`message` is text (it may use `{{ }}`)")
-        }
-        Some(_) => {}
-    }
-}
-
 /// An `ask:` step's options.
 fn step_ask(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Option<AskShape> {
     let n = s.node;
@@ -1292,12 +1268,6 @@ impl<'a, 's> Pass2<'a, 's> {
                 self.declare_ask(AskId::new(id), AskSite::Step, a, question, questions);
                 Action::Ask(AskAction { ask: AskId::new(id) })
             }
-            Act::Say => {
-                let to = n.get("say")?.as_str()?.to_string();
-                let m = n.get("message")?;
-                let message = self.template(m.as_str()?, m, &join(path, "message"), None)?;
-                Action::Say(agenz_model::SayAction { to, message })
-            }
             Act::Return => {
                 let v = n.get("return").expect("return");
                 let (value, ty) = self.value(v, &join(path, "return"), id, "return")?;
@@ -1317,6 +1287,17 @@ impl<'a, 's> Pass2<'a, 's> {
             Act::Route => Action::Route,
             Act::Ready(kind) => ready::action(self, s, shape, kind)?,
         };
+
+        // say_before: reads what is there before the action; say: may read the result.
+        let say_before = match n.get("say_before") {
+            Some(v) => self.says(v, &join(path, "say_before"), id, false),
+            None => Some(vec![]),
+        };
+        let say = match n.get("say") {
+            Some(v) => self.says(v, &join(path, "say"), id, true),
+            None => Some(vec![]),
+        };
+        let (Some(say_before), Some(say)) = (say_before, say) else { return None };
 
         // match:
         self.in_match = true;
@@ -1351,8 +1332,41 @@ impl<'a, 's> Pass2<'a, 's> {
 
         let wait = self.wait(n, path);
         let max_runs = self.max_runs(n, path);
+        let mut on_error_say = vec![];
         let on_error = match n.get("on_error") {
             None => OnError::Fail,
+            Some(v) if matches!(v.kind, NodeKind::Map(_)) => {
+                let epath = join(path, "on_error");
+                crate::util::known_keys(v, &epath, &["to", "say"], self.d);
+                let to = v.get("to").and_then(|t| t.as_str().map(|s| (s, t)));
+                match to {
+                    Some(("fail" | "skip", t)) => {
+                        self.d.at(
+                            DiagCode::Parse,
+                            &join(&epath, "to"),
+                            t,
+                            "`say:` on `on_error` goes with a step target",
+                        );
+                        OnError::Fail
+                    }
+                    Some((step, t)) => match self.step_ref(step, t, &join(&epath, "to")) {
+                        Some(target) => {
+                            if let Some(sv) = v.get("say") {
+                                match self.says(sv, &join(&epath, "say"), id, true) {
+                                    Some(h) => on_error_say = h,
+                                    None => ok = false,
+                                }
+                            }
+                            OnError::Goto(target)
+                        }
+                        None => OnError::Fail,
+                    },
+                    None => {
+                        self.d.at(DiagCode::Parse, &epath, v, "`on_error` written as a mapping needs `to:`, a step");
+                        OnError::Fail
+                    }
+                }
+            }
             Some(v) => match v.as_str() {
                 Some("fail") => OnError::Fail,
                 Some("skip") => OnError::Skip,
@@ -1365,7 +1379,7 @@ impl<'a, 's> Pass2<'a, 's> {
                         DiagCode::Parse,
                         &join(path, "on_error"),
                         v,
-                        "`on_error` is `fail`, `skip` or a step name",
+                        "`on_error` is `fail`, `skip`, a step name, or `{ to: step, say: … }`",
                     );
                     OnError::Fail
                 }
@@ -1401,6 +1415,9 @@ impl<'a, 's> Pass2<'a, 's> {
             checks,
             timeout,
             on_error,
+            say_before,
+            say,
+            on_error_say,
             reads,
             result_ty,
             span: s.span,
@@ -1586,8 +1603,9 @@ impl<'a, 's> Pass2<'a, 's> {
             // A `return` ends the run (a `next:` on it is reported with the action).
             return Some(Next::Default { to: None });
         }
+        let routes = match_on.is_some() || (shape.act == Act::Route && n.get("match").is_some());
         let Some(next) = n.get("next") else {
-            if match_on.is_some() || shape.act == Act::Route {
+            if routes {
                 let at = n.get("match").unwrap_or(n);
                 self.d.at(DiagCode::Parse, &path, at, "`match:` needs `next:` cases, like `yes: send` and `no: done`");
                 return None;
@@ -1616,36 +1634,35 @@ impl<'a, 's> Pass2<'a, 's> {
                             continue;
                         }
                     };
+                    let mut say = vec![];
                     let target_node = match &v.kind {
-                        NodeKind::Map(_) if shape.act == Act::Ready(ReadyKind::Classify) => {
-                            crate::util::known_keys(v, &cpath, &["to"], self.d);
+                        NodeKind::Map(_) => {
+                            crate::util::known_keys(v, &cpath, &["to", "say"], self.d);
                             let Some(to) = v.get("to") else {
                                 self.d.at(
                                     DiagCode::Parse,
                                     &cpath,
                                     v,
-                                    "a category written as a mapping needs `to:`, its target",
+                                    "a case written as a mapping needs `to:`, its target (and may have `say:`)",
                                 );
                                 ok = false;
                                 continue;
                             };
+                            if let Some(sv) = v.get("say") {
+                                match self.says(sv, &join(&cpath, "say"), &s.id, true) {
+                                    Some(h) => say = h,
+                                    None => ok = false,
+                                }
+                            }
                             to
-                        }
-                        NodeKind::Map(_) => {
-                            self.d.at(
-                                DiagCode::Parse,
-                                &cpath,
-                                v,
-                                "a case's target is a step, `end` or a list `[a, b]`",
-                            );
-                            ok = false;
-                            continue;
                         }
                         _ => v,
                     };
                     let tpath = if matches!(v.kind, NodeKind::Map(_)) { join(&cpath, "to") } else { cpath.clone() };
                     match self.target(target_node, &tpath) {
-                        Some(target) => cases.push(Case { pattern, label: label.clone(), target, description: None }),
+                        Some(target) => {
+                            cases.push(Case { pattern, label: label.clone(), target, description: None, say })
+                        }
                         None => ok = false,
                     }
                 }
@@ -1674,12 +1691,72 @@ impl<'a, 's> Pass2<'a, 's> {
                     );
                     return None;
                 }
-                if matches!(shape.act, Act::Route | Act::Ready(ReadyKind::Classify)) {
+                if routes || shape.act == Act::Ready(ReadyKind::Classify) {
                     return None; // reported in pass 1 (classify) or above (route)
                 }
                 self.target(next, &path).map(|target| Next::To { target })
             }
         }
+    }
+
+    /// A `say:` hook: `{ person: message }`, or `{ person: { message, metadata } }`. With
+    /// `after`, its messages may read the step's own result (read as in `match:`).
+    fn says(&mut self, v: &Node, path: &str, step: &str, after: bool) -> Option<Vec<SayHook>> {
+        let wrong = format!("`say:` is a map `{{ person: message }}`: {}", map_form("say", v));
+        let entries = match &v.kind {
+            NodeKind::Map(e) if !e.is_empty() => e,
+            _ => {
+                self.d.at(DiagCode::Parse, path, v, wrong);
+                return None;
+            }
+        };
+        let saved = self.in_match;
+        self.in_match = after;
+        let mut out = vec![];
+        let mut ok = true;
+        for (person, span, m) in entries {
+            let ppath = join(path, person);
+            if people_of(&[(person.clone(), *span)], &ppath, self.people, self.d).is_empty() {
+                ok = false;
+                continue;
+            }
+            let (text, meta) = match &m.kind {
+                NodeKind::Map(_) => {
+                    crate::util::known_keys(m, &ppath, &["message", "metadata"], self.d);
+                    (m.get("message"), m.get("metadata"))
+                }
+                _ => (Some(m), None),
+            };
+            let Some((t, tn)) = text.and_then(|t| t.as_str().map(|s| (s.to_string(), t))) else {
+                let msg = format!(
+                    "`{person}`'s message is text (it may use `{{{{ }}}}`), or `{{ message: …, metadata: … }}`"
+                );
+                self.d.at(DiagCode::Parse, &ppath, m, msg);
+                ok = false;
+                continue;
+            };
+            let mpath = if matches!(m.kind, NodeKind::Map(_)) { join(&ppath, "message") } else { ppath.clone() };
+            let Some(message) = self.template(&t, tn, &mpath, None) else {
+                ok = false;
+                continue;
+            };
+            let metadata = match meta {
+                None => None,
+                Some(mn) => {
+                    let at = format!("{}.metadata", ppath.trim_start_matches(&format!("steps.{step}.")));
+                    match self.value(mn, &join(&ppath, "metadata"), step, &at) {
+                        Some((val, _)) => Some(val),
+                        None => {
+                            ok = false;
+                            continue;
+                        }
+                    }
+                }
+            };
+            out.push(SayHook { to: person.clone(), message, metadata });
+        }
+        self.in_match = saved;
+        ok.then_some(out)
     }
 
     /// A target: a step, `end`, or a parallel list.

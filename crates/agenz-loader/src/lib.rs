@@ -436,7 +436,7 @@ fn join_input(steps: &IndexMap<StepId, Step>, reads: &[Reads], srcs: &[StepSrc],
     while let Some(i) = work.pop() {
         let s = &steps[i];
         let mut to: Vec<&StepId> = vec![];
-        let passes_input = matches!(s.action, Action::Route | Action::Say(_))
+        let passes_input = matches!(s.action, Action::Route)
             || matches!(&s.action, Action::Ready(r) if matches!(r.kind.kind(), ReadyKind::Classify | ReadyKind::Guard));
         if passes_input || s.on_error == OnError::Skip {
             if let Next::Default { to: Some(t) } = &s.next {

@@ -1,9 +1,0 @@
-# expect: UnknownPerson @ steps.tell.say
-# A `say:` step tells someone declared under `ask:`.
-name: say-unknown
-ask:
-  lead: pause
-steps:
-  tell:
-    say: boss
-    message: Done.

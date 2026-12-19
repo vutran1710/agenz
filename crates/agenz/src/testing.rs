@@ -10,8 +10,8 @@ use agenz_engine::{MockReply, RunOptions, StepMocks};
 use agenz_loader::LoadOptions;
 use agenz_model::json::{compact, json_eq};
 use agenz_model::{
-    AskRequest, Caps, ChatRequest, ChatResponse, DiagCode, Dur, EventEnvelope, GatewayDecl, GatewayError, HostError,
-    Level, PersonDecl, RunId, RunInput, RunResult, Value,
+    AskRequest, Caps, ChatRequest, ChatResponse, DiagCode, Dur, Event, EventEnvelope, GatewayDecl, GatewayError,
+    HostError, Level, PersonDecl, RunId, RunInput, RunResult, Value,
 };
 use agenz_ports::{Cx, Host, HumanReply, Registry, StateView, ToolSignature, async_trait};
 use agenz_stores::MemoryStore;
@@ -300,6 +300,7 @@ const EXPECT_KEYS: &[&str] = &[
     "pending",
     "error",
     "events",
+    "said",
 ];
 
 impl TestFile {
@@ -726,6 +727,25 @@ fn check_expect(expect: &Map<String, Value>, o: &Observed) -> Vec<String> {
                 match strings(want) {
                     Some(w) if is_subsequence(&w, &have) => {}
                     _ => f.push(format!("events: expected {} in order, got {}", compact(want), have.join(", "))),
+                }
+            }
+            // Every message told in this phase, in order: `{ to, message, hook?, metadata? }`
+            // each matched partially (`message: { contains: … }`).
+            "said" => {
+                let have: Vec<Value> = o
+                    .phase_events
+                    .iter()
+                    .filter(|e| matches!(e.event, Event::Said { .. }))
+                    .filter_map(|e| serde_json::to_value(&e.event).ok())
+                    .collect();
+                let items = want.as_array().cloned().unwrap_or_default();
+                if items.len() != have.len() {
+                    let got: Vec<String> = have.iter().map(compact).collect();
+                    f.push(format!("said: expected {}, got [{}]", compact(want), got.join(", ")));
+                    continue;
+                }
+                for (i, (w, h)) in items.iter().zip(&have).enumerate() {
+                    match_partial_object(&format!("said[{i}]"), w, h, &mut f);
                 }
             }
             other => f.push(format!("unknown expectation `{other}`")),
