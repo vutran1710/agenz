@@ -14,6 +14,8 @@ pub(crate) const DURATION: &str = "$duration";
 pub(crate) const TIMESTAMP: &str = "$timestamp";
 pub(crate) const RUNS: &str = "$runs";
 pub(crate) const ENV: &str = "$env";
+/// `$x._meta`: `confidence` is a number; any other field is untyped.
+pub(crate) const META: &str = "$meta";
 
 pub(crate) fn duration_ty() -> Ty {
     Ty::Named(DURATION.into())
@@ -75,6 +77,7 @@ pub fn ty_name(t: &Ty) -> String {
         Ty::Named(n) if n == TIMESTAMP => "timestamp".into(),
         Ty::Named(n) if n == RUNS => "map<string, int>".into(),
         Ty::Named(n) if n == ENV => "map<string, string>".into(),
+        Ty::Named(n) if n == META => "metadata".into(),
         t => t.to_string(),
     }
 }
@@ -139,6 +142,10 @@ impl<'e, 'a> Checker<'e, 'a> {
                     .with_code(DiagKind::UnknownField));
                 }
             },
+            Kind::Select(inner, field) if field == "_meta" => {
+                self.check(inner)?;
+                Ty::Named(META.into())
+            }
             Kind::Select(inner, field) => {
                 let field = field.clone();
                 let path = inner.ref_path();
@@ -375,6 +382,9 @@ impl<'e, 'a> Checker<'e, 'a> {
         if is_named(base, ENV) {
             return Ok(SelectResult::Plain(Ty::String));
         }
+        if is_named(base, META) {
+            return Ok(SelectResult::Plain(if field == "confidence" { Ty::Number } else { Ty::Json }));
+        }
         match base {
             Ty::Json => Ok(SelectResult::Plain(Ty::Json)),
             Ty::Map(k, v) => {
@@ -445,6 +455,33 @@ impl<'e, 'a> Checker<'e, 'a> {
                 arity(1)?;
                 self.check(&mut args[0])?;
                 Ok(Ty::Bool)
+            }
+            "min" | "max" | "avg" => {
+                arity(1)?;
+                let t = self.check(&mut args[0])?;
+                let elem = match t.strip_optional() {
+                    Ty::List(e) => e.strip_optional().clone(),
+                    Ty::Json => Ty::Json,
+                    other => {
+                        return Err(ExprDiag::new(
+                            format!("`{name}` takes a list of numbers, found {}", ty_name(other)),
+                            args[0].start,
+                            args[0].end,
+                        )
+                        .with_code(DiagKind::TypeMismatch));
+                    }
+                };
+                match elem {
+                    Ty::Int if name != "avg" => Ok(Ty::Int),
+                    Ty::Int | Ty::Number | Ty::Json => Ok(Ty::Number),
+                    Ty::Named(n) if n == META => Ok(Ty::Number),
+                    other => Err(ExprDiag::new(
+                        format!("`{name}` takes a list of numbers, found a list of {}", ty_name(&other)),
+                        args[0].start,
+                        args[0].end,
+                    )
+                    .with_code(DiagKind::TypeMismatch)),
+                }
             }
             "first_of" => {
                 if args.is_empty() {

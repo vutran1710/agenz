@@ -48,6 +48,13 @@ impl Scope for S {
     fn local(&self, name: &str) -> Option<Cow<'_, Value>> {
         self.locals.get(name).map(Cow::Borrowed)
     }
+    fn meta(&self, root: &str) -> Value {
+        match root {
+            "review" => json!({"confidence": 0.3, "source": "crm"}),
+            "input" => json!({"confidence": 0.9}),
+            _ => json!({"confidence": 1.0}),
+        }
+    }
 }
 
 fn record(fields: &[(&str, Ty)]) -> RecordTy {
@@ -481,4 +488,62 @@ fn locals_shadow_state() {
 #[case::plain_text("plain", false)]
 fn expression_text_rule(#[case] src: &str, #[case] expected: bool) {
     assert_eq!(is_expression_text(src), expected);
+}
+
+#[rstest]
+#[case::confidence("$review._meta.confidence", json!(0.3))]
+#[case::through_a_path("$review.notes._meta.confidence", json!(0.3))]
+#[case::other_field("$review._meta.source", json!("crm"))]
+#[case::input("$input._meta.confidence", json!(0.9))]
+#[case::run_input("$run.input._meta.confidence", json!(1.0))]
+#[case::context("$context.email._meta.confidence", json!(1.0))]
+#[case::compared("$review._meta.confidence >= 0.5", json!(false))]
+#[case::whole("$review._meta", json!({"confidence": 0.3, "source": "crm"}))]
+fn meta_reads(#[case] src: &str, #[case] expected: Value) {
+    assert_eq!(run(src), expected);
+}
+
+#[rstest]
+#[case::confidence_is_a_number("$review._meta.confidence + 1", true)]
+#[case::other_fields_untyped("$review._meta.source == 'crm'", true)]
+#[case::confidence_has_no_fields("$review._meta.confidence.x", false)]
+fn meta_types(#[case] src: &str, #[case] ok: bool) {
+    assert_eq!(ty(src).is_ok(), ok, "{src}: {:?}", ty(src));
+}
+
+#[rstest]
+#[case::min("min([0.4, 0.9])", json!(0.4))]
+#[case::max("max([0.4, 0.9])", json!(0.9))]
+#[case::avg("avg([0.5, 1.0])", json!(0.75))]
+#[case::of_metas("min([$review._meta.confidence, $input._meta.confidence])", json!(0.3))]
+#[case::ints("max([1, 3, 2])", json!(3))]
+fn list_helpers(#[case] src: &str, #[case] expected: Value) {
+    assert_eq!(run(src), expected);
+}
+
+#[rstest]
+#[case::empty("avg([])", "empty list")]
+fn list_helpers_fail(#[case] src: &str, #[case] msg: &str) {
+    let f = fixture();
+    let env = TypeEnv::new(&f.types, &f.state, &f.steps);
+    let mut c = Compiler::new();
+    let (id, _) = c.expr(src, &env).unwrap();
+    let e = c.finish().eval(id, &scope()).unwrap_err();
+    assert!(e.to_string().contains(msg), "{e}");
+}
+
+#[rstest]
+#[case::text_list("min(['a', 'b'])")]
+#[case::not_a_list("max(3)")]
+fn list_helpers_type_errors(#[case] src: &str) {
+    assert!(ty(src).is_err(), "{src}");
+}
+
+#[rstest]
+#[case::confidence("{{ $review._meta.confidence }}", "0.3")]
+#[case::other("{{ $review._meta.source }}", "crm")]
+#[case::input("{{ $input._meta.confidence }}", "0.9")]
+#[case::value_has_no_meta("{{ $review }}", r#"{"notes":"no source","ok":false}"#)]
+fn meta_in_template(#[case] src: &str, #[case] expected: &str) {
+    assert_eq!(render(src), expected);
 }

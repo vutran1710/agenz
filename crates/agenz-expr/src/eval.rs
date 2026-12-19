@@ -34,6 +34,27 @@ pub trait Scope {
     /// Local bindings, by name without `$`: `_` in checks, inline-ask placeholders
     /// (`__ask0`), a confirmation's tool input fields.
     fn local(&self, name: &str) -> Option<Cow<'_, Value>>;
+    /// `$x._meta`: the metadata of the value a reference's root names (a field,
+    /// `input`, `run.input` or `context`). Confidence 1 unless the scope knows better.
+    fn meta(&self, root: &str) -> Value {
+        let _ = root;
+        serde_json::json!({ "confidence": 1.0 })
+    }
+}
+
+/// The root `$x._meta` reads: `run.input` and `context` by name, else the reference.
+pub(crate) fn meta_root(e: &Expr) -> Option<String> {
+    match &e.kind {
+        Kind::Ref(r) => Some(r.clone()),
+        Kind::Select(inner, f) => match &inner.kind {
+            Kind::Ref(r) if r == "run" && f == "input" => Some("run.input".into()),
+            Kind::Ref(r) if r == "context" => Some("context".into()),
+            _ => meta_root(inner),
+        },
+        Kind::Variant { of, .. } => meta_root(of),
+        Kind::Index(a, _) => meta_root(a),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +138,10 @@ impl<'s> Evaluator<'s> {
                 .find(|(n, _)| n == name)
                 .map(|(_, v)| v.clone())
                 .ok_or_else(|| EvalError::Missing(format!("variable `{name}`"))),
+            Kind::Select(inner, field) if field == "_meta" => match meta_root(inner) {
+                Some(root) if self.scope.local(&root).is_none() => Ok(V::owned(self.scope.meta(&root))),
+                _ => Ok(V::owned(serde_json::json!({ "confidence": 1.0 }))),
+            },
             Kind::Select(inner, field) => {
                 // `$env.X` and `$run.runs.X` without materializing the whole object.
                 if let Kind::Ref(r) = &inner.kind
@@ -377,6 +402,24 @@ impl<'s> Evaluator<'s> {
         let f = |m: &str| EvalError::Function { name: name.to_string(), message: m.to_string() };
         match (name, vals.as_slice()) {
             ("size", [v]) => size(v).map(|n| V::owned(Value::from(n))),
+            ("min" | "max" | "avg", [v]) => {
+                let Some(Value::Array(items)) = v.json() else { return Err(f("takes a list of numbers")) };
+                if items.is_empty() {
+                    return Err(f(&format!("`{name}` of an empty list")));
+                }
+                let mut nums = Vec::with_capacity(items.len());
+                for it in items {
+                    match it.as_f64() {
+                        Some(n) => nums.push((n, it)),
+                        None => return Err(f("takes a list of numbers")),
+                    }
+                }
+                Ok(V::owned(match name {
+                    "avg" => Value::from(nums.iter().map(|(n, _)| n).sum::<f64>() / nums.len() as f64),
+                    "min" => nums.iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, v)| (*v).clone()).unwrap_or_default(),
+                    _ => nums.iter().max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, v)| (*v).clone()).unwrap_or_default(),
+                }))
+            }
             ("int", [v]) => to_int(v).map(|n| V::owned(Value::from(n))),
             ("double", [v]) => match v.json() {
                 Some(Value::Number(n)) => num_value(n.as_f64().unwrap_or(0.0)),

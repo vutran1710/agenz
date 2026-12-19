@@ -148,6 +148,8 @@ struct TemplateInfo {
     choices: Vec<String>,
     /// `$context` keys read: a key the app did not pass reads as null.
     context_keys: Vec<String>,
+    /// `$x._meta` reads: the variable standing for it and the root whose metadata it is.
+    metas: Vec<(String, String)>,
 }
 
 /// Accumulates compiled expressions and templates of one program.
@@ -225,6 +227,8 @@ impl Compiler {
         // reads as its fields when picked and as empty otherwise.
         let mut payload_choices: IndexSet<(String, String, String)> = IndexSet::new();
         let mut shown_paths = vec![];
+        // `$x…._meta` paths: (the text up to `._meta`, rewritten; the variable; the root).
+        let mut metas: IndexSet<(String, String, String)> = IndexSet::new();
         for p in paths {
             let mut segs = p.split('.');
             let root = segs.next().unwrap_or_default();
@@ -261,6 +265,13 @@ impl Compiler {
                 unit_choices.push((full, parent, name.clone()));
             }
             ast.walk(&mut |n| {
+                if let Kind::Select(inner, f) = &n.kind
+                    && f == "_meta"
+                    && let Some(root) = eval::meta_root(inner)
+                {
+                    let var = format!("__meta__{}", root.replace('.', "__"));
+                    metas.insert((format!("__{}", &eval::path_text(n)[1..]), var, root));
+                }
                 if let Kind::Variant { unit: false, of, name } = &n.kind {
                     let at = |e: &Expr| format!("__{}", &eval::path_text(e)[1..]);
                     payload_choices.insert((at(n), at(of.as_ref()), name.clone()));
@@ -278,6 +289,11 @@ impl Compiler {
             }
             shown_paths.push(text[1..].to_string());
             roots.insert(r.to_string());
+        }
+        let mut by_len: Vec<_> = metas.iter().collect();
+        by_len.sort_by_key(|(full, _, _)| std::cmp::Reverse(full.len()));
+        for (full, var, _) in &by_len {
+            rewritten = template::replace_path_prefix(&rewritten, full, var);
         }
         for (full, parent, choice) in &unit_choices {
             rewritten = template::replace_path(&rewritten, full, &format!("({parent} == {choice:?})"));
@@ -298,6 +314,7 @@ impl Compiler {
             paths: shown_paths,
             choices: payload_choices.into_iter().map(|(full, _, _)| full[2..].to_string()).collect(),
             context_keys: context_keys.into_iter().collect(),
+            metas: metas.into_iter().map(|(_, var, root)| (var, root)).collect(),
         });
         Ok(id)
     }
@@ -543,6 +560,9 @@ impl Compiled {
                 f => scope.field(f).map(Cow::into_owned).unwrap_or(Value::Null),
             };
             ctx.insert(format!("__{r}"), v);
+        }
+        for (var, root) in &t.metas {
+            ctx.insert(var.clone(), scope.meta(root));
         }
         if let Some(Value::Object(c)) = ctx.get_mut("__context") {
             for k in &t.context_keys {
