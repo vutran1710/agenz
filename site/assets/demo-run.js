@@ -9,21 +9,21 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 0,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "run_started",
    "agent": "refund-desk"
   },
   {
    "v": 1,
    "seq": 1,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "order"
   },
   {
    "v": 1,
    "seq": 2,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "tool_called",
    "step": "order",
    "tool": "lookup_order",
@@ -39,7 +39,7 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 3,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "state_updated",
    "field": "order",
    "value": {
@@ -50,22 +50,25 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 4,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_ended",
    "step": "order",
-   "duration_ms": 0
+   "duration_ms": 0,
+   "meta": {
+    "confidence": 1.0
+   }
   },
   {
    "v": 1,
    "seq": 5,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "draft"
   },
   {
    "v": 1,
    "seq": 6,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "state_updated",
    "field": "draft",
    "value": "Sorry about the double charge on order A-1. We are refunding the extra 40 USD to your card."
@@ -73,27 +76,30 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 7,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_ended",
    "step": "draft",
-   "duration_ms": 0
+   "duration_ms": 0,
+   "meta": {
+    "confidence": 0.5
+   }
   },
   {
    "v": 1,
    "seq": 8,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "decide"
   },
   {
    "v": 1,
    "seq": 9,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "ask_pending",
    "request": {
     "ask_id": "decide",
     "key": "decide",
-    "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+    "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
     "step": "decide",
     "to": "reviewer",
     "kind": {
@@ -156,23 +162,23 @@ window.AGENZ_DEMO = {
       }
      ]
     },
-    "deadline_ms": 1797588718562
+    "deadline_ms": 1797699262506
    }
   },
   {
    "v": 1,
    "seq": 10,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "run_ended",
    "result": {
-    "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+    "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
     "agent": "refund-desk",
     "status": "paused",
     "pending": [
      {
       "ask_id": "decide",
       "key": "decide",
-      "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+      "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
       "step": "decide",
       "to": "reviewer",
       "kind": {
@@ -235,7 +241,7 @@ window.AGENZ_DEMO = {
         }
        ]
       },
-      "deadline_ms": 1797588718562
+      "deadline_ms": 1797699262506
      }
     ],
     "meta": {
@@ -245,7 +251,7 @@ window.AGENZ_DEMO = {
       "draft": 1,
       "decide": 1
      },
-     "active_time_ms": 1,
+     "active_time_ms": 0,
      "usage": {
       "input_tokens": 41,
       "output_tokens": 19
@@ -259,21 +265,21 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 0,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "run_started",
    "agent": "refund-desk"
   },
   {
    "v": 1,
    "seq": 1,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "decide"
   },
   {
    "v": 1,
    "seq": 2,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "state_updated",
    "field": "decide",
    "value": "approve"
@@ -281,22 +287,25 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 3,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_ended",
    "step": "decide",
-   "duration_ms": 0
+   "duration_ms": 0,
+   "meta": {
+    "confidence": 1.0
+   }
   },
   {
    "v": 1,
    "seq": 4,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "refund"
   },
   {
    "v": 1,
    "seq": 5,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "tool_called",
    "step": "refund",
    "tool": "issue_refund",
@@ -312,7 +321,7 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 6,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "state_updated",
    "field": "refund",
    "value": {
@@ -322,38 +331,47 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 7,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_ended",
    "step": "refund",
-   "duration_ms": 0
+   "duration_ms": 0,
+   "meta": {
+    "confidence": 1.0
+   }
   },
   {
    "v": 1,
    "seq": 8,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "approved"
   },
   {
    "v": 1,
    "seq": 9,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_ended",
    "step": "approved",
-   "duration_ms": 0
+   "duration_ms": 0,
+   "meta": {
+    "confidence": 0.5
+   }
   },
   {
    "v": 1,
    "seq": 10,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "run_ended",
    "result": {
-    "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+    "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
     "agent": "refund-desk",
     "status": "completed",
     "output": {
      "refunded": true,
      "reply": "Sorry about the double charge on order A-1. We are refunding the extra 40 USD to your card."
+    },
+    "output_meta": {
+     "confidence": 0.5
     },
     "meta": {
      "steps": 5,
@@ -364,7 +382,7 @@ window.AGENZ_DEMO = {
       "refund": 1,
       "approved": 1
      },
-     "active_time_ms": 1,
+     "active_time_ms": 0,
      "usage": {
       "input_tokens": 41,
       "output_tokens": 19
@@ -378,21 +396,21 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 0,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "run_started",
    "agent": "refund-desk"
   },
   {
    "v": 1,
    "seq": 1,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "decide"
   },
   {
    "v": 1,
    "seq": 2,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "state_updated",
    "field": "decide",
    "value": {
@@ -404,38 +422,47 @@ window.AGENZ_DEMO = {
   {
    "v": 1,
    "seq": 3,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_ended",
    "step": "decide",
-   "duration_ms": 0
+   "duration_ms": 0,
+   "meta": {
+    "confidence": 1.0
+   }
   },
   {
    "v": 1,
    "seq": 4,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_started",
    "step": "rejected"
   },
   {
    "v": 1,
    "seq": 5,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "step_ended",
    "step": "rejected",
-   "duration_ms": 0
+   "duration_ms": 0,
+   "meta": {
+    "confidence": 1.0
+   }
   },
   {
    "v": 1,
    "seq": 6,
-   "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+   "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
    "type": "run_ended",
    "result": {
-    "run_id": "01a2886c-2560-70ee-b007-b6098b21225c",
+    "run_id": "01a28f02-e9a9-759a-b298-cac3ddcb13a6",
     "agent": "refund-desk",
     "status": "completed",
     "output": {
      "refunded": false,
      "reply": "Sorry, no refund: only one charge went through"
+    },
+    "output_meta": {
+     "confidence": 1.0
     },
     "meta": {
      "steps": 4,
@@ -445,7 +472,7 @@ window.AGENZ_DEMO = {
       "decide": 1,
       "rejected": 1
      },
-     "active_time_ms": 2,
+     "active_time_ms": 0,
      "usage": {
       "input_tokens": 41,
       "output_tokens": 19

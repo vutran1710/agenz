@@ -100,8 +100,12 @@ impl TrailerFilter {
         out
     }
 
-    /// The reply is in: what is left to show (nothing when the held text was the rating).
+    /// The reply is in: what is left to show of what streamed (nothing when the held
+    /// text was the rating, or when nothing streamed). `full` is the whole reply.
     pub(crate) fn finish(self, full: &str) -> String {
+        if self.text.is_empty() {
+            return String::new();
+        }
         let (shown, _) = split_rating(full);
         shown.get(self.emitted..).unwrap_or_default().to_string()
     }
@@ -144,7 +148,14 @@ mod tests {
         assert_eq!(out, want);
     }
 
-    /// While the rating line streams in, nothing of it shows.
+    /// A gateway that does not stream sends no tokens: nothing is released at the end.
+    #[test]
+    fn nothing_streamed_nothing_released() {
+        assert_eq!(TrailerFilter::default().finish("Done.\nconfidence: 0.6"), "");
+        assert_eq!(TrailerFilter::default().finish("Done."), "");
+    }
+
+        /// While the rating line streams in, nothing of it shows.
     #[test]
     fn nothing_of_the_rating_shows_early() {
         let mut f = TrailerFilter::default();
