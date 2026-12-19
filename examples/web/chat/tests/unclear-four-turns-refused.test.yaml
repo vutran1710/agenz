@@ -1,5 +1,6 @@
-# Still unclear after four questions: `clarify` routes on `$run.runs.clarify` to the
-# end, telling the customer what the desk handles. Each round pauses for a fresh answer.
+# Still unclear after four questions: `topic` sorts the fourth answer too, and when
+# `clarify` would ask a fifth time its `on_max` ends the run, telling the customer what
+# the desk handles. Each round pauses for a fresh answer.
 agent: ../refund-desk.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 context: { order_id: A-1 }
@@ -25,6 +26,7 @@ then:
   - people: { clarify.ask.1: no idea }
     expect:
       status: completed
-      runs: { topic: 4, clarify: 4 }
+      stopped_by: max_runs:clarify
+      runs: { topic: 5, clarify: 4 }
       not_ran: [order, approval]
       said: [{ to: customer, hook: edge, message: { contains: "I still can't tell what went wrong" } }]

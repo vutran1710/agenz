@@ -45,10 +45,9 @@ steps:
       Ask them what happened, offering these choices: charged twice, never arrived,
       damaged. Then reply with their problem in one sentence.
     tools: [ask.customer]
-    match: $run.runs.clarify < 4         # the topic-clarify loop: 4 turns at most
-    next:
-      true: topic
-      false: { to: end, say: { customer: "I still can't tell what went wrong with this order. I can refund it if it was charged twice, never arrived, or arrived damaged." } }
+    max_runs: 4                          # the topic-clarify loop: 4 questions at most
+    on_max: { to: end, say: { customer: "I still can't tell what went wrong with this order. I can refund it if it was charged twice, never arrived, or arrived damaged." } }
+    next: topic
 
   order:
     tool: lookup_order
