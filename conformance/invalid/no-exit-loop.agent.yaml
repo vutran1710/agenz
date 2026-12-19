@@ -1,6 +1,6 @@
 # expect: NoExit @ steps.draft
-# `draft` and `review` only lead to each other: a run that reaches them can never end.
-# Every step that can run must be able to reach the end by some path.
+# A warning only: the agent loads. `draft` and `review` only lead to each other, so the
+# run ends only when one of them reaches its `max_runs` (and takes `on_max`, `end`).
 name: endless-review
 model: anthropic/claude-haiku-5-5
 types:

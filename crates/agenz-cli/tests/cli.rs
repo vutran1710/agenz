@@ -135,6 +135,17 @@ fn graph_and_schema_print() {
     assert!(v["$schema"].as_str().unwrap().contains("json-schema.org"));
 }
 
+/// A written `on_max` is drawn as a dotted edge with the step's limit; the default one
+/// (to the end) is not drawn.
+#[rstest]
+#[case::written("agents/59-", "s_poll -. \"after 2 runs (tells user)\" .-> s_give_up", true)]
+#[case::default_not_drawn("agents/56-", "after 5 runs", false)]
+fn graph_draws_on_max(#[case] agent: &str, #[case] line: &str, #[case] drawn: bool) {
+    let o = bin().arg("graph").arg(conf(agent)).output().unwrap();
+    let g = text(&o).0;
+    assert_eq!(g.lines().any(|l| l.contains(line)), drawn, "`{line}` in:\n{g}");
+}
+
 /// The generated module has the agent's types, the final result and typed registration
 /// for the tools the app provides.
 #[rstest]
@@ -401,7 +412,7 @@ fn terminal_shows_the_question(#[case] to: &str, #[case] kind: AskKind, #[case] 
 }
 
 /// A small agent with ready-made and plain steps, for `agenz explain`.
-const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nask:\n  customer: pause\nsteps:\n  topic:\n    type: classify\n    next:\n      refund: notes\n      other: { to: end, say: { customer: Only refunds. } }\n  notes:\n    type: summarize\n    length: medium\n    next: answer\n  answer:\n    prompt: \"Answer: {{ $input }}\"\n    say_before: { customer: Looking into it. }\n    say: { customer: \"Answered: {{ $answer }}\" }\n  told:\n    type: reply\n    from: $run.input\n";
+const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nask:\n  customer: pause\nsteps:\n  topic:\n    type: classify\n    next:\n      refund: notes\n      other: { to: end, say: { customer: Only refunds. } }\n  notes:\n    type: summarize\n    length: medium\n    next: answer\n  answer:\n    prompt: \"Answer: {{ $input }}\"\n    say_before: { customer: Looking into it. }\n    say: { customer: \"Answered: {{ $answer }}\" }\n  told:\n    type: reply\n    from: $run.input\n    max_runs: 2\n    on_max: { to: answer, say: { customer: Trying again. } }\n";
 
 /// `agenz explain <file> <step>`: a ready-made step shows its settings (defaults
 /// marked), its fixed prompt and each ask's question; a plain step its kind; an
@@ -422,6 +433,8 @@ const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nask:\n
 #[case::explain_unknown_step_exits_1("topc", 1, &["no step named `topc`", "topic"])]
 #[case::explain_shows_hooks("answer", 0, &["say_before customer:", "Looking into it.", "say customer:", "Answered: {{ $answer }}"])]
 #[case::explain_shows_case_hooks("topic", 0, &["case other → end, says to customer:", "Only refunds."])]
+#[case::explain_shows_the_run_limit("answer", 0, &["max_runs: (default) 5", "on_max: (default) end"])]
+#[case::explain_shows_a_written_run_limit("told", 0, &["max_runs: 2", "on_max: answer", "on_max → answer, says to customer:", "Trying again."])]
 fn explain(#[case] step: &str, #[case] code: i32, #[case] has: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let file = write(dir.path(), "desk.agent.yaml", EXPLAIN_SRC);

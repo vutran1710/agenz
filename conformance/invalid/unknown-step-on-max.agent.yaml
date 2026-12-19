@@ -1,0 +1,13 @@
+# expect: UnknownStep @ steps.poll.on_max
+name: lost-on-max
+model: anthropic/claude-haiku-5-5
+tools: { poll_job: {} }
+steps:
+  poll:
+    tool: poll_job
+    max_runs: 3
+    on_max: give_upp
+    match: $poll.done == true
+    next: { yes: end, no: poll }
+  give_up:
+    return: gave up

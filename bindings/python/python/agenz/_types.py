@@ -261,7 +261,9 @@ class RunMeta:
     """Working time; waiting for people excluded."""
     usage: Usage
     stopped_by: str | None
-    """`max_steps`, `timeout:<step>`, `timeout`, `wait_timeout`, `cancelled`, or None."""
+    """Why the run stopped: `max_steps`, `timeout:<step>`, `timeout`, `wait_timeout`,
+    `cancelled`; or `max_runs:<step>` when a completed run ended at that step's run
+    limit. None otherwise."""
 
     @classmethod
     def _from_dict(cls, d: Mapping[str, Any]) -> RunMeta:

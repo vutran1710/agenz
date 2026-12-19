@@ -91,6 +91,8 @@ struct Driver {
     /// Threads with a step in flight: its ticket and cancellation token.
     executing: IndexMap<u32, (u64, CancellationToken)>,
     next_ticket: u64,
+    /// The step whose `max_runs` sent the run to its end (`stopped_by: max_runs:<step>`).
+    ended_by: Option<String>,
 }
 
 impl Driver {
@@ -107,7 +109,7 @@ impl Driver {
             to_driver: tx,
             inner,
         });
-        Driver { sh, rx, cp, saved, tasks: JoinSet::new(), executing: IndexMap::new(), next_ticket: 0 }
+        Driver { sh, rx, cp, saved, tasks: JoinSet::new(), executing: IndexMap::new(), next_ticket: 0, ended_by: None }
     }
 
     fn p(&self) -> Arc<Program> {
@@ -333,7 +335,13 @@ impl Driver {
             return Ok(c);
         };
         self.merge_delivered(id)?;
-        // 2. Limits.
+        // 2. Limits. A step past its own run limit does not run: the run takes its
+        // `on_max` (the end by default), and on from there.
+        if self.past_max_runs(step) {
+            let prog = Progress { masked: go.masked, ..Default::default() };
+            self.take_on_max(id, step, &prog)?;
+            return Ok(true);
+        }
         let lim = &p.limits;
         if self.cp.steps_executed + 1 > lim.max_steps {
             let msg = format!("the run reached max_steps ({})", lim.max_steps);
@@ -741,6 +749,59 @@ impl Driver {
         }
     }
 
+    fn past_max_runs(&self, step: &Step) -> bool {
+        let max = step.max_runs.unwrap_or(self.p().limits.max_runs);
+        self.cp.runs.get(step.id.as_str()).copied().unwrap_or(0) >= max
+    }
+
+    /// `step` would run past its `max_runs`: go to its `on_max` instead, telling its
+    /// messages as the next step starts (or as the run ends). A target that is past its
+    /// own limit too takes its own `on_max`, and so on; a chain that comes back fails.
+    fn take_on_max(&mut self, id: u32, step: &Step, prog: &Progress) -> Flow {
+        let p = self.p();
+        let mut at = step;
+        let mut carry = vec![];
+        let mut seen = vec![];
+        loop {
+            match self.edge_says(id, at, &at.on_max_say, prog, "on_max") {
+                Ok(c) => carry.extend(c),
+                Err(e) => return self.fail_thread(id, e.in_step(&at.id), Some(format!("max_runs:{}", at.id))),
+            }
+            seen.push(at.id.clone());
+            let Some(to) = &at.on_max else {
+                if id != MAIN_THREAD {
+                    let max = at.max_runs.unwrap_or(p.limits.max_runs);
+                    let e = RunError::new(ErrorKind::Limit, format!("step `{}` reached max_runs ({max})", at.id))
+                        .in_step(&at.id);
+                    return self.fail_thread(id, e, Some(format!("max_runs:{}", at.id)));
+                }
+                self.ended_by = Some(format!("max_runs:{}", at.id));
+                let t = self.thread_mut(id);
+                t.at = None;
+                t.status = ThreadStatus::Running;
+                t.carry.extend(carry);
+                return Ok(());
+            };
+            let Some(next) = p.steps.get(to) else {
+                let e = RunError::new(ErrorKind::Internal, format!("unknown step `{to}`"));
+                return self.fail_thread(id, e, None);
+            };
+            if !self.past_max_runs(next) {
+                let t = self.thread_mut(id);
+                t.at = Some(to.clone());
+                t.status = ThreadStatus::Running;
+                t.carry.extend(carry);
+                return Ok(());
+            }
+            if seen.contains(to) {
+                let e = RunError::new(ErrorKind::Limit, "`on_max` targets lead back to steps at their limit")
+                    .in_step(&step.id);
+                return self.fail_thread(id, e, Some(format!("max_runs:{}", step.id)));
+            }
+            at = next;
+        }
+    }
+
     /// Take the `on_error` edge to step `to` after `e`: its `say:` is told as `to`
     /// starts. A message that cannot be rendered fails the thread with `e` itself, the
     /// message's own error noted in it.
@@ -1025,7 +1086,44 @@ impl Driver {
         result
     }
 
+    /// Tell the messages the main thread still carries: an `on_max` edge to the end.
+    async fn tell_carried(&mut self) -> Result<(), RunError> {
+        let carry = match self.cp.threads.iter_mut().find(|t| t.id == MAIN_THREAD) {
+            Some(t) => std::mem::take(&mut t.carry),
+            None => return Ok(()),
+        };
+        let p = self.p();
+        for req in carry {
+            let to = crate::ask::person(&p, &req.to);
+            let cx = agenz_ports::Cx::new(self.sh.run_id, req.step.clone());
+            let span = tracing::info_span!("agenz.host", agenz.step = %req.step, callback = "say", to = %req.to);
+            self.sh.inner.host.tell_person(&to, &req, &cx).instrument(span).await.map_err(|e| {
+                let mut err = RunError::from(e);
+                if err.kind == ErrorKind::Host {
+                    err.message = format!("telling `{}`: {}", req.to, err.message);
+                }
+                err.in_step(&req.step)
+            })?;
+            self.sh.emitter.emit(Event::Said {
+                step: req.step,
+                branch: None,
+                to: req.to,
+                message: req.message,
+                metadata: req.metadata,
+                hook: req.hook,
+            });
+        }
+        Ok(())
+    }
+
     async fn finish(mut self, end: End) -> RunResult {
+        let end = match end {
+            End::Completed => match self.tell_carried().await {
+                Ok(()) => End::Completed,
+                Err(e) => End::Failed(e, self.ended_by.clone()),
+            },
+            other => other,
+        };
         // Stop whatever still runs: detached branches, or everything on a limit.
         for (_, (_, tok)) in self.executing.drain(..) {
             tok.cancel();
@@ -1048,7 +1146,9 @@ impl Driver {
         let last = self.thread(MAIN_THREAD).and_then(|t| t.last.clone());
         let last_meta = self.thread(MAIN_THREAD).and_then(|t| t.last_meta.clone()).unwrap_or_default();
         let (status, output, partial, error, stopped_by) = match end {
-            End::Completed => (RunStatus::Completed, Some(last.unwrap_or(Value::Null)), None, None, None),
+            End::Completed => {
+                (RunStatus::Completed, Some(last.unwrap_or(Value::Null)), None, None, self.ended_by.clone())
+            }
             End::Failed(e, sb) => (RunStatus::Failed, None, None, Some(e), sb),
             End::Stopped(r) => (RunStatus::Stopped, None, last, None, Some(r)),
         };

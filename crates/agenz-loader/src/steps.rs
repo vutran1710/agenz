@@ -50,7 +50,8 @@ pub(crate) enum Act {
 }
 
 const ACTIONS: &[&str] = &["prompt", "tool", "ask", "run", "return"];
-const COMMON: &[&str] = &["next", "match", "save", "wait", "check", "timeout", "on_error", "say", "say_before", "meta"];
+const COMMON: &[&str] =
+    &["next", "match", "save", "wait", "check", "timeout", "on_error", "say", "say_before", "meta", "max_runs", "on_max"];
 const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "returns"];
 /// The `classify:` action, replaced by `type: classify` in 0.2.0.
 const REMOVED_CLASSIFY: &str = "the `classify:` action was replaced by `type: classify` in 0.2.0: categories are \
@@ -163,9 +164,6 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
         if !all.contains(&k.as_str()) {
             let hint = match k.as_str() {
                 "set" => " (steps change state only through `save:`)".to_string(),
-                "max_runs" | "on_max" => format!(
-                    ": `{k}` is gone; `limits.max_steps` bounds every run, and a cycle that should end sooner routes on `$run.runs.<step>` with `match:`"
-                ),
                 "message" => format!(
                     ": `message:` is gone, the message goes with the person: {}",
                     map_form("say", n.get("say").unwrap_or(&Node { kind: NodeKind::Null, span: *span }))
@@ -1542,6 +1540,47 @@ impl<'a, 's> Pass2<'a, 's> {
                 }
             },
         };
+        let max_runs = n.get("max_runs").and_then(|v| match v.kind {
+            NodeKind::Int(m) if m >= 1 && m <= u32::MAX as i64 => Some(m as u32),
+            _ => {
+                self.d.at(DiagCode::Parse, &join(path, "max_runs"), v, "`max_runs` is a whole number, at least 1");
+                None
+            }
+        });
+        let mut on_max_say = vec![];
+        let on_max = match n.get("on_max") {
+            None => None,
+            Some(v) => {
+                let mpath = join(path, "on_max");
+                let is_map = matches!(v.kind, NodeKind::Map(_));
+                if is_map {
+                    crate::util::known_keys(v, &mpath, &["to", "say"], self.d);
+                }
+                let (to, tpath) = if is_map { (v.get("to"), join(&mpath, "to")) } else { (Some(v), mpath.clone()) };
+                let target = match to.and_then(|t| t.as_str().map(|s| (s, t))) {
+                    Some(("end", _)) => None,
+                    Some((step, t)) => self.step_ref(step, t, &tpath),
+                    None => {
+                        self.d.at(
+                            DiagCode::Parse,
+                            &mpath,
+                            v,
+                            "`on_max` is `end`, a step name, or `{ to: step or end, say: … }`",
+                        );
+                        None
+                    }
+                };
+                if let Some(sv) = v.get("say").filter(|_| is_map) {
+                    // Taken instead of running the step: its message sees what the step
+                    // would have received, and the state before it.
+                    match self.says(sv, &join(&mpath, "say"), id, false) {
+                        Some(h) => on_max_say = h,
+                        None => ok = false,
+                    }
+                }
+                target
+            }
+        };
         let timeout = if shape.act == Act::Ask {
             None
         } else {
@@ -1576,6 +1615,9 @@ impl<'a, 's> Pass2<'a, 's> {
             say_before,
             say,
             on_error_say,
+            max_runs,
+            on_max,
+            on_max_say,
             reads,
             result_ty,
             span: s.span,

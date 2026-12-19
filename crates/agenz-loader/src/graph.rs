@@ -21,6 +21,9 @@ enum Edge {
     /// A case of `next:`.
     Case,
     OnError,
+    /// `on_max:` written on the step (its default, the end, is not an edge here: a loop
+    /// that only ends there gets `NoExit`).
+    OnMax,
 }
 
 /// A `next: [a, b]` site: the step, which case (if any, with its key), and the branch
@@ -156,6 +159,11 @@ fn build(steps: &IndexMap<StepId, Step>) -> (Graph, Vec<Fork>) {
         {
             out.push((j, Edge::OnError));
         }
+        if let Some(t) = &s.on_max
+            && let Some(&j) = index.get(t)
+        {
+            out.push((j, Edge::OnMax));
+        }
     }
     (Graph { n, succ }, forks)
 }
@@ -228,8 +236,10 @@ pub(crate) fn analyze(
         }
     }
 
-    // Every step that can run can reach the end: a loop needs a way out. One error per
-    // stuck group, at its first step as written, naming the steps it is stuck between.
+    // Every step that can run can reach the end by a written edge: a loop that ends only
+    // at its run limit is likely a missing edge. One warning per stuck group, at its first
+    // step as written, naming the steps it is stuck between. An `on_max:` written on a
+    // step counts; the default one, to the end, does not.
     let to_end = g.reach_end();
     let mut reported: HashSet<usize> = HashSet::new();
     for i in 0..g.n {
@@ -249,7 +259,7 @@ pub(crate) fn analyze(
             &path(i),
             span(i),
             format!(
-                "{what}: a run that gets here can never end; give one of them a `next:` case that leads on (or to `end`), and route on `$run.runs.<step>` to bound the loop"
+                "{what}: the run ends only when one reaches its `max_runs` and takes `on_max` (the end); give one of them a `next:` case that leads on, or an `on_max:`"
             ),
         );
     }

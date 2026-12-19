@@ -1,0 +1,12 @@
+# The job finishes on the second poll: the limit is never reached.
+agent: ../agents/59-on-max.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: j-8
+mock:
+  tool_sequences:
+    poll_job: [{ done: false, state: queued }, { done: true, state: done }]
+expect:
+  status: completed
+  runs: { poll: 2 }
+  not_ran: [give_up]
+  output: { done: true, state: done }

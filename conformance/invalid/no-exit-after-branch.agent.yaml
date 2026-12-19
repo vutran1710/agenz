@@ -1,5 +1,6 @@
 # expect: NoExit @ steps.wait_more
-# One case leaves, but the step it leads to only loops on itself.
+# A warning only. One case leaves, but the step it leads to only loops on itself until
+# its run limit.
 name: stuck-wait
 model: anthropic/claude-haiku-5-5
 tools: { poll: {} }

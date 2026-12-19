@@ -65,7 +65,8 @@ pub enum DiagCode {
     ParallelOverwrite,
     /// The branches of `next: [a, b]` meet at a step before the run can end (extension).
     UnjoinedBranches,
-    /// Every step that can run can reach the end: no loop is without a way out.
+    /// A loop ends only at a step's run limit (`max_runs`, then `on_max`): no written edge
+    /// leads out of it.
     NoExit,
     /// A step where parallel branches join has no single previous step: it does not read
     /// `$input`, written or implicit.
@@ -96,6 +97,7 @@ impl DiagCode {
     pub fn level(self) -> Level {
         match self {
             DiagCode::UnreachableStep
+            | DiagCode::NoExit
             | DiagCode::MixedOutput
             | DiagCode::EndsOnConfirmedTool
             | DiagCode::FallthroughAfterBranch

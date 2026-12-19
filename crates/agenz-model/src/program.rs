@@ -157,6 +157,16 @@ pub struct Step {
     /// `on_error: { to: <step>, say: … }`: told as the run takes that edge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_error_say: Vec<SayHook>,
+    /// The step's own `max_runs:`; `None`: `limits.max_runs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runs: Option<u32>,
+    /// `on_max:`: where the run goes instead of running the step past its `max_runs`;
+    /// `None`: the end of the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_max: Option<StepId>,
+    /// `on_max: { to: …, say: … }`: told as the run takes that edge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_max_say: Vec<SayHook>,
     /// State fields this step reads anywhere (action, `with`, prompts, `match`,
     /// `check`), for waiting on parallel branches. Computed by the loader.
     pub reads: Vec<String>,
@@ -906,6 +916,9 @@ pub enum Backoff {
 pub struct Limits {
     /// Step runs per run, all loops included.
     pub max_steps: u32,
+    /// Runs of any one step per run, unless the step sets its own `max_runs:`.
+    #[serde(default = "default_max_runs")]
+    pub max_runs: u32,
     /// Working time per run; waiting for people excluded.
     pub timeout: Dur,
     /// Per step, retries included.
@@ -915,10 +928,15 @@ pub struct Limits {
     pub on_limit: OnLimit,
 }
 
+fn default_max_runs() -> u32 {
+    5
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             max_steps: 100,
+            max_runs: default_max_runs(),
             timeout: Dur::from_secs(600),
             step_timeout: Dur::from_secs(60),
             wait_timeout: Dur::from_secs(30 * 86_400),

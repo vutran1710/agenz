@@ -528,6 +528,34 @@
                 }
               ]
             },
+            "max_runs": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Runs of this step per run; default `limits.max_runs`. Past it the run takes `on_max`."
+            },
+            "on_max": {
+              "description": "Where the run goes instead of running the step past `max_runs`: `end` (default), a step, or `{ to: step or end, say: { person: message } }`.",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "to"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "to": {
+                      "type": "string"
+                    },
+                    "say": {
+                      "$ref": "#/$defs/sayHook"
+                    }
+                  }
+                }
+              ]
+            },
             "say_before": {
               "$ref": "#/$defs/sayHook",
               "description": "Told once the step has its input, before its action runs."
@@ -570,6 +598,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -595,6 +625,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -620,6 +652,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -656,6 +690,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -682,6 +718,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -713,6 +751,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -747,6 +787,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -778,6 +820,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -810,6 +854,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -842,6 +888,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -906,6 +954,8 @@
                     "check",
                     "timeout",
                     "on_error",
+                    "max_runs",
+                    "on_max",
                     "say",
                     "say_before",
                     "meta"
@@ -1342,6 +1392,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "Step runs per run, loops included. Default 100."
+        },
+        "max_runs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Runs of any one step per run, unless the step sets `max_runs`. Default 5."
         },
         "timeout": {
           "$ref": "#/$defs/duration",

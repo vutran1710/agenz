@@ -411,3 +411,36 @@ async fn return_step_hook_failure_applies_on_error(#[case] on_error: &str, #[cas
     let (_, r) = events(b, "A-1").await;
     assert_eq!(r.status, status, "{r:?}");
 }
+
+const POLL_TO_END: &str = "name: t\ntools:\n  poll: {}\nsteps:\n  poll:\n    tool: poll\n    max_runs: 2\n    on_max: { to: end, say: { user: \"Still {{ $input.state }} after {{ $run.runs.poll }} tries.\" } }\n    next: poll\n";
+const ON_MAX_BACK: &str = "name: t\ntools:\n  poll: {}\nsteps:\n  a:\n    tool: poll\n    max_runs: 1\n    on_max: b\n    next: b\n  b:\n    tool: poll\n    max_runs: 1\n    on_max: a\n    next: a\n";
+const IN_A_BRANCH: &str = "name: t\nlimits: { max_runs: 2 }\ntools:\n  poll: {}\nsteps:\n  start:\n    tool: poll\n    next: [left, right]\n  left:\n    tool: poll\n    match: $left.state == \"done\"\n    next: { true: join, false: left }\n  right:\n    tool: poll\n    next: join\n  join:\n    return: { l: $left, r: $right }\n";
+
+/// A step past its `max_runs` does not run: the run takes its `on_max`. To the end, the
+/// run completes with the last result, telling the edge's message as it ends; a chain of
+/// `on_max` edges that comes back fails; in a branch, the end is not a way out, so the
+/// branch fails.
+#[rstest]
+#[case::to_the_end_tells(POLL_TO_END, RunStatus::Completed, Some("max_runs:poll"), &["Still queued after 2 tries."])]
+#[case::chain_back_fails(ON_MAX_BACK, RunStatus::Failed, Some("max_runs:a"), &[])]
+#[case::in_a_branch_fails(IN_A_BRANCH, RunStatus::Failed, Some("max_runs:left"), &[])]
+#[tokio::test]
+async fn on_max_takes_its_edge(
+    #[case] src: &str,
+    #[case] status: RunStatus,
+    #[case] stopped_by: Option<&str>,
+    #[case] said: &[&str],
+) {
+    let b = AgentBuilder::from_source(src.to_string(), None).tool("poll", |_, _| async { Ok(json!({"state": "queued"})) });
+    let (evs, r) = events(b, "j-1").await;
+    assert_eq!(r.status, status, "{r:?}");
+    assert_eq!(r.meta.stopped_by.as_deref(), stopped_by, "{r:?}");
+    let told: Vec<String> = saids(&evs).into_iter().map(|(_, m, _)| m).collect();
+    assert_eq!(told, said);
+    if status == RunStatus::Completed {
+        assert_eq!(r.output, Some(json!({"state": "queued"})));
+        assert_eq!(r.meta.runs["poll"], 2);
+    } else {
+        assert_eq!(r.error.map(|e| e.kind), Some(agenz::model::ErrorKind::Limit), "{evs:?}");
+    }
+}

@@ -1,0 +1,18 @@
+# expect: Parse @ steps.poll.on_max
+# `on_max:` goes to one step or `end`, never to parallel branches.
+name: split-on-max
+model: anthropic/claude-haiku-5-5
+tools: { poll_job: {} }
+steps:
+  poll:
+    tool: poll_job
+    on_max: [a, b]
+    next: poll
+  a:
+    return: a
+    next: c
+  b:
+    return: b
+    next: c
+  c:
+    return: done

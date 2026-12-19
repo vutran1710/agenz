@@ -1,0 +1,10 @@
+# expect: Parse @ steps.poll.max_runs
+# expect: Parse @ limits.max_runs
+name: never-runs
+model: anthropic/claude-haiku-5-5
+limits: { max_runs: 0 }
+tools: { poll_job: {} }
+steps:
+  poll:
+    tool: poll_job
+    max_runs: 0

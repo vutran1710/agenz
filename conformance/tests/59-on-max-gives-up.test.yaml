@@ -1,0 +1,14 @@
+# Two polls, then `poll` is at its own limit: the run takes `on_max` to `give_up`, and
+# tells the user as `give_up` starts.
+agent: ../agents/59-on-max.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: j-7
+mock:
+  tools:
+    poll_job: { done: false, state: queued }
+    cancel_job: { cancelled: true }
+expect:
+  status: completed
+  runs: { poll: 2, give_up: 1 }
+  output: { cancelled: true }
+  said: [{ to: user, hook: edge, message: "Job j-7 is still queued; cancelling it." }]

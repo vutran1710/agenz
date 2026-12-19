@@ -51,13 +51,16 @@ fn case(
 
 #[rstest]
 #[case::max_steps_fails(case(
-    Agent::new(looping(None)).limits(limits(|l| l.max_steps = 5)),
+    Agent::new(looping(None)).limits(limits(|l| { l.max_steps = 5; l.max_runs = 1000; })),
     RunStatus::Failed, Some("max_steps"), Some(ErrorKind::Limit), None, 5))]
 #[case::max_steps_stops(case(
-    Agent::new(looping(None)).limits(limits(|l| { l.max_steps = 5; l.on_limit = OnLimit::Stop; })),
+    Agent::new(looping(None)).limits(limits(|l| { l.max_steps = 5; l.max_runs = 1000; l.on_limit = OnLimit::Stop; })),
     RunStatus::Stopped, Some("max_steps"), None, Some(json!(5)), 5))]
-#[case::default_max_steps_bounds_a_cycle(case(
+#[case::default_max_runs_ends_a_cycle(case(
     Agent::new(looping(None)),
+    RunStatus::Completed, Some("max_runs:loop"), None, Some(json!(5)), 5))]
+#[case::default_max_steps_bounds_a_cycle(case(
+    Agent::new(looping(None)).limits(limits(|l| l.max_runs = 1000)),
     RunStatus::Failed,
     Some("max_steps"),
     Some(ErrorKind::Limit),

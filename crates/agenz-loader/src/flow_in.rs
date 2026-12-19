@@ -58,6 +58,11 @@ fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
         Some("fail") | None => {}
         Some(s) => same.push(s.to_string()),
     }
+    // `on_max:` (a step, or `{ to: step }`) receives what the step would have received.
+    let m = n.get("on_max").map(|v| v.get("to").unwrap_or(v));
+    if let Some(s) = m.and_then(Node::as_str).filter(|s| *s != "end") {
+        same.push(s.to_string());
+    }
     Out { next, same, skip }
 }
 

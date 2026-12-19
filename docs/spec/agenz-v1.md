@@ -212,6 +212,8 @@ gather:                                    # after parallel branches
 | `check` | none | Checks values before the step runs: `$invoice.amount: number > 0` |
 | `timeout` | `limits.step_timeout` | Time limit, retries included |
 | `on_error` | `fail` | `fail`, `skip` (go on with an empty result), a step, or `{ to: step, say: { … } }` |
+| `max_runs` | `limits.max_runs` (5) | Runs of this step per run |
+| `on_max` | `end` | Where the run goes instead of running the step past `max_runs`: `end`, a step, or `{ to: …, say: { … } }` |
 | `say_before`, `say` | none | Tell people something before the action or after success (Telling people) |
 | `meta` | `{ confidence: min }` | How the result's confidence combines, and facts to add (Metadata and confidence) |
 
@@ -327,7 +329,16 @@ reply:
   return: { answer: first_of($fast_answer, $smart_answer) }
 ```
 ### Cycles
-Any edge back to an earlier step makes a cycle. `limits.max_steps` bounds every run, loops included, and `limits.on_limit` says whether reaching it fails or stops the run. To leave sooner, route on `$run.runs.<step>`:
+Any edge back to an earlier step makes a cycle. Each step runs at most `limits.max_runs` times per run (5 by default), or its own `max_runs:`. A step that would run once more does not run: the run takes its `on_max:` instead, the end by default, or a step. Ending there, the run completes with the last result and `meta.stopped_by` is `max_runs:<step>`; in a parallel branch the end is no way out, so that branch fails. An `on_max` message reads what the step would have received as `$input`:
+```yaml
+clarify:
+  prompt: "Ask what went wrong with the order: {{ $input }}"
+  tools: [ask.customer]
+  max_runs: 4
+  on_max: { to: end, say: { customer: "I still can't tell what went wrong. A person will follow up." } }
+  next: topic
+```
+To leave a loop on other grounds, route on `$run.runs.<step>`:
 ```yaml
 review:
   prompt: "Is this reply correct and polite? {{ $reply }}"
@@ -338,7 +349,7 @@ review:
     "no, yes": reply            # three replies at most
     "no, no": send
 ```
-`agenz graph` (and `agent.graph()`) draws the file as a Mermaid flowchart: default edges, cases, parallel groups, joins, and whom each step and edge tells.
+`agenz graph` (and `agent.graph()`) draws the file as a Mermaid flowchart: default edges, cases, parallel groups, joins, a written `on_max`, and whom each step and edge tells.
 ## Asking people
 People are declared like tools: a top-level `ask:` block names each person or group and how to reach them. Steps may ask or tell only someone listed there.
 ### Declaring who can be asked
@@ -437,13 +448,14 @@ refund:
 - An after-message that is not delivered (the channel fails, or the step times out while telling) keeps the action's result; then `on_error` decides: `fail` fails the run, `skip` goes on without it, a step goes there with its edge's `say:`. `return:` steps too. If an `on_error:` edge's own message can't render, the run fails with the step's error, noting it.
 - The old `say: x` with `message:` is a load error that shows the hook form.
 - Delivery goes to the person's channel, then a `said` event follows. `http` POSTs `{ "type": "say", "key", "run_id", "step", "to", "message", "metadata", "hook" }` with the channel's extras and retries (`Idempotency-Key: <run_id>/<key>`); a non-2xx fails the step. A plugin's `say` errors fail it too. The action is never undone, and an undelivered message emits no `said`. For `pause`, `{}`, `cli` and `user`, the event is the delivery.
-- `hook` is `before`, `after`, `edge` or `tool`. `key` is `<step>#<n>.<hook>.<person>`, with `.<branch>` before the hook in a branch; `.tool.<k>` (a say tool) or `.on_error` (an `on_error:` edge, hook `edge`) replaces `.<hook>`. It is the same on every retry and new for each pass of a cycle.
+- `hook` is `before`, `after`, `edge` or `tool`. `key` is `<step>#<n>.<hook>.<person>`, with `.<branch>` before the hook in a branch; `.tool.<k>` (a say tool) or `.on_error` or `.on_max` (an `on_error:` or `on_max:` edge, hook `edge`) replaces `.<hook>`. It is the same on every retry and new for each pass of a cycle.
 - Mocked runs reach no channel but still emit `said`; tests can expect it with `said:`.
 ## Limits and timeouts
 Every run, step and model call has a time limit, and every run a step limit. All have defaults.
 ```yaml
 limits:
   max_steps: 100        # step runs per run, loops included
+  max_runs: 5           # runs of any one step per run; past it, the step's on_max
   timeout: 10m          # working time per run, waiting excluded
   step_timeout: 60s     # per step, retries included
   wait_timeout: 30d     # total time, waiting included
@@ -460,7 +472,7 @@ limits:
 
 - A step timeout is a step error, handled by `on_error`. A run limit follows `on_limit`: `fail` (status `failed`), or `stop` (status `stopped`, the current result as `partial`).
 - On any timeout, work in progress is cancelled. App callbacks get a cancellation signal; one still running 5 seconds later is abandoned and its result ignored.
-- `result.meta.stopped_by` is `max_steps`, `timeout:<id>`, `timeout`, `wait_timeout`, `cancelled` or empty.
+- `result.meta.stopped_by` is `max_steps`, `timeout:<id>`, `timeout`, `wait_timeout`, `cancelled` or empty; a run that completed at a step's run limit has `max_runs:<step>`.
 - Durations: `500ms`, `30s`, `5m`, `2h`, `7d`.
 ## Models and gateways
 Most agents need one line, `model: anthropic/claude-haiku-5-5` (through OpenRouter with `OPENROUTER_API_KEY`). Switching providers is a YAML change.
@@ -639,7 +651,7 @@ Loading runs every check and reports every failure at once, in plain words with 
 | `NestingTooDeep` | error | Parallel groups nest at most one level |
 | `ParallelOverwrite` | error | Branches never both write a `last` field |
 | `UnjoinedBranches` | error | Branches meet at a join before the run ends; nested groups before the outer join |
-| `NoExit` | error | Every step that can run can reach the end: a loop has a way out (`max_steps` stopping a run is not one) |
+| `NoExit` | warning | A loop has a written way out; one that ends only at a step's `max_runs` (and the default `on_max`) is likely a missing edge |
 | `JoinInput` | error | A join, or a step it passes its empty input to, doesn't read `$input` (written or by default) |
 | `TypeMismatch` | error | Types, tool inputs and patterns type-check where types are known |
 | `AskOptions` | error | `min`/`max` only with `pick: many`; `default` is a valid answer |

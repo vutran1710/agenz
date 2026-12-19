@@ -1,0 +1,24 @@
+# A step's own `max_runs:` overrides `limits.max_runs`. `on_max:` names where the run
+# goes when the step would run past it: a step or `end`, with a message if wanted. The
+# message reads what the step would have received as `$input`.
+name: give-up-poller
+model: anthropic/claude-haiku-5-5
+limits: { max_runs: 3 }
+tools:
+  poll_job: {}
+  cancel_job: {}
+steps:
+  poll:
+    tool: poll_job
+    with: { job: $run.input }
+    max_runs: 2
+    on_max:
+      to: give_up
+      say: { user: "Job {{ $run.input }} is still {{ $input.state }}; cancelling it." }
+    match: $poll.done == true
+    next:
+      yes: end
+      no: poll
+  give_up:
+    tool: cancel_job
+    with: { job: $run.input }

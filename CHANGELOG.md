@@ -20,10 +20,17 @@ gateways below.
   of `meta:` add facts (`meta: { source: crm }`). Fields keep their writes' `_meta`;
   parallel branches keep their own.
 - **New helpers** `min`, `max` and `avg` take a list of numbers.
-- **A loop needs a way out.** `NoExit` (an error) names the steps of a loop that can
-  never reach the end of the run, such as `a → b → a` with no other edge. Stopping at
-  `limits.max_steps` is not a way out: route on `$run.runs.<step>` to a step that leads
-  on, or to `end`.
+- **Every loop ends by itself: `max_runs` and `on_max` are back.** Each step runs at
+  most `limits.max_runs` times per run (5 by default), or its own `max_runs:`. A step
+  that would run once more takes its `on_max:` instead: the end of the run by default,
+  or a step, optionally with a message (`on_max: { to: end, say: { customer: … } }`).
+  Ending there, the run completes with the last result, and `meta.stopped_by` is
+  `max_runs:<step>`.
+  - **Upgrading:** a loop that relied on `limits.max_steps` to stop it, or that runs one
+    step more than 5 times on purpose, needs `max_runs:` on that step (or a higher
+    `limits.max_runs`).
+- **`NoExit` (a warning)** names the steps of a loop with no written way out, such as
+  `a → b → a`: it ends only at a step's run limit, which is usually a missing edge.
 - **Results and events**: `RunResult.output_meta` (Python `output_meta`, Node
   `outputMeta`) and `step_ended.meta`. Test files can check them with `expect.meta: {
   <step>: { confidence: … }, output: { … } }`, and `mock.confidence` now works for any

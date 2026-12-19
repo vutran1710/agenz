@@ -69,6 +69,7 @@ pub struct RunMeta {
     /// Working time; waiting for people excluded.
     pub active_time_ms: u64,
     pub usage: Usage,
-    /// `max_steps`, `timeout:<step>`, `timeout`, `wait_timeout`, `cancelled`, or null.
+    /// `max_steps`, `timeout:<step>`, `timeout`, `wait_timeout`, `cancelled`; or
+    /// `max_runs:<step>` when a completed run ended at that step's run limit; or null.
     pub stopped_by: Option<String>,
 }

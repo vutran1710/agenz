@@ -210,6 +210,9 @@ impl Inner {
             if let OnError::Goto(s) = &step.on_error {
                 todo.push(s.clone());
             }
+            if let Some(s) = &step.on_max {
+                todo.push(s.clone());
+            }
         }
         let r = Arc::new(seen);
         self.reach.lock().expect("reach").insert(key, r.clone());
