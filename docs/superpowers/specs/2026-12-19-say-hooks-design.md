@@ -145,3 +145,45 @@ The chat shows the customer's `said` messages as the desk's replies.
 - Exact load-error wording for the removed forms (each shows the new form).
 - Updating conformance fixtures, examples, bindings' types, docs, the spec copy in
   Claude Docs, CHANGELOG with upgrade notes, and releasing 0.4.0.
+
+## Addendum (2026-12-19, later): edge inputs, the conversation, no `max_runs`
+
+Decided with the user after the design above:
+
+- **An edge can say what its target receives:** `unclear: clarify($in)`. Any target in
+  `next:` (plain or a case) may be written `step(<expr>)`; the target's `$input` is that
+  value instead of the step's output. Without it, the target receives the step's output,
+  as before.
+- **`$in` is another name for `$input`.** Both work.
+- **The conversation travels in the value, and the engine puts it there.** The engine
+  already sees every question asked and every answer given. When an ask step passes its
+  output on, the engine embeds the slice of the conversation that led to it (what the
+  step received, the question, the answer), shortened when long. So after a tapped
+  `damaged`, `topic` sees "I have a delivery issue / What went wrong? / damaged", not
+  "damaged" alone. Nothing to write in the agent file. The ask's saved result
+  (`$clarify`) stays the answer.
+- **A model-written ask:** a step with `prompt:` and `choices:` asks a question the
+  model writes from the prompt and the conversation. (Open: how it names who is asked.)
+- **`max_runs` and `on_max` are removed from the language.** A cycle needs no marked
+  step; `limits.max_steps` bounds every run (the engine's backstop, as today).
+  `UnboundedCycle` goes. `$run.runs.<step>` stays, for a `match:` that needs a count.
+  This drops the `on_max` edge hook and `on_max: end` rulings above.
+
+The user's sketch of the demo:
+
+```yaml
+  topic:
+    type: classify
+    min_confidence: 0.6
+    next:
+      charged_twice: order
+      never_arrived: order
+      damaged: order
+      off_topic: refuse
+      unclear: clarify($in)
+  clarify:
+    prompt: ask user to clarify their problems clearly with details
+    choices: Problem
+    allow_other: true
+    next: topic
+```
