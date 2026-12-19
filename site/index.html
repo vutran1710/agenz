@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agenz: agents you can read end to end</title>
-  <meta name="description" content="Write an agent as a YAML file: its steps, branches, limits and the questions it asks people. Agenz runs it inside your Python, Node or Rust application.">
+  <title>Agenz: customer-facing agents you can read end to end</title>
+  <meta name="description" content="Build the agents your customers talk to as YAML files: every step, branch and hand-off to a person in one place. Agenz runs them inside your Python, Node or Rust app.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,9 +28,9 @@
   <main id="main">
     <section class="hero">
       <div class="hero-text">
-        <h1>Agents you can read end to end.</h1>
+        <h1><span class="nowrap">Customer-facing</span> agents you can read end to end.</h1>
         <div>
-          <p class="lede">An Agenz agent is a YAML file: its steps, the branches between them, a limit on every loop, and the questions it may put to a person. Agenz runs it inside your Python, Node or Rust app, and the model chooses only where the file lets it.</p>
+          <p class="lede">For the agents your customers talk to: a support chat, a refund desk, a booking assistant. Each is one YAML file with every step, branch and hand-off to a person, run inside your Python, Node or Rust app. The model decides only where the file lets it.</p>
 
           <div class="install" data-tabs>
             <div class="tabs" role="tablist" aria-label="Install">
@@ -97,7 +97,7 @@
 
     <section class="code-section" aria-labelledby="code-h">
       <h2 id="code-h">The file, and the code that runs it</h2>
-      <p>The demo above runs these steps. Each step does one thing and keeps its result under its own name: <code>$order</code>, <code>$draft</code>, <code>$decide</code>. Steps run in the order written, unless <code>next</code> sends the run elsewhere. <code>ask: reviewer</code> asks someone the file lists under <code>ask:</code>: over HTTP, through your code, or, as here, by pausing until your app answers with <code>resume</code>. <a href="https://github.com/vutran1710/agenz/blob/main/examples/web/agents/refund-desk.agent.yaml">The whole file</a> also names the model, the types, the tools and the limits.</p>
+      <p>The demo above runs these steps, in order unless <code>next</code> says otherwise. Each keeps its result under its name (<code>$order</code>, <code>$draft</code>, <code>$decide</code>). <code>ask:</code> hands the decision to a person and pauses until your app answers with <code>resume</code>. <a href="https://github.com/vutran1710/agenz/blob/main/examples/web/agents/refund-desk.agent.yaml">The whole file</a>.</p>
       <div class="code" data-tabs>
         <div class="tabs" role="tablist" aria-label="The agent file and the code that runs it">
           <button role="tab" id="t-e-yaml" aria-controls="p-e-yaml" aria-selected="true">Agent file</button>
@@ -117,8 +117,8 @@
       Draft a short, polite reply.</span>
 
   <span class="k">decide</span>:
-    <span class="k">ask</span>: reviewer
-    <span class="k">question</span>: <span class="s">"Refund {{ $order.amount }} USD for order {{ $context.order_id }}?"</span>
+    <span class="k">ask</span>:
+      <span class="k">reviewer</span>: <span class="s">"Refund {{ $order.amount }} USD for order {{ $context.order_id }}?"</span>
     <span class="k">choices</span>: Decision
     <span class="k">timeout</span>: 1h
     <span class="k">next</span>:
@@ -176,7 +176,7 @@ let result = desk.run(RunInput::new("I was charged twice").with_context(context)
 // the reviewer has answered: {"decide": "approve"}
 let done = desk.resume(result.run_id, answers).await?;</code></pre>
       </div>
-      <p class="aside">Runs are kept in memory unless you choose a store. Pass <code>checkpoints="sqlite"</code> and any number of processes share runs, and when two resume the same pause, exactly one does. Working apps: <a href="docs/web-fastapi.html">FastAPI</a> with several workers, and <a href="docs/web-axum.html">axum</a> with several server processes.</p>
+      <p class="aside">Across several processes, pass <code>checkpoints="sqlite"</code>: they share runs, and each pause is resumed exactly once. See the <a href="docs/web-fastapi.html">FastAPI</a> and <a href="docs/web-axum.html">axum</a> apps.</p>
     </section>
 
     <nav class="next" aria-labelledby="next-h">

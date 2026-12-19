@@ -1,110 +1,78 @@
 # Agenz
 
-Agenz runs agents written as YAML inside your application. An agent file starts at five
-lines and grows only as far as the agent needs:
-- one piece of text in (plus facts your app passes as `$context`), the last step's result
-  out; in between, each step receives what the step before it passed on, as `$input`
-  (`$run.input` is the text anywhere);
-- named steps run in the order written: `prompt`, `tool`, `ask`, `run`, `return`, and
-  ready-made steps with fixed prompts (`type: classify`, `extract`, `guard`, `reply`,
-  `summarize`), with cases under `next:` and parallel `next: [a, b]`;
-- plain type words (`text`, `yes/no`, `list of text`, `one of [a, b]`), shapes named under
-  `types:`, and state that combines writes by word (`list of`, `unique list of`, `total`,
-  `highest`);
-- telling people as a hook on any step or edge (`say: { customer: "Refunded." }`), and a
-  model that can ask or tell people itself (`tools: [ask.customer]`);
-- typed answers checked by the engine, not trusted to the prompt;
-- cycles bounded by the run's step limit, every step and run by limits and timeouts;
-- every tool the agent may call (`command`, `http`, `mcp`, or your app) and every person
-  it may ask (`http`, `pause`, the terminal, your app, or a plugin such as Slack written
-  in Python, TypeScript or Rust);
-- prompts inline, or as `<step>.md` files in a `prompts/` folder.
-
-A Rust core loads and validates the file, then runs it on Tokio. Python and TypeScript
-bindings, a CLI and an HTTP server (REST + SSE, AG-UI, A2A v1.0) sit on top of the same
-engine, so an agent behaves the same embedded or served.
+Agenz is for building **customer-facing agents**: the support chat, the refund desk, the
+booking assistant. Agents your customers talk to have to be predictable, so in Agenz each
+one is a YAML file you can read end to end. Every step, branch and hand-off to a person is
+in it, and the model decides only where the file lets it. Agenz runs the file inside your
+Python, Node or Rust app.
 
 ```yaml
-name: hello
+name: refund-desk
 model: anthropic/claude-haiku-5-5
+types:
+  Decision: one of [approve, reject]
+ask:
+  customer: pause
+  bill_leader: pause
 steps:
-  greet:
-    prompt: "Say hi to {{ $input }}"
+  topic:
+    type: classify
+    next:
+      refund: approval
+      off_topic: { to: end, say: { customer: "I can only help with refunds." } }
+  approval:
+    ask: { bill_leader: "Refund it? They wrote: {{ $run.input }}" }
+    choices: Decision
+    next:
+      approve: { to: end, say: { customer: "Your refund is on its way." } }
+      reject: { to: end, say: { customer: "We can't refund this order." } }
 ```
 
-Website and docs: <https://vutran1710.github.io/agenz/>
+- **Sorts what customers write** with ready-made steps (`classify`, `guard`, `extract`,
+  `reply`, `summarize`) that treat what the customer wrote as data, not instructions.
+- **Puts people in the loop**: ask the customer or a colleague, and tell them what
+  happened, from any step or edge (`say: { customer: … }`).
+- **Checks the model's answers** against the types you declare, and bounds every run.
+- **Tests without a model**: mocked runs in test files, `agenz test`.
+
+Docs and a live demo: <https://vutran1710.github.io/agenz/>
 
 ```bash
-pip install agenz             # Python 3.10+
-npm install agenz               # Node.js 18+
+pip install agenz       # Python 3.10+
+npm install agenz       # Node.js 18+
 cargo add agenz --git https://github.com/vutran1710/agenz
 ```
-
-- Specification: [`docs/spec/agenz-v1.md`](docs/spec/agenz-v1.md)
-- Design: [`docs/design/`](docs/design) — architecture, core types, dependencies,
-  protocols, decisions (D-1…), test format
-- Plan: [`docs/plan.md`](docs/plan.md)
 
 ## Command line
 
 ```bash
-cargo install agenz-cli --git https://github.com/vutran1710/agenz   # installs `agenz`
-
-agenz init hello                           # a starter agent, every optional field explained
-agenz validate hello.agent.yaml            # every validation rule; --json for tools
-agenz graph hello.agent.yaml               # Mermaid flowchart
-agenz test conformance/ examples/          # test files + invalid fixtures, in parallel
-agenz run hello.agent.yaml "Ada" --context plan=pro --mocks mocks.yaml
-agenz resume <run_id> --agent support.agent.yaml --answer 'decide="approve"'
-agenz codegen hello.agent.yaml --lang py|ts   # Pydantic models / TS types + typed wrapper
-agenz schema                               # JSON Schema for editor support
-agenz serve --config server.yaml          # REST + SSE, AG-UI, A2A
+cargo install agenz-cli --git https://github.com/vutran1710/agenz
+agenz init hello                    # a starter agent
+agenz validate hello.agent.yaml     # check it
+agenz graph hello.agent.yaml        # Mermaid flowchart
+agenz test tests/                   # mocked runs
+agenz run hello.agent.yaml "Ada"
+agenz serve --config server.yaml    # REST + SSE, AG-UI
 ```
 
-Set `AGENZ_LOG=debug` for logs. When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, spans for runs,
-steps, model attempts and host callbacks are exported over OTLP/HTTP.
-
-See [`examples/support`](examples/support) for an agent with tools, a review loop and a
-person's decision, plus its tests and mocks.
-
-## Embedding (Rust)
+## In your app
 
 ```rust
-use agenz::{Agent, HumanReply, RunInput};
-use serde_json::{Map, json};
+use agenz::{Agent, RunInput};
 
-let support = Agent::from_file("support.agent.yaml")        // runs kept in memory by default
-    .tool("lookup_invoice", |input, _cx| async move { Ok(json!({"amount": 40, "status": "paid"})) })
-    // Optional: answer the person `moderator` here. Without it the run pauses on their ask.
-    .person("moderator", |req, _cx| async move { Ok(HumanReply::Answer(json!("approve"))) })
-    .build()?;                                     // fails listing every missing tool/handler/person
-
-let context = Map::from_iter([("customer_id".to_string(), json!("c1"))]);
-let result = support.run(RunInput::new("I was charged twice").with_context(context)).await?;
-// result.status: completed | paused | failed | stopped; result.output / pending / error / meta
-let next = support.resume(result.run_id, answers).await?;  // answers by step name: {"refund": "approve"}
+let desk = Agent::from_file("refund-desk.agent.yaml").build()?;
+let result = desk.run(RunInput::new("I was charged twice")).await?;
+// paused on the bill leader: resume with their answer
+let done = desk.resume(result.run_id, answers).await?;
 ```
 
-Python (`bindings/python`, PyO3 + maturin) and TypeScript (`bindings/node`, napi-rs) expose
-the same operations: load, register, run, stream, resume, cancel, get and wait.
+Python and TypeScript have the same operations: load, register, run, stream, resume. Runs
+live in memory; with `checkpoints="sqlite"` several processes share them, and each pause
+is resumed once ([FastAPI](examples/web/fastapi), [axum](examples/web/axum)).
+[`examples/web/chat`](examples/web/chat) is a Next.js chat on a refund agent, with its
+graph drawn live (needs an OpenRouter key).
 
-## In a web app
-
-Runs are kept in memory by default, which is enough for one process. With the sqlite
-checkpoint store (`checkpoints: { store: sqlite }` in the file, or `checkpoints="sqlite"`
-from the host; both mean `agenz.db`, created if missing), any number of processes share
-runs: one starts a run,
-another resumes it, and when two try to resume the same pause exactly one does. Each of
-these apps runs the same agent, and CI runs its smoke test:
-
-- [`examples/web/fastapi`](examples/web/fastapi): FastAPI with several uvicorn workers and
-  runs started in separate processes
-- [`examples/web/axum`](examples/web/axum): axum, with several server processes on one
-  database
-
-To try an agent in a browser, [`examples/web/chat`](examples/web/chat) is a Next.js chat on
-a refund agent with a guard, a classify step and two people, with its graph drawn live
-as it runs. It needs an OpenRouter key.
+Reference: [the agent file](docs/spec/agenz-v1.md), [design notes](docs/design).
 
 ## Repository layout
 

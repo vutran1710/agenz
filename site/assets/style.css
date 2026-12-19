@@ -101,7 +101,7 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
 .hero h1 {
   margin: 0;
   text-wrap: balance;
-  font-size: clamp(2.6rem, 6.2vw, 4.4rem);
+  font-size: clamp(2.2rem, 5vw, 3.7rem);
   font-weight: 800;
   line-height: 1.02;
   letter-spacing: -0.03em;
@@ -406,3 +406,5 @@ main section > p { max-width: var(--measure); }
   .stop.interchange.waiting .ring { opacity: 1; transform: scale(1.1); }
   .working i { opacity: 0.6; }
 }
+
+.nowrap { white-space: nowrap; }
