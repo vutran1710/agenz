@@ -49,8 +49,9 @@ fn prompt() -> S {
     status: RunStatus::Completed, output: Some(json!({"n": 2})), error: None, calls: (1, 0) })]
 #[case::structured_invalid(Case {
     agent: Agent::new(vec![prompt().returns(Ty::record([("n".to_string(), Ty::Int)]))]),
-    primary: vec![Reply::Json(json!({"n": "two"}))], backup: vec![],
-    status: RunStatus::Failed, output: None, error: Some(ErrorKind::InvalidOutput), calls: (1, 0) })]
+    primary: vec![Reply::Json(json!({"n": "two"})), Reply::Json(json!({"n": "two"})), Reply::Json(json!({"n": "two"}))],
+    backup: vec![],
+    status: RunStatus::Failed, output: None, error: Some(ErrorKind::InvalidOutput), calls: (3, 0) })]
 #[case::tool_rounds(Case {
     agent: Agent::new(vec![prompt().tools(&["echo"], 2)]),
     primary: vec![
@@ -84,8 +85,13 @@ fn prompt() -> S {
     status: RunStatus::Completed, output: Some(json!("other")), error: None, calls: (1, 0) })]
 #[case::classify_not_a_category(Case {
     agent: Agent::new(vec![S::classify("c", ex("$input"), &["refund", "other"])]),
-    primary: vec![Reply::Json(json!({"class": "spam", "confidence": 0.9}))], backup: vec![],
-    status: RunStatus::Failed, output: None, error: Some(ErrorKind::InvalidOutput), calls: (1, 0) })]
+    primary: vec![
+        Reply::Json(json!({"class": "spam", "confidence": 0.9})),
+        Reply::Json(json!({"class": "spam", "confidence": 0.9})),
+        Reply::Json(json!({"class": "spam", "confidence": 0.9})),
+    ],
+    backup: vec![],
+    status: RunStatus::Failed, output: None, error: Some(ErrorKind::InvalidOutput), calls: (3, 0) })]
 #[tokio::test(start_paused = true)]
 async fn model_calls(#[case] c: Case) {
     let gw = ScriptedLlm::new(c.primary);

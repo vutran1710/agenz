@@ -105,6 +105,8 @@ async fn three_bad_replies_fail_the_step() {
 #[test]
 fn there_is_no_repairs_setting() {
     let src = format!("{}\n{REVIEW}", HEADER.replace("via: local }", "via: local, repairs: 5 }"));
-    let e = AgentBuilder::from_source(src, None).env_map(std::iter::empty()).build().err().expect("refused");
-    assert!(e.to_string().contains("repairs"), "{e}");
+    match AgentBuilder::from_source(src, None).env_map(std::iter::empty()).build() {
+        Ok(_) => panic!("loaded with a `repairs` setting"),
+        Err(e) => assert!(e.to_string().contains("repairs"), "{e}"),
+    }
 }
