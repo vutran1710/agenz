@@ -25,7 +25,9 @@ gateways below.
   that would run once more takes its `on_max:` instead: the end of the run by default,
   or a step, optionally with a message (`on_max: { to: end, say: { customer: … } }`).
   Ending there, the run completes with the last result, and `meta.stopped_by` is
-  `max_runs:<step>`.
+  `max_runs:<step>`. A loop that keeps failing (`on_error` back to the same step) fails
+  there with its last error instead, and in a parallel branch the end is no way out, so
+  the branch fails.
   - **Upgrading:** a loop that relied on `limits.max_steps` to stop it, or that runs one
     step more than 5 times on purpose, needs `max_runs:` on that step (or a higher
     `limits.max_runs`).

@@ -151,8 +151,8 @@ pub struct GatewayDecl { pub name: String, pub kind: GatewayKind /* Openrouter |
     | Cloudflare | Custom */, pub config_src: Map<String, Value>, pub config: Map<String, Value> }
 pub struct ModelDecl { pub name: String, pub model: String, pub gateway: String,
     pub params: Map<String, Value>, pub timeout: Dur, pub retries: u32, pub fallback: Vec<String> }
-pub struct Limits { pub max_steps: u32, pub timeout: Dur, pub step_timeout: Dur,
-    pub wait_timeout: Dur, pub on_limit: OnLimit }        // 100, 10m, 60s, 30d, fail
+pub struct Limits { pub max_steps: u32, pub max_runs: u32, pub timeout: Dur, pub step_timeout: Dur,
+    pub wait_timeout: Dur, pub on_limit: OnLimit }        // 100, 5, 10m, 60s, 30d, fail
 pub struct CheckpointConfig { pub store: StoreKind, pub path: Option<String>, pub keep: Option<Dur> }
 ```
 

@@ -18,7 +18,7 @@ pub fn step(p: &Program, s: &Step) -> String {
         a => plain(s, a, &mut out),
     }
     setting(&mut out, "max_runs", s.max_runs.unwrap_or(p.limits.max_runs), s.max_runs.is_none());
-    setting(&mut out, "on_max", s.on_max.as_ref().map_or("end", |t| t.as_str()), s.on_max.is_none());
+    setting(&mut out, "on_max", s.on_max_step().map_or("end", |t| t.as_str()), s.on_max.is_none());
     hooks(s, &mut out);
     out
 }
@@ -44,7 +44,7 @@ fn hooks(s: &Step, out: &mut String) {
     if let OnError::Goto(t) = &s.on_error {
         each(out, &format!("on_error → {t}, says to "), &s.on_error_say);
     }
-    let to = s.on_max.as_ref().map_or("end", |t| t.as_str());
+    let to = s.on_max_step().map_or("end", |t| t.as_str());
     each(out, &format!("on_max → {to}, says to "), &s.on_max_say);
 }
 

@@ -72,6 +72,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             error: None,
             stopped_by: None,
             carry: vec![],
+            failed: None,
         },
         Thread {
             input_meta: None,
@@ -86,6 +87,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             error: None,
             stopped_by: None,
             carry: vec![],
+            failed: None,
         },
         Thread {
             input_meta: None,
@@ -108,6 +110,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
                 metadata: Some(json!({"order": "A-1"})),
                 hook: Hook::Edge,
             }],
+            failed: Some(RunError::new(ErrorKind::Host, "card declined").in_step(&StepId::new("pay"))),
         },
     ];
     let mut answers = IndexMap::new();
@@ -149,6 +152,8 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
         state,
         threads,
         runs,
+        on_max_taken: [("poll".to_string(), 2)].into_iter().collect(),
+        ended_by: Some("max_runs:poll".into()),
         steps_executed: 7,
         active_time_ms: 1234,
         started_at_ms: 1_700_000_000_000,

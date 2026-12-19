@@ -444,3 +444,20 @@ async fn on_max_takes_its_edge(
         assert_eq!(r.error.map(|e| e.kind), Some(agenz::model::ErrorKind::Limit), "{evs:?}");
     }
 }
+
+/// Each time a step's `on_max` is taken its message gets a new key (the run it stands
+/// in for), so a channel that drops repeated keys drops none of them.
+#[tokio::test]
+async fn on_max_keys_are_new_each_time() {
+    let src = "name: t\nask:\n  oncall:\n    slack: { channel: \"#ops\" }\ntools:\n  poll: {}\nsteps:\n  poll:\n    tool: poll\n    max_runs: 2\n    on_max: { to: give_up, say: { oncall: Giving up. } }\n    next: poll\n  give_up:\n    tool: poll\n    max_runs: 2\n    next: poll\n";
+    let slack = Arc::new(Slack::default());
+    let agent = AgentBuilder::from_source(src.to_string(), None)
+        .tool("poll", |_, _| async { Ok(json!({})) })
+        .channel(slack.clone())
+        .build()
+        .unwrap();
+    let r = agent.run("j-1").await.unwrap();
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    let keys: Vec<String> = slack.said.lock().unwrap().iter().map(|q| q.key.clone()).collect();
+    assert_eq!(keys, ["poll#3.on_max.oncall", "poll#4.on_max.oncall", "poll#5.on_max.oncall"]);
+}

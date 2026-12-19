@@ -453,6 +453,10 @@ fn join_input(steps: &IndexMap<StepId, Step>, reads: &[Reads], srcs: &[StepSrc],
         if let OnError::Goto(t) = &s.on_error {
             to.push(t);
         }
+        // `on_max` passes on what the step would have received.
+        if let Some(t) = s.on_max_step() {
+            to.push(t);
+        }
         for t in to {
             if let Some(k) = steps.get_index_of(t)
                 && from[k].is_none()

@@ -160,10 +160,10 @@ pub struct Step {
     /// The step's own `max_runs:`; `None`: `limits.max_runs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_runs: Option<u32>,
-    /// `on_max:`: where the run goes instead of running the step past its `max_runs`;
-    /// `None`: the end of the run.
+    /// `on_max:` as written: where the run goes instead of running the step past its
+    /// `max_runs` (a step, or `end`); `None`: not written, the end of the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_max: Option<StepId>,
+    pub on_max: Option<Target>,
     /// `on_max: { to: …, say: … }`: told as the run takes that edge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_max_say: Vec<SayHook>,
@@ -182,6 +182,16 @@ pub struct Step {
     pub result_ty: Ty,
     #[serde(skip, default)]
     pub span: Span,
+}
+
+impl Step {
+    /// The step `on_max` goes to; `None` for the end of the run (written or not).
+    pub fn on_max_step(&self) -> Option<&StepId> {
+        match &self.on_max {
+            Some(Target::Step { step }) => Some(step),
+            _ => None,
+        }
+    }
 }
 
 impl Step {

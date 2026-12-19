@@ -35,6 +35,7 @@ model: anthropic/claude-haiku-5-5  # every step's model; uses OPENROUTER_API_KEY
 
 # limits:                          # these are the defaults
 #   max_steps: 100                 # step runs per run, loops included
+#   max_runs: 5                    # runs of any one step; past it, the step's on_max (end)
 #   timeout: 10m                   # working time per run, waiting for people excluded
 #   step_timeout: 60s              # per step, retries included
 #   wait_timeout: 30d              # total time, waiting for people included

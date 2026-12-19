@@ -1,0 +1,10 @@
+# A loop that keeps failing (`on_error` back round to the same step) does not end
+# quietly at its run limit: the run fails there with the last error.
+name: stubborn-fetch
+model: anthropic/claude-haiku-5-5
+tools:
+  fetch: {}
+steps:
+  fetch:
+    tool: fetch
+    on_error: fetch

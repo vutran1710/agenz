@@ -1,0 +1,20 @@
+# expect: UnjoinedBranches @ steps.start.next
+# The end is no way out of a parallel branch, `on_max: end` included.
+name: branch-end
+model: anthropic/claude-haiku-5-5
+tools: { poll: {} }
+steps:
+  start:
+    tool: poll
+    next: [left, right]
+  left:
+    tool: poll
+    max_runs: 1
+    on_max: { to: end, say: { user: bye } }
+    next: join
+  right:
+    tool: poll
+    next: join
+  join:
+    tool: poll
+    with: { l: $left, r: $right }

@@ -1558,8 +1558,8 @@ impl<'a, 's> Pass2<'a, 's> {
                 }
                 let (to, tpath) = if is_map { (v.get("to"), join(&mpath, "to")) } else { (Some(v), mpath.clone()) };
                 let target = match to.and_then(|t| t.as_str().map(|s| (s, t))) {
-                    Some(("end", _)) => None,
-                    Some((step, t)) => self.step_ref(step, t, &tpath),
+                    Some(("end", _)) => Some(Target::End),
+                    Some((step, t)) => self.step_ref(step, t, &tpath).map(|step| Target::Step { step }),
                     None => {
                         self.d.at(
                             DiagCode::Parse,

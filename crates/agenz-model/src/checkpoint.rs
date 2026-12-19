@@ -50,6 +50,13 @@ pub struct Checkpoint {
     pub threads: Vec<Thread>,
     /// Runs per step (`$run.runs`).
     pub runs: IndexMap<String, u32>,
+    /// Times each step's `on_max` was taken, for its messages' keys.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub on_max_taken: IndexMap<String, u32>,
+    /// `max_runs:<step>` once the main thread went to the end by that step's `on_max`:
+    /// the completed run's `stopped_by`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<String>,
     pub steps_executed: u32,
     pub active_time_ms: u64,
     pub started_at_ms: u64,
@@ -123,6 +130,10 @@ pub struct Thread {
     /// next step starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carry: Vec<crate::ask::SayRequest>,
+    /// The error of the step that sent this thread on by `on_error`, until its next step
+    /// starts: a step at its `max_runs` then fails the run with it, not ends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<RunError>,
 }
 
 /// A branch thread's place in its parallel group.

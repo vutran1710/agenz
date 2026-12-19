@@ -159,10 +159,14 @@ fn build(steps: &IndexMap<StepId, Step>) -> (Graph, Vec<Fork>) {
         {
             out.push((j, Edge::OnError));
         }
-        if let Some(t) = &s.on_max
-            && let Some(&j) = index.get(t)
-        {
-            out.push((j, Edge::OnMax));
+        match &s.on_max {
+            Some(agenz_model::Target::Step { step }) => {
+                if let Some(&j) = index.get(step) {
+                    out.push((j, Edge::OnMax));
+                }
+            }
+            Some(agenz_model::Target::End) => out.push((n, Edge::OnMax)),
+            _ => {}
         }
     }
     (Graph { n, succ }, forks)
@@ -197,7 +201,7 @@ pub(crate) fn analyze(
     if steps.is_empty() {
         return;
     }
-    let (g, mut forks) = build(steps);
+    let (mut g, mut forks) = build(steps);
     let ids: Vec<StepId> = steps.keys().cloned().collect();
     let id_refs: Vec<&StepId> = ids.iter().collect();
     let path = |i: usize| join("steps", ids[i].as_str());
@@ -249,6 +253,12 @@ pub(crate) fn analyze(
         let mut group: Vec<usize> = g.reach_without(i, None).into_iter().filter(|&j| j < g.n).collect();
         group.sort_unstable();
         reported.extend(group.iter().copied());
+        // The run leaves such a loop by a step's default `on_max`, the end: its first
+        // step (the loop's head, which reaches its limit first) gets that edge, so the
+        // analyses below see a way out (joins need one to be found).
+        if let Some(&head) = group.first() {
+            g.succ[head].push((exit, Edge::OnMax));
+        }
         let shown = names(&id_refs, group.iter().copied());
         let what = match shown.as_slice() {
             [one] => format!("step {one} only leads back to itself"),

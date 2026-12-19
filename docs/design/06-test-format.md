@@ -44,7 +44,7 @@ expect:
   not_ran: [full_refund]
   runs: { reply: 3 }                     # runs per step
   steps: 7                               # all step runs (meta.steps)
-  stopped_by: null                       # exact: max_steps, timeout:<step>, timeout, wait_timeout, cancelled
+  stopped_by: null                       # exact: max_steps, max_runs:<step>, timeout:<step>, timeout, wait_timeout, cancelled
   output: { reply: { contains: "sorry" } }
   partial: { any: true }
   state: { tags: [refund] }              # the fields listed

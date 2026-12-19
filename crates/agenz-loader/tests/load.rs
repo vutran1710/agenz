@@ -29,6 +29,20 @@ fn validate_returns_errors_and_warnings() {
     assert!(ds.iter().any(|d| d.code == DiagCode::Parse && d.path == "steps"), "{}", common::show(&ds));
 }
 
+/// A loop with no written way out is a `NoExit` warning; a written `on_max` (to a step
+/// or to `end`) is a way out. A loop around parallel branches with no written way out
+/// still loads, its join found.
+#[rstest]
+#[case::no_way_out("  poll:\n    tool: poll\n    next: poll\n", &[DiagCode::NoExit])]
+#[case::on_max_end_written("  poll:\n    tool: poll\n    on_max: end\n    next: poll\n", &[])]
+#[case::on_max_step_written("  poll:\n    tool: poll\n    on_max: done\n    next: poll\n  done:\n    return: ok\n", &[])]
+#[case::fork_loop("  start:\n    tool: poll\n    next: [l, r]\n  l:\n    tool: poll\n    next: j\n  r:\n    tool: poll\n    next: j\n  j:\n    tool: poll\n    with: { l: $l, r: $r }\n    next: start\n", &[DiagCode::NoExit])]
+fn loops_and_their_way_out(#[case] steps: &str, #[case] want: &[DiagCode]) {
+    let src = format!("{H}tools:\n  poll: {{}}\nsteps:\n{steps}");
+    let ds = validate(&src, &LoadOptions::default());
+    assert_eq!(ds.iter().map(|d| d.code).collect::<Vec<_>>(), want, "{}", common::show(&ds));
+}
+
 #[test]
 fn no_ask_block_means_an_implicit_user() {
     let l = common::load_str(&format!(

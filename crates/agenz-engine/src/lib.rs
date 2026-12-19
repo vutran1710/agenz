@@ -210,7 +210,7 @@ impl Inner {
             if let OnError::Goto(s) = &step.on_error {
                 todo.push(s.clone());
             }
-            if let Some(s) = &step.on_max {
+            if let Some(s) = step.on_max_step() {
                 todo.push(s.clone());
             }
         }

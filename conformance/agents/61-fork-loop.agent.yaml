@@ -1,0 +1,25 @@
+# A loop around parallel branches. Each step has its own run limit: `left` at its limit
+# goes straight to the join (a branch reaching its join delivers there), and the join at
+# its limit takes the default `on_max`, the end. Nothing else leaves the loop.
+name: fork-loop
+model: anthropic/claude-haiku-5-5
+tools:
+  poll: {}
+steps:
+  start:
+    tool: poll
+    max_runs: 10
+    next: [left, right]
+  left:
+    tool: poll
+    max_runs: 1
+    on_max: join
+    next: join
+  right:
+    tool: poll
+    next: join
+  join:
+    tool: poll
+    with: { r: $right }
+    max_runs: 1
+    next: start

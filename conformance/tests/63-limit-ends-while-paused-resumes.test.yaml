@@ -1,0 +1,14 @@
+agent: ../agents/63-limit-ends-while-paused.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: x
+mock:
+  tools: { poll: { s: 1 } }
+expect:
+  status: paused
+  said: []
+then:
+  - people: { confirm: yes }
+    expect:
+      status: completed
+      stopped_by: max_runs:join
+      said: [{ to: customer, hook: edge, message: Done for now. }]

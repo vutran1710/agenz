@@ -1,0 +1,11 @@
+# Five failed fetches; the sixth would pass `max_runs`, so the run fails with the error.
+agent: ../agents/60-retry-at-limit.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: order-1
+mock:
+  tool_errors: { fetch: upstream down }
+expect:
+  status: failed
+  stopped_by: max_runs:fetch
+  runs: { fetch: 5 }
+  error: { message: { contains: upstream down } }

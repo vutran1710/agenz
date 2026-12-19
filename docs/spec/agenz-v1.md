@@ -329,7 +329,7 @@ reply:
   return: { answer: first_of($fast_answer, $smart_answer) }
 ```
 ### Cycles
-Any edge back to an earlier step makes a cycle. Each step runs at most `limits.max_runs` times per run (5 by default), or its own `max_runs:`. A step that would run once more does not run: the run takes its `on_max:` instead, the end by default, or a step. Ending there, the run completes with the last result and `meta.stopped_by` is `max_runs:<step>`; in a parallel branch the end is no way out, so that branch fails. An `on_max` message reads what the step would have received as `$input`:
+Any edge back to an earlier step makes a cycle. Each step runs at most `limits.max_runs` times per run (5 by default), or its own `max_runs:`. A step that would run once more does not run: the run takes its `on_max:` instead, the end by default, or a step. Ending there, the run completes with the last result and `meta.stopped_by` is `max_runs:<step>`, unless an `on_error:` edge brought the run back to that step: a loop that keeps failing fails there with its last error. In a parallel branch the end is no way out (`on_max: end` there is `UnjoinedBranches`), so the default fails that branch; an `on_max` to the branch's own join delivers the branch there. An `on_max` message reads what the step would have received as `$input`:
 ```yaml
 clarify:
   prompt: "Ask what went wrong with the order: {{ $input }}"
@@ -349,7 +349,7 @@ review:
     "no, yes": reply            # three replies at most
     "no, no": send
 ```
-`agenz graph` (and `agent.graph()`) draws the file as a Mermaid flowchart: default edges, cases, parallel groups, joins, a written `on_max`, and whom each step and edge tells.
+`agenz graph` (and `agent.graph()`) draws the file as a Mermaid flowchart: default edges, cases, parallel groups, joins, a step's written `max_runs`/`on_max`, and whom each step and edge tells.
 ## Asking people
 People are declared like tools: a top-level `ask:` block names each person or group and how to reach them. Steps may ask or tell only someone listed there.
 ### Declaring who can be asked
@@ -443,7 +443,7 @@ refund:
 ```
 - Each person maps to a message template, or `{ message, metadata }` with any value as metadata. Unknown people fail with `UnknownPerson`.
 - Order: `say_before:` once the step has its input (before an `ask:` question goes out); the action; `say:`, which can read the step's result; the edge's `say:`; the next step. People go in the order written.
-- An `on_error:` edge's messages go as its target starts and see the state before the failed step; reading what that step would have saved is a load error.
+- An `on_error:` edge's messages go as its target starts and see the state before the failed step; reading what that step would have saved is a load error. An `on_max:` edge's messages go the same way (as the run completes, for `end`), and see what the limited step would have received; one that cannot be told fails the run.
 - A failed action sends no `say:`. With `on_error: skip` neither, but the case then taken still tells.
 - An after-message that is not delivered (the channel fails, or the step times out while telling) keeps the action's result; then `on_error` decides: `fail` fails the run, `skip` goes on without it, a step goes there with its edge's `say:`. `return:` steps too. If an `on_error:` edge's own message can't render, the run fails with the step's error, noting it.
 - The old `say: x` with `message:` is a load error that shows the hook form.

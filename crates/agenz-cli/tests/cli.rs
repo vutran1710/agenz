@@ -140,6 +140,7 @@ fn graph_and_schema_print() {
 #[rstest]
 #[case::written("agents/59-", "s_poll -. \"after 2 runs (tells user)\" .-> s_give_up", true)]
 #[case::default_not_drawn("agents/56-", "after 5 runs", false)]
+#[case::written_end("agents/63-", "s_join -. \"after 1 run (tells customer)\" .-> end_((end))", true)]
 fn graph_draws_on_max(#[case] agent: &str, #[case] line: &str, #[case] drawn: bool) {
     let o = bin().arg("graph").arg(conf(agent)).output().unwrap();
     let g = text(&o).0;

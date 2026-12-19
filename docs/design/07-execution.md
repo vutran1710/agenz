@@ -121,12 +121,20 @@ merged by then: the join waited for it, or the run waited at the cycle's next re
 For thread T at step S:
 
 1. **Wait** for children (above). Then merge delivered children.
-2. **Limits.** `steps_executed + 1 > max_steps` → `on_limit` (`stopped_by: max_steps`).
+2. **Limits.** `runs[S]` already at S's `max_runs` (its own, else `limits.max_runs`)
+   → S does not run: a waited-on branch that failed fails the thread with its error;
+   otherwise the thread takes S's `on_max` (a target past its own limit takes its own
+   `on_max`; a chain that comes back fails, `Limit`). To a step: that step's `$input` is
+   S's, the edge's messages carried. To the end: in a branch the thread fails (`Limit`);
+   if an `on_error` edge brought the thread to S (`Thread.failed`) the run fails with that
+   error; else the main thread ends, `Checkpoint.ended_by = max_runs:S`, its messages told
+   as the run completes. Both set `stopped_by: max_runs:S`.
+   `steps_executed + 1 > max_steps` → `on_limit` (`stopped_by: max_steps`).
    Working time past `limits.timeout` →
    `on_limit` (`stopped_by: timeout`). Then count the run: `runs[S] += 1`,
    `steps_executed += 1`, emit `step_started`.
    Then deliver what the thread carries (`Thread.carry`): the `say:` of the
-   `on_error:` edge that brought it here, each message once (`Progress.said`).
+   `on_error:` or `on_max:` edge that brought it here, each message once (`Progress.said`).
 3. **Checks.** Each `check:` in order: the value must have the type, and `cond` (with
    `$_` bound) must be true. A failure is a step error of kind `Check`.
 4. **Action**, bounded by S's `timeout` or `limits.step_timeout` (asks' waiting time
@@ -227,11 +235,13 @@ means another worker owns the run (`resume` reports `NotPaused`).
 
 | Limit | On exceeding | `stopped_by` |
 | --- | --- | --- |
+| `max_runs` of step S | S's `on_max` (the end by default: the run completes) | `max_runs:S` when it ends or fails the run |
 | `max_steps` | `on_limit` (`fail` / `stop`) | `max_steps` |
 | step timeout | `on_error` | `timeout:S` when it fails the run |
 | `limits.timeout` (working time) | `on_limit` | `timeout` |
 | `limits.wait_timeout` (since start) | `on_limit`, checked when a run resumes or is read | `wait_timeout` |
 | `cancel` | the run stops | `cancelled` |
 
-`stopped_by` is set on stopped and failed runs alike when a limit caused the end.
+`stopped_by` is set on stopped and failed runs alike when a limit caused the end, and on
+a completed run that ended at a step's `max_runs`.
 `partial` (stopped runs) is the main thread's `last`.

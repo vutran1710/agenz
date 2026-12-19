@@ -1,0 +1,12 @@
+# Pass 1 runs every step. Pass 2: `left` is at its limit and delivers to the join; `right`
+# runs; the join is at its limit, so the run ends with the last result.
+agent: ../agents/61-fork-loop.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: x
+mock:
+  tools: { poll: { s: 1 } }
+expect:
+  status: completed
+  stopped_by: max_runs:join
+  runs: { start: 2, left: 1, right: 2, join: 1 }
+  output: { s: 1 }

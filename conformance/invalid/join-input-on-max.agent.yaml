@@ -1,0 +1,24 @@
+# expect: JoinInput @ steps.after
+# `on_max` passes on what the join would have received: nothing, after parallel branches.
+name: join-on-max
+model: anthropic/claude-haiku-5-5
+tools: { poll: {} }
+steps:
+  start:
+    tool: poll
+    next: [a, b]
+  a:
+    tool: poll
+    next: join
+  b:
+    tool: poll
+    next: join
+  join:
+    tool: poll
+    with: { a: $a, b: $b }
+    max_runs: 1
+    on_max: after
+    next: start
+  after:
+    tool: poll
+    with: { got: $input }

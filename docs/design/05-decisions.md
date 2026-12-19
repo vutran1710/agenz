@@ -565,3 +565,15 @@ edge inputs (`clarify($in)`) and an engine-kept conversation. The owner decided
 (2026-12-19: "say can be trigger in a step that do stuff", "ask is a tool, question is
 how model write it", "remove max-run and on max", "input->output must be whole &
 complete", "typed output must be validated by schema engine").
+
+**D-75. Every loop ends by itself: `max_runs` and `on_max` again (0.5.0).** Replaces
+D-74's removal. Each step runs at most `limits.max_runs` (5) times per run, or its own
+`max_runs:`. A step that would run once more takes `on_max:` instead: `end` by default,
+a step, or `{ to, say }`. Ending there completes the run with the last result,
+`stopped_by: max_runs:<step>`; but a loop that keeps failing (an `on_error` edge back to
+the step) fails there with its last error, and in a branch the end is no way out (the
+branch fails; written `on_max: end` there is `UnjoinedBranches`). A loop with no written
+way out is the warning `NoExit`, and analysis gives its first step the default edge to
+the end, so joins in it are found. The owner decided (2026-12-19: "when max rounds limit
+is hit, always fall to the exit point of the graph", "or per-step config the out step";
+default 5; NoExit a warning; the names `max_runs`/`on_max`).

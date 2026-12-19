@@ -1,0 +1,31 @@
+# The main thread reaches the end by the join's `on_max` while a branch nobody waits on
+# is paused on an ask: the run completes when it resumes, still `stopped_by` the limit,
+# and the edge's message is told once.
+name: end-while-paused
+model: anthropic/claude-haiku-5-5
+ask: { customer: pause }
+tools:
+  poll: {}
+steps:
+  start:
+    tool: poll
+    next: [left, right]
+  left:
+    match: $run.runs.left < 2
+    next: { true: join, false: confirm }
+  confirm:
+    ask: { customer: "Still there?" }
+    choices: yes/no
+    next: join
+  right:
+    tool: poll
+    next: join
+  join:
+    tool: poll
+    with: { r: $right }
+    max_runs: 1
+    on_max: { to: end, say: { customer: Done for now. } }
+    match: $run.runs.join > 100
+    next: { true: bye, false: start }
+  bye:
+    return: bye

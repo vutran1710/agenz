@@ -91,8 +91,6 @@ struct Driver {
     /// Threads with a step in flight: its ticket and cancellation token.
     executing: IndexMap<u32, (u64, CancellationToken)>,
     next_ticket: u64,
-    /// The step whose `max_runs` sent the run to its end (`stopped_by: max_runs:<step>`).
-    ended_by: Option<String>,
 }
 
 impl Driver {
@@ -109,7 +107,7 @@ impl Driver {
             to_driver: tx,
             inner,
         });
-        Driver { sh, rx, cp, saved, tasks: JoinSet::new(), executing: IndexMap::new(), next_ticket: 0, ended_by: None }
+        Driver { sh, rx, cp, saved, tasks: JoinSet::new(), executing: IndexMap::new(), next_ticket: 0 }
     }
 
     fn p(&self) -> Arc<Program> {
@@ -338,6 +336,11 @@ impl Driver {
         // 2. Limits. A step past its own run limit does not run: the run takes its
         // `on_max` (the end by default), and on from there.
         if self.past_max_runs(step) {
+            // A branch it waited on failed: that error stands, limit or not.
+            if let Some((e, sb)) = go.error {
+                self.fail_thread(id, e.in_step(&step.id), sb)?;
+                return Ok(true);
+            }
             let prog = Progress { masked: go.masked, ..Default::default() };
             self.take_on_max(id, step, &prog)?;
             return Ok(true);
@@ -491,6 +494,7 @@ impl Driver {
             let t = self.thread_mut(id);
             t.progress = Some(prog.to_value());
             t.status = ThreadStatus::Running;
+            t.failed = None;
             std::mem::take(&mut t.carry)
         };
         let token = self.sh.cancel.child_token();
@@ -759,23 +763,32 @@ impl Driver {
     /// own limit too takes its own `on_max`, and so on; a chain that comes back fails.
     fn take_on_max(&mut self, id: u32, step: &Step, prog: &Progress) -> Flow {
         let p = self.p();
+        let join = self.thread(id).and_then(|t| t.branch.as_ref()).map(|b| b.join.clone());
         let mut at = step;
         let mut carry = vec![];
         let mut seen = vec![];
         loop {
+            let limit = format!("max_runs:{}", at.id);
+            *self.cp.on_max_taken.entry(at.id.to_string()).or_insert(0) += 1;
             match self.edge_says(id, at, &at.on_max_say, prog, "on_max") {
                 Ok(c) => carry.extend(c),
-                Err(e) => return self.fail_thread(id, e.in_step(&at.id), Some(format!("max_runs:{}", at.id))),
+                Err(e) => return self.fail_thread(id, e.in_step(&at.id), Some(limit)),
             }
             seen.push(at.id.clone());
-            let Some(to) = &at.on_max else {
+            let Some(to) = at.on_max_step() else {
                 if id != MAIN_THREAD {
+                    // The end is no way out of a branch.
                     let max = at.max_runs.unwrap_or(p.limits.max_runs);
                     let e = RunError::new(ErrorKind::Limit, format!("step `{}` reached max_runs ({max})", at.id))
                         .in_step(&at.id);
-                    return self.fail_thread(id, e, Some(format!("max_runs:{}", at.id)));
+                    return self.fail_thread(id, e, Some(limit));
                 }
-                self.ended_by = Some(format!("max_runs:{}", at.id));
+                // A loop that kept failing (`on_error` back round) fails at its limit
+                // with its last error; any other loop ends the run here.
+                if let Some(e) = self.thread_mut(id).failed.take() {
+                    return self.fail_thread(id, e, Some(limit));
+                }
+                self.cp.ended_by = Some(limit);
                 let t = self.thread_mut(id);
                 t.at = None;
                 t.status = ThreadStatus::Running;
@@ -786,7 +799,8 @@ impl Driver {
                 let e = RunError::new(ErrorKind::Internal, format!("unknown step `{to}`"));
                 return self.fail_thread(id, e, None);
             };
-            if !self.past_max_runs(next) {
+            // A branch reaching its join delivers there; the join's own limit is its own.
+            if join.as_ref() == Some(to) || !self.past_max_runs(next) {
                 let t = self.thread_mut(id);
                 t.at = Some(to.clone());
                 t.status = ThreadStatus::Running;
@@ -818,6 +832,7 @@ impl Driver {
         t.at = Some(to.clone());
         t.status = ThreadStatus::Running;
         t.carry = carry;
+        t.failed = Some(e);
         Ok(())
     }
 
@@ -849,7 +864,11 @@ impl Driver {
             metas: self.metas(id),
             input_meta: &input_meta,
         };
-        let runs = self.cp.runs.get(step.id.as_str()).copied().unwrap_or(1);
+        let mut runs = self.cp.runs.get(step.id.as_str()).copied().unwrap_or(1);
+        if seg == "on_max" {
+            // The run `on_max` stands in for: new each time it is taken.
+            runs += self.cp.on_max_taken.get(step.id.as_str()).copied().unwrap_or(1);
+        }
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
         let at = match branch {
             Some(b) => format!("{}#{runs}.{b}", step.id),
@@ -946,6 +965,7 @@ impl Driver {
                 error: None,
                 stopped_by: None,
                 carry: vec![],
+                failed: None,
             });
         }
         let t = self.thread_mut(id);
@@ -1095,9 +1115,14 @@ impl Driver {
         let p = self.p();
         for req in carry {
             let to = crate::ask::person(&p, &req.to);
-            let cx = agenz_ports::Cx::new(self.sh.run_id, req.step.clone());
+            let mut cx = agenz_ports::Cx::new(self.sh.run_id, req.step.clone());
+            let left = p.limits.step_timeout.duration();
+            cx.cancel = self.sh.cancel.child_token();
+            cx.deadline = Some(std::time::Instant::now() + left);
+            cx.deadline_ms = Some(self.sh.now_ms() + left.as_millis() as u64);
             let span = tracing::info_span!("agenz.host", agenz.step = %req.step, callback = "say", to = %req.to);
-            self.sh.inner.host.tell_person(&to, &req, &cx).instrument(span).await.map_err(|e| {
+            let told = tokio::time::timeout(left, self.sh.inner.host.tell_person(&to, &req, &cx).instrument(span));
+            told.await.unwrap_or(Err(agenz_model::HostError::Timeout)).map_err(|e| {
                 let mut err = RunError::from(e);
                 if err.kind == ErrorKind::Host {
                     err.message = format!("telling `{}`: {}", req.to, err.message);
@@ -1120,7 +1145,7 @@ impl Driver {
         let end = match end {
             End::Completed => match self.tell_carried().await {
                 Ok(()) => End::Completed,
-                Err(e) => End::Failed(e, self.ended_by.clone()),
+                Err(e) => End::Failed(e, self.cp.ended_by.clone()),
             },
             other => other,
         };
@@ -1147,7 +1172,7 @@ impl Driver {
         let last_meta = self.thread(MAIN_THREAD).and_then(|t| t.last_meta.clone()).unwrap_or_default();
         let (status, output, partial, error, stopped_by) = match end {
             End::Completed => {
-                (RunStatus::Completed, Some(last.unwrap_or(Value::Null)), None, None, self.ended_by.clone())
+                (RunStatus::Completed, Some(last.unwrap_or(Value::Null)), None, None, self.cp.ended_by.clone())
             }
             End::Failed(e, sb) => (RunStatus::Failed, None, None, Some(e), sb),
             End::Stopped(r) => (RunStatus::Stopped, None, last, None, Some(r)),
@@ -1222,8 +1247,11 @@ pub(crate) async fn start(inner: Arc<Inner>, input: RunInput, opts: RunOptions) 
             error: None,
             stopped_by: None,
             carry: vec![],
+            failed: None,
         }],
         runs: IndexMap::new(),
+        on_max_taken: IndexMap::new(),
+        ended_by: None,
         steps_executed: 0,
         active_time_ms: 0,
         started_at_ms: now,

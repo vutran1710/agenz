@@ -1,0 +1,10 @@
+# Pass 2: `left`'s check fails while the join is at its limit; the run fails with it.
+agent: ../agents/62-branch-error-at-limit.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: x
+mock:
+  tools: { poll: { s: 1 } }
+expect:
+  status: failed
+  error: { kind: check }
+  not_ran: [bye]

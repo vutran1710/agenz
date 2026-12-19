@@ -103,14 +103,15 @@ pub fn graph(program: &Program) -> String {
             };
             let _ = writeln!(out, "  {} -. \"{}\" .-> {}", node_id(from), esc(&label), node_id(t.as_str()));
         }
-        // `on_max:` as written; the default one, to the end, is not drawn.
+        // A run limit or `on_max:` as written; the default ones are not drawn.
         if step.max_runs.is_some() || step.on_max.is_some() || !step.on_max_say.is_empty() {
             let n = step.max_runs.unwrap_or(program.limits.max_runs);
+            let runs = if n == 1 { "run" } else { "runs" };
             let label = match tells(&step.on_max_say) {
-                Some(w) => format!("after {n} runs ({w})"),
-                None => format!("after {n} runs"),
+                Some(w) => format!("after {n} {runs} ({w})"),
+                None => format!("after {n} {runs}"),
             };
-            let to = step.on_max.as_ref().map_or(END.to_string(), |t| node_id(t.as_str()));
+            let to = step.on_max_step().map_or(END.to_string(), |t| node_id(t.as_str()));
             let _ = writeln!(out, "  {} -. \"{}\" .-> {to}", node_id(from), esc(&label));
         }
     }

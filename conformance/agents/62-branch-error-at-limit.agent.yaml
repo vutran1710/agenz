@@ -1,0 +1,26 @@
+# A step at its run limit does not run, but a branch it waits on that failed still
+# fails the run: the limit does not hide the error.
+name: branch-error
+model: anthropic/claude-haiku-5-5
+tools:
+  poll: {}
+steps:
+  start:
+    tool: poll
+    max_runs: 10
+    next: [left, right]
+  left:
+    tool: poll
+    check: { $run.runs.left: "number < 2" }
+    next: join
+  right:
+    tool: poll
+    next: join
+  join:
+    tool: poll
+    with: { l: $left, r: $right }
+    max_runs: 1
+    on_max: bye
+    next: start
+  bye:
+    return: bye
