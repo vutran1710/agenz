@@ -8,7 +8,7 @@ ask:
 checkpoints: sqlite
 steps:
   decide:
-    ask: editor
-    question: "Publish {{ $input }}?"
+    ask:
+      editor: "Publish {{ $input }}?"
     choices: Verdict
     min: 1

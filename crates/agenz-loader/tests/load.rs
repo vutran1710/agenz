@@ -32,7 +32,7 @@ fn validate_returns_errors_and_warnings() {
 #[test]
 fn no_ask_block_means_an_implicit_user() {
     let l = common::load_str(&format!(
-        "{H}steps:\n  ok:\n    ask: user\n    question: Go on?\n    choices: yes/no\n    next:\n      yes: end\n      no: end\n"
+        "{H}steps:\n  ok:\n    ask: {{ user: Go on? }}\n    choices: yes/no\n    next:\n      yes: end\n      no: end\n"
     ))
     .unwrap();
     let user = &l.program.people["user"];

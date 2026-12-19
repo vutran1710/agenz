@@ -17,8 +17,8 @@ steps:
     prompt: "Write a launch plan for {{ $input }}"
     next: [signoff, assets]
   signoff:
-    ask: lead
-    question: "Sign off on this launch plan? {{ $plan }}"
+    ask:
+      lead: "Sign off on this launch plan? {{ $plan }}"
     choices: Signoff
     next: launch
   assets:

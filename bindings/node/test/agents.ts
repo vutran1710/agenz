@@ -46,8 +46,8 @@ types:
       - reject: { reason: text }
 steps:
   review:
-    ask: user
-    question: "Refund {{ $context.amount }} for order {{ $input }}?"
+    ask:
+      user: "Refund {{ $context.amount }} for order {{ $input }}?"
     choices: Refund
     next:
       approve: approved
@@ -92,8 +92,8 @@ steps:
     save: sources
     next: done
   label:
-    ask: triage
-    question: "Label for {{ $run.input }}?"
+    ask:
+      triage: "Label for {{ $run.input }}?"
     choices: Label
     next: done
   done:
@@ -132,8 +132,8 @@ tools:
   slow: {}
 steps:
   start:
-    ask: user
-    question: Start?
+    ask:
+      user: Start?
     choices: yes/no
   wait:
     tool: slow
@@ -215,8 +215,8 @@ name: publish
 ${VERDICT}
 steps:
   review:
-    ask: user
-    question: "Publish {{ $input }}?"
+    ask:
+      user: "Publish {{ $input }}?"
     choices: Verdict
 `;
 
@@ -229,8 +229,8 @@ ask:
   editor: pause
 steps:
   review:
-    ask: moderator
-    question: "Publish {{ $input }}?"
+    ask:
+      moderator: "Publish {{ $input }}?"
     choices: Verdict
 `;
 
@@ -242,8 +242,8 @@ ask:
   customer: {}
 steps:
   review:
-    ask: customer
-    question: "Publish {{ $input }}?"
+    ask:
+      customer: "Publish {{ $input }}?"
     choices: Verdict
 `;
 
@@ -264,8 +264,8 @@ ask:
       retry: { attempts: 1, backoff: fixed }
 steps:
   review:
-    ask: admin
-    question: "Refund {{ $input }}?"
+    ask:
+      admin: "Refund {{ $input }}?"
     choices: Verdict
 `;
 
@@ -282,8 +282,8 @@ ask:
     http: { url: "https://x.example/asks", signing_key: "k" }
 steps:
   review:
-    ask: admin
-    question: "Refund {{ $input }}?"
+    ask:
+      admin: "Refund {{ $input }}?"
     choices: Verdict
 `;
 
@@ -318,7 +318,7 @@ ask:
   lead: pause
 steps:
   page:
-    ask: oncall
-    question: "{{ $input }} is down. Roll back?"
+    ask:
+      oncall: "{{ $input }} is down. Roll back?"
     choices: Action
 `;

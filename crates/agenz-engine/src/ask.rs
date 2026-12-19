@@ -144,7 +144,8 @@ pub(crate) fn build_request(
     site: RequestSite<'_>,
     scope: &dyn Scope,
 ) -> Result<AskRequest, EvalError> {
-    let mut question = compiled.render(decl.question.id, scope)?;
+    let own = decl.questions.get(site.to).unwrap_or(&decl.question);
+    let mut question = compiled.render(own.id, scope)?;
     let mut choices = choices(program, compiled, decl, scope)?;
     if let Some(t) = site.translated {
         translate(&mut question, &mut choices, t);

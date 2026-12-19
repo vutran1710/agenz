@@ -20,8 +20,8 @@ steps:
       broken: draft
       unclear: clarify
   clarify:
-    ask: customer
-    question: What went wrong?
+    ask:
+      customer: What went wrong?
     choices: Problem
     allow_other: true
     max_runs: 1

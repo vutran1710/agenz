@@ -9,7 +9,7 @@ ask:
 checkpoints: sqlite
 steps:
   sections:
-    ask: editor
-    question: "Which sections?"
+    ask:
+      editor: "Which sections?"
     choices: Section
     pick: several

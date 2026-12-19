@@ -1,0 +1,13 @@
+# expect: AskOptions @ steps.decide.question
+# `question:` is gone: the question goes with the person, `ask: { editor: "…" }`.
+name: ask-question-key
+model: anthropic/claude-haiku-5-5
+types:
+  Verdict: one of [publish, hold]
+ask:
+  editor: pause
+steps:
+  decide:
+    ask: { editor: "Publish {{ $input }}?" }
+    question: "Publish it?"
+    choices: Verdict

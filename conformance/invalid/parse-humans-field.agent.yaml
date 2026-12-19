@@ -6,6 +6,6 @@ humans:
   lead: pause
 steps:
   approve:
-    ask: lead
-    question: "Approve {{ $input }}?"
+    ask:
+      lead: "Approve {{ $input }}?"
     choices: yes/no

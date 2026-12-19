@@ -5,8 +5,8 @@ types:
   D: one of [go, stop]
 steps:
   a:
-    ask: user
-    question: Go?
+    ask:
+      user: Go?
     choices: D
     allow_other: true
     next:

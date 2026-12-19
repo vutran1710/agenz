@@ -14,8 +14,8 @@ tools:
     command: [./bin/refund]
 steps:
   refund:
-    ask: lead
-    question: "Refund for {{ $input }}?"
+    ask:
+      lead: "Refund for {{ $input }}?"
     choices: Refund
     allow_other: true
     timeout: 24h

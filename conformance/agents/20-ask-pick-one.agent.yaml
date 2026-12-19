@@ -14,8 +14,8 @@ ask:
 
 steps:
   refund:
-    ask: billing_lead
-    question: "Refund order {{ $context.order }} for {{ $input }}?"
+    ask:
+      billing_lead: "Refund order {{ $context.order }} for {{ $input }}?"
     choices: Refund
     allow_other: true
     next:

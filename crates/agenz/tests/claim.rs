@@ -52,8 +52,8 @@ tools:
   pay: {}
 steps:
   confirm:
-    ask: user
-    question: "Refund?"
+    ask:
+      user: "Refund?"
     choices: yes/no
     next:
       yes: pay

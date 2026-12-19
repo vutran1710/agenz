@@ -390,7 +390,8 @@ pub(crate) fn http_url(node: &Node, path: &str, config: &Value, d: &mut Diags) -
 pub(crate) struct ConfirmSpec<'n> {
     pub tool: String,
     pub people: Vec<(String, Span)>,
-    pub question: Option<&'n Node>,
+    /// The long form's `{ person: question }`; empty: the default question.
+    pub questions: Vec<(String, &'n Node)>,
     pub path: String,
     pub node: &'n Node,
 }
@@ -504,31 +505,32 @@ pub(crate) fn tools<'n>(
             let cpath = join(&path, "confirm");
             let spec = match &c.kind {
                 NodeKind::Str(_) | NodeKind::Seq(_) => {
-                    names(c, &cpath, "a person's name", d).map(|people| (people, None))
+                    names(c, &cpath, "a person's name", d).map(|people| (people, vec![]))
+                }
+                NodeKind::Map(_) if c.get("ask").is_some() || c.get("question").is_some() => {
+                    let who = c.get("ask").unwrap_or(c);
+                    let m = format!(
+                        "`confirm`'s long form names each person with their question: {}",
+                        crate::util::map_form("confirm", who)
+                    );
+                    d.at(DiagCode::Parse, &cpath, c, m);
+                    None
                 }
                 NodeKind::Map(_) => {
-                    known_keys(c, &cpath, &["ask", "question"], d);
-                    match c.get("ask") {
-                        Some(a) => names(a, &join(&cpath, "ask"), "a person's name", d).map(|p| (p, c.get("question"))),
-                        None => {
-                            d.at(DiagCode::Parse, &cpath, c, "`confirm` needs `ask`: who confirms the call");
-                            None
-                        }
-                    }
+                    let wrong = "`confirm` is a person's name, or `{ person: question }`";
+                    crate::util::person_words(c, &cpath, DiagCode::Parse, wrong, d).map(|w| {
+                        let people = w.iter().map(|(p, s, _)| (p.clone(), *s)).collect();
+                        (people, w.into_iter().map(|(p, _, q)| (p, q)).collect())
+                    })
                 }
                 _ => {
-                    d.at(
-                        DiagCode::Parse,
-                        &cpath,
-                        c,
-                        "`confirm` is a person's name, or `{ ask: person, question: ... }`",
-                    );
+                    d.at(DiagCode::Parse, &cpath, c, "`confirm` is a person's name, or `{ person: question }`");
                     None
                 }
             };
-            if let Some((people, question)) = spec {
+            if let Some((people, questions)) = spec {
                 confirm = Some(confirm_id(name));
-                confirms.push(ConfirmSpec { tool: name.clone(), people, question, path: cpath, node: c });
+                confirms.push(ConfirmSpec { tool: name.clone(), people, questions, path: cpath, node: c });
             }
         }
         out.insert(

@@ -13,12 +13,12 @@ steps:
   plan:
     prompt: "Plan a team offsite for: {{ $input }}"
   budget:
-    ask: finance
-    question: "Which budget fits this plan? {{ $plan }}"
+    ask:
+      finance: "Which budget fits this plan? {{ $plan }}"
     choices: Budget
   approval:
-    ask: manager
-    question: "Approve the {{ $budget }}-budget offsite?"
+    ask:
+      manager: "Approve the {{ $budget }}-budget offsite?"
     choices: yes/no
     next:
       yes: book

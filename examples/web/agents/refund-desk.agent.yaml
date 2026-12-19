@@ -51,8 +51,8 @@ steps:
       Draft a short, polite reply.
 
   decide:
-    ask: reviewer
-    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }}?"
+    ask:
+      reviewer: "Refund {{ $order.amount }} USD for order {{ $context.order_id }}?"
     choices: Decision
     timeout: 1h
     next:

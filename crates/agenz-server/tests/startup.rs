@@ -31,7 +31,7 @@ async fn missing_tool_refuses_to_start() {
 const COMMAND_TOOL: &str = "name: cmd\ntools:\n  word_count:\n    command: [wc, -w]\nsteps:\n  count:\n    tool: word_count\n    with: { text: $input }\n";
 const MCP_COMMAND_TOOL: &str = "name: mcp-cmd\ntools:\n  search:\n    mcp: { command: [my-mcp-server], tool: search }\nsteps:\n  s:\n    tool: search\n    with: { q: $input }\n";
 const NEEDS_HANDLER: &str = "name: needs-handler\nsteps:\n  log:\n    run: log_it\n    with: { text: $input }\n";
-const PLUGIN_PERSON: &str = "name: slack-ask\nask:\n  ops:\n    slack: { channel: \"#ops\" }\nsteps:\n  ok:\n    ask: ops\n    question: Ship it?\n    choices: yes/no\n";
+const PLUGIN_PERSON: &str = "name: slack-ask\nask:\n  ops:\n    slack: { channel: \"#ops\" }\nsteps:\n  ok:\n    ask: { ops: Ship it? }\n    choices: yes/no\n";
 const CUSTOM_GATEWAY: &str = "name: own-model\ngateways:\n  internal:\n    type: custom\nmodels:\n  own: { use: mine, via: internal }\nsteps:\n  answer:\n    prompt: \"{{ $input }}\"\n";
 
 /// What an agent needs that `agenz serve` cannot give it fails startup, naming it.

@@ -3,6 +3,6 @@ name: t
 model: anthropic/claude-haiku-5-5
 steps:
   a:
-    ask: user
-    question: Which?
+    ask:
+      user: Which?
     choices: [a, b]

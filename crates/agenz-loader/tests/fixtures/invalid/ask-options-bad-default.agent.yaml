@@ -5,7 +5,7 @@ types:
   L: one of [a, b]
 steps:
   a:
-    ask: user
-    question: Which?
+    ask:
+      user: Which?
     choices: L
     default: c

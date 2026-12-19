@@ -13,13 +13,15 @@ ask:
 
 steps:
   quick:
-    ask: [admin, mod]
-    question: "Publish {{ $input }} now?"
+    ask:
+      admin: "Publish {{ $input }} now?"
+      mod: "Publish {{ $input }} now?"
     choices: Verdict
   everyone:
-    ask: [admin, mod]
+    ask:
+      admin: "Publish {{ $run.input }} in every region?"
+      mod: "Publish {{ $run.input }} in every region?"
     need: all
-    question: "Publish {{ $run.input }} in every region?"
     choices: Verdict
   done:
     return: { quick: $quick, everyone: $everyone }

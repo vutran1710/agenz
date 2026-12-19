@@ -142,6 +142,46 @@ pub(crate) fn names(node: &Node, path: &str, what: &str, d: &mut Diags) -> Optio
     }
 }
 
+/// `{ person: words }`: who is asked or told, each with their own text (`ask:`, `say:`,
+/// `confirm:`). Anything else is reported at `path` with `wrong`, the message that shows
+/// the map form.
+pub(crate) fn person_words<'n>(
+    node: &'n Node,
+    path: &str,
+    code: DiagCode,
+    wrong: &str,
+    d: &mut Diags,
+) -> Option<Vec<(String, Span, &'n Node)>> {
+    let NodeKind::Map(entries) = &node.kind else {
+        d.at(code, path, node, wrong);
+        return None;
+    };
+    if entries.is_empty() {
+        d.at(code, path, node, wrong);
+        return None;
+    }
+    let mut out = vec![];
+    for (k, span, v) in entries {
+        if v.as_str().is_none() {
+            d.at(DiagCode::Parse, &join(path, k), v, format!("`{k}`'s words are text (they may use `{{{{ }}}}`)"));
+            return None;
+        }
+        out.push((k.clone(), *span, v));
+    }
+    Some(out)
+}
+
+/// The map form shown in messages: `ask: { editor: "…" }` for the person written.
+pub(crate) fn map_form(key: &str, node: &Node) -> String {
+    let who = match &node.kind {
+        NodeKind::Str(s) if !s.is_empty() => s.clone(),
+        NodeKind::Seq(items) => items.first().and_then(Node::as_str).unwrap_or("person").to_string(),
+        NodeKind::Map(entries) => entries.first().map(|(k, _, _)| k.clone()).unwrap_or_else(|| "person".into()),
+        _ => "person".to_string(),
+    };
+    format!("`{key}: {{ {who}: \"…\" }}`")
+}
+
 /// A type as the spec's words: `text`, `number`, `yes/no`, `list of T`, `T?`, a name.
 pub(crate) fn word(t: &Ty) -> String {
     match t {

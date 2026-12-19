@@ -5,7 +5,7 @@ types:
   Section: one of [product, hiring]
 steps:
   s:
-    ask: user
-    question: Which sections?
+    ask:
+      user: Which sections?
     choices: Section
     pick: several

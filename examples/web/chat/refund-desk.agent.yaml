@@ -40,8 +40,8 @@ steps:
       unclear: clarify
 
   clarify:
-    ask: customer
-    question: What went wrong with this order?
+    ask:
+      customer: What went wrong with this order?
     choices: Problem
     allow_other: true
     max_runs: 1
@@ -54,8 +54,8 @@ steps:
     next: approval
 
   approval:
-    ask: bill_leader
-    question: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ $topic | replace('_', ' ') }}."
+    ask:
+      bill_leader: "Refund {{ $order.amount }} USD for order {{ $context.order_id }} ({{ $order.status }})? Problem: {{ $topic | replace('_', ' ') }}."
     choices: Decision
     next:
       approve: refund

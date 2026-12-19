@@ -61,8 +61,8 @@ tools:
     input: RefundRequest
 steps:
   review:
-    ask: user
-    question: "Refund {{ $context.amount }} for order {{ $context.order }}?"
+    ask:
+      user: "Refund {{ $context.amount }} for order {{ $context.order }}?"
     choices: Refund
     next:
       approve: full_refund
@@ -173,8 +173,8 @@ steps:
   b:
     run: h1
   c:
-    ask: desk
-    question: "Go?"
+    ask:
+      desk: "Go?"
     choices: Go
   d:
     prompt: "Hi {{ $a }}"
@@ -219,8 +219,8 @@ types:
   Verdict: one of [approve, reject]
 steps:
   decide:
-    ask: user
-    question: "Publish?"
+    ask:
+      user: "Publish?"
     choices: Verdict
 """
 
@@ -233,8 +233,8 @@ ask:
   moderator: pause
 steps:
   decide:
-    ask: moderator
-    question: "Publish?"
+    ask:
+      moderator: "Publish?"
     choices: Verdict
 """
 
@@ -247,8 +247,8 @@ ask:
   customer: {}
 steps:
   decide:
-    ask: customer
-    question: "Publish?"
+    ask:
+      customer: "Publish?"
     choices: Verdict
 """
 
@@ -272,8 +272,8 @@ ask:
       retry: { attempts: 1, backoff: fixed }
 steps:
   decide:
-    ask: admin
-    question: "Refund?"
+    ask:
+      admin: "Refund?"
     choices: Verdict
 """
     ).replace("URL", url)
@@ -289,8 +289,8 @@ ask:
   oncall: {channel}
 steps:
   decide:
-    ask: oncall
-    question: "Page the team?"
+    ask:
+      oncall: "Page the team?"
     choices: Verdict
 """
 
@@ -311,7 +311,7 @@ types:
 tools:
   issue_refund:
     input: RefundRequest
-    confirm: { ask: user, question: "Refund {{ $amount }} on order {{ $order }}?" }
+    confirm: { user: "Refund {{ $amount }} on order {{ $order }}?" }
 steps:
   refund:
     tool: issue_refund

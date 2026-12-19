@@ -10,12 +10,12 @@ ask:
 
 steps:
   gift:
-    ask: customer
-    question: "Is this order a gift?"
+    ask:
+      customer: "Is this order a gift?"
     choices: yes/no
   size:
-    ask: customer
-    question: "Which box size do you need?"
+    ask:
+      customer: "Which box size do you need?"
     choices: Size
     next:
       small: envelope

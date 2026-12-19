@@ -4,8 +4,8 @@ model: anthropic/claude-haiku-5-5
 checkpoints: memory
 steps:
   a:
-    ask: user
-    question: Go on?
+    ask:
+      user: Go on?
     choices: yes/no
     next:
       yes: end

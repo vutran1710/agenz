@@ -5,6 +5,6 @@ ask:
   admin: {}
 steps:
   a:
-    ask: amdin
-    question: Ok?
+    ask:
+      amdin: Ok?
     choices: yes/no

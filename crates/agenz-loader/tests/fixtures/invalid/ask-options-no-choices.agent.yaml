@@ -3,5 +3,5 @@ name: t
 model: anthropic/claude-haiku-5-5
 steps:
   a:
-    ask: user
-    question: Why?
+    ask:
+      user: Why?

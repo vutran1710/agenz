@@ -10,7 +10,7 @@ types:
 tools:
   issue_refund:
     input: RefundRequest
-    confirm: { ask: admin, question: "Refund {{ $amount }} on order {{ $order }}?" }
+    confirm: { admin: "Refund {{ $amount }} on order {{ $order }}?" }
 
 ask:
   admin: pause

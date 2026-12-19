@@ -7,9 +7,10 @@ ask:
   b: pause
 steps:
   labels:
-    ask: [a, b]
+    ask:
+      a: "Labels for {{ $input }}?"
+      b: "Labels for {{ $input }}?"
     need: all
-    question: "Labels for {{ $input }}?"
     choices: Label
     pick: many
     min: 1

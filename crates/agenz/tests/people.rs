@@ -36,8 +36,8 @@ ask:
   terminal: cli
 steps:
   decide:
-    ask: PERSON
-    question: "Refund order {{ $input }}?"
+    ask:
+      PERSON: "Refund order {{ $input }}?"
     choices: Decision
 DEFAULT
   done:
@@ -164,8 +164,8 @@ types:
   Decision: one of [approve, reject]
 steps:
   decide:
-    ask: user
-    question: "Refund order {{ $input }}?"
+    ask:
+      user: "Refund order {{ $input }}?"
     choices: Decision
 "#;
 

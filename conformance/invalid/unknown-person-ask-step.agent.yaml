@@ -6,6 +6,6 @@ ask:
 checkpoints: sqlite
 steps:
   refund:
-    ask: bililng_lead
-    question: "Refund {{ $input }}?"
+    ask:
+      bililng_lead: "Refund {{ $input }}?"
     choices: yes/no

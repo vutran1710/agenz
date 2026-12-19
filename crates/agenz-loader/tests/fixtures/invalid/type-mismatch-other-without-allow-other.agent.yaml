@@ -5,8 +5,8 @@ types:
   Refund: one of [approve, reject]
 steps:
   r:
-    ask: user
-    question: Refund?
+    ask:
+      user: Refund?
     choices: Refund
     next:
       approve: end

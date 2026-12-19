@@ -6,7 +6,7 @@ ask:
 tools:
   charge:
     http: https://pay.example.com
-    confirm: { ask: admin, question: "Charge {{ $input }}?" }
+    confirm: { admin: "Charge {{ $input }}?" }
 steps:
   pay:
     tool: charge

@@ -357,7 +357,7 @@ pub(super) fn action(p: &mut Pass2, s: &StepSrc, shape: &Shape, kind: ReadyKind)
                     let ask_id = AskId::new(format!("{id}.{field}"));
                     let text = format!("{}\n\n{{{{ {src} }}}}", field_question(&field));
                     let q = p.template(&text, at, &join(path, "ask"), None)?;
-                    p.declare_ask(ask_id.clone(), AskSite::Ready, a.clone(), q);
+                    p.declare_ask(ask_id.clone(), AskSite::Ready, a.clone(), q, indexmap::IndexMap::new());
                     asks.insert(field, ask_id);
                 }
             }

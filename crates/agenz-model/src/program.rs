@@ -667,6 +667,10 @@ pub struct AskDecl {
     pub need: Need,
     /// For a confirmation, the bindings are the tool's input fields (`$amount`).
     pub question: TemplateRef,
+    /// Each person's own question (`ask: { a: "…", b: "…" }`), in file order; a person
+    /// missing here gets `question`.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub questions: IndexMap<String, TemplateRef>,
     pub choices: ChoiceSource,
     pub pick: Pick,
     pub min: u32,

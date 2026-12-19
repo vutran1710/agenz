@@ -9,8 +9,8 @@ ask:
 checkpoints: sqlite
 steps:
   decide:
-    ask: editor
-    question: "Publish {{ $input }}?"
+    ask:
+      editor: "Publish {{ $input }}?"
     choices: Verdict
     timeout: 24h
     default: maybe

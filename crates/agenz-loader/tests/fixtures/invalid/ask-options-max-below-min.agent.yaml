@@ -5,8 +5,8 @@ types:
   L: one of [a, b, c]
 steps:
   a:
-    ask: user
-    question: Labels?
+    ask:
+      user: Labels?
     choices: L
     pick: many
     min: 2

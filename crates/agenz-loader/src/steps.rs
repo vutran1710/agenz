@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 use crate::diags::{Diags, join};
 use crate::prompts::{Prompts, SYSTEM};
 use crate::types::type_word;
-use crate::util::{did_you_mean, dur, expect_map, get_str, get_u32, names, word, yes_no};
+use crate::util::{did_you_mean, dur, expect_map, get_str, get_u32, map_form, names, person_words, word, yes_no};
 use crate::yaml::{Node, NodeKind};
 
 mod ready;
@@ -569,8 +569,15 @@ fn step_say(s: &StepSrc, dc: &Decls, d: &mut Diags) {
 fn step_ask(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Option<AskShape> {
     let n = s.node;
     let who = n.get("ask").expect("an ask step");
-    let list = names(who, &join(&s.path, "ask"), "a person's name", d)?;
-    let people = people_of(&list, &join(&s.path, "ask"), dc.people, d);
+    let ask_path = join(&s.path, "ask");
+    if let Some(q) = n.get("question") {
+        let m = format!("`question:` is gone: the question goes with the person, {}", map_form("ask", who));
+        d.at(DiagCode::AskOptions, &join(&s.path, "question"), q, m);
+    }
+    let wrong = format!("an ask names each person with their question: {}", map_form("ask", who));
+    let words = person_words(who, &ask_path, DiagCode::AskOptions, &wrong, d)?;
+    let list: Vec<(String, Span)> = words.iter().map(|(p, sp, _)| (p.clone(), *sp)).collect();
+    let people = people_of(&list, &ask_path, dc.people, d);
     let need = match get_str(n, "need", &s.path, d).as_deref() {
         None | Some("any") => Need::Any,
         Some("all") => Need::All,
@@ -589,11 +596,8 @@ fn step_ask(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Option<AskShape> {
             DiagCode::AskOptions,
             &join(&s.path, "need"),
             n.get("need").unwrap_or(n),
-            "`need` is for asking several people: `ask: [a, b]`",
+            "`need` is for asking several people: `ask: { a: \"…\", b: \"…\" }`",
         );
-    }
-    if n.get("question").is_none() {
-        d.at(DiagCode::AskOptions, &s.path, who, "an `ask:` step needs a `question`");
     }
     let Some(c) = n.get("choices") else {
         d.at(
@@ -940,11 +944,18 @@ impl<'a, 's> Pass2<'a, 's> {
         let shape = finish_ask(people, Need::Any, choices, choice_ty, o, path, node, self.types, self.d);
         let question = self.template(&call.question, node, path, None)?;
         let result_ty = shape.result_ty.clone();
-        self.declare_ask(AskId::new(id), AskSite::Inline, shape, question);
+        self.declare_ask(AskId::new(id), AskSite::Inline, shape, question, IndexMap::new());
         Some(result_ty)
     }
 
-    fn declare_ask(&mut self, id: AskId, site: AskSite, a: AskShape, question: TemplateRef) {
+    fn declare_ask(
+        &mut self,
+        id: AskId,
+        site: AskSite,
+        a: AskShape,
+        question: TemplateRef,
+        questions: IndexMap<String, TemplateRef>,
+    ) {
         self.asks.insert(
             id.clone(),
             AskDecl {
@@ -953,6 +964,7 @@ impl<'a, 's> Pass2<'a, 's> {
                 people: a.people,
                 need: a.need,
                 question,
+                questions,
                 choices: a.choices,
                 pick: a.pick,
                 min: a.min,
@@ -974,23 +986,11 @@ impl<'a, 's> Pass2<'a, 's> {
             return;
         }
         let fields = crate::decls::input_fields(self.types, input);
-        let (text, at, qpath) = match spec.question {
-            Some(q) => match q.as_str() {
-                Some(s) => (s.to_string(), q, join(&spec.path, "question")),
-                None => {
-                    self.d.at(DiagCode::Parse, &join(&spec.path, "question"), q, "`question` is text");
-                    return;
-                }
-            },
-            None => {
-                let args: Vec<String> = fields.keys().map(|f| format!("{f}: {{{{ ${f} }}}}")).collect();
-                let text = if args.is_empty() {
-                    format!("Allow a call to `{}`?", spec.tool)
-                } else {
-                    format!("Call `{}` with {}?", spec.tool, args.join(", "))
-                };
-                (text, spec.node, spec.path.clone())
-            }
+        let args: Vec<String> = fields.keys().map(|f| format!("{f}: {{{{ ${f} }}}}")).collect();
+        let default = if args.is_empty() {
+            format!("Allow a call to `{}`?", spec.tool)
+        } else {
+            format!("Call `{}` with {}?", spec.tool, args.join(", "))
         };
         let saved = self.env.locals.clone();
         for (f, t) in &fields {
@@ -998,10 +998,24 @@ impl<'a, 's> Pass2<'a, 's> {
         }
         let local_names: Vec<String> = fields.keys().cloned().collect();
         self.locals.extend(local_names.iter().cloned());
-        let question = self.template(&text, at, &qpath, None);
+        let mut questions = IndexMap::new();
+        let mut ok = true;
+        for (person, q) in &spec.questions {
+            match q.as_str().and_then(|t| self.template(t, q, &join(&spec.path, person), None)) {
+                Some(t) => {
+                    questions.insert(person.clone(), t);
+                }
+                None => ok = false,
+            }
+        }
+        let question = if questions.is_empty() {
+            self.template(&default, spec.node, &spec.path, None)
+        } else {
+            questions.values().next().cloned()
+        };
         self.env.locals = saved;
         self.locals.retain(|l| !local_names.contains(l));
-        let Some(question) = question else { return };
+        let (true, Some(question)) = (ok, question) else { return };
         let need = Need::Any;
         let shape = AskShape {
             people,
@@ -1018,7 +1032,7 @@ impl<'a, 's> Pass2<'a, 's> {
             result_ty: Ty::Bool,
         };
         let id = crate::decls::confirm_id(&spec.tool);
-        self.declare_ask(id, AskSite::Confirm { tool: spec.tool.clone() }, shape, question);
+        self.declare_ask(id, AskSite::Confirm { tool: spec.tool.clone() }, shape, question, questions);
         // Its reads belong to the tool steps that call it, added there.
         self.reads.clear();
         self.match_reads.clear();
@@ -1028,12 +1042,14 @@ impl<'a, 's> Pass2<'a, 's> {
     fn confirm_reads(&self, tool: &str) -> Vec<String> {
         let Some(a) = self.asks.get(crate::decls::confirm_id(tool).as_str()) else { return vec![] };
         let fields = crate::decls::input_fields(self.types, self.tools.get(tool).and_then(|t| t.input.as_ref()));
-        self.c
-            .template_roots(a.question.id)
-            .iter()
-            .filter(|r| self.state.contains_key(*r) && !fields.contains_key(*r))
-            .cloned()
-            .collect()
+        let mut out: Vec<String> = vec![];
+        let ids = std::iter::once(a.question.id).chain(a.questions.values().map(|q| q.id));
+        for r in ids.flat_map(|id| self.c.template_roots(id)) {
+            if self.state.contains_key(r) && !fields.contains_key(r) && !out.contains(r) {
+                out.push(r.clone());
+            }
+        }
+        out
     }
 
     fn model(&mut self, n: &Node, path: &str) -> Option<String> {
@@ -1265,13 +1281,15 @@ impl<'a, 's> Pass2<'a, 's> {
             }
             Act::Ask => {
                 let a = shape.ask.clone()?;
-                let q = n.get("question")?;
-                let Some(text) = q.as_str() else {
-                    self.d.at(DiagCode::Parse, &join(path, "question"), q, "`question` is text");
-                    return None;
-                };
-                let question = self.template(text, q, &join(path, "question"), None)?;
-                self.declare_ask(AskId::new(id), AskSite::Step, a, question);
+                let NodeKind::Map(words) = &n.get("ask")?.kind else { return None };
+                let mut questions = IndexMap::new();
+                for (person, _, q) in words {
+                    let qpath = join(&join(path, "ask"), person);
+                    let t = self.template(q.as_str()?, q, &qpath, None)?;
+                    questions.insert(person.clone(), t);
+                }
+                let question = questions.values().next()?.clone();
+                self.declare_ask(AskId::new(id), AskSite::Step, a, question, questions);
                 Action::Ask(AskAction { ask: AskId::new(id) })
             }
             Act::Say => {

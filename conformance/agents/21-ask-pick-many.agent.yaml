@@ -11,8 +11,8 @@ ask:
 
 steps:
   sections:
-    ask: editor
-    question: "Which sections should this week's newsletter cover?"
+    ask:
+      editor: "Which sections should this week's newsletter cover?"
     choices: Section
     pick: many
     min: 1

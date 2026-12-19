@@ -7,6 +7,6 @@ ask:
 checkpoints: sqlite
 steps:
   decide:
-    ask: lead
-    question: "What should we do with {{ $input }}?"
+    ask:
+      lead: "What should we do with {{ $input }}?"
     choices: [approve, reject]

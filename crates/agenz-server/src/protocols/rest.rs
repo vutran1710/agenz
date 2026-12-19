@@ -331,8 +331,8 @@ ask:
   lead: { http: { url: "https://x.example/ask" } }
 steps:
   decide:
-    ask: lead
-    question: Refund?
+    ask:
+      lead: Refund?
     choices: Refund
     allow_other: true
     next:

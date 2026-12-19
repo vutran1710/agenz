@@ -194,8 +194,8 @@ types:
   Decision: one of [approve, reject]
 steps:
   review:
-    ask: user
-    question: "Refund {{ $input }}?"
+    ask:
+      user: "Refund {{ $input }}?"
     choices: Decision
   done:
     return: { decision: $review }
@@ -267,8 +267,8 @@ steps:
   b:
     run: audit
   c:
-    ask: desk
-    question: ok?
+    ask:
+      desk: ok?
     choices: yes/no
 "#;
     let llm = ScriptedLlm::new([]);

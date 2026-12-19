@@ -1,0 +1,16 @@
+# expect: Parse @ tools.publish.confirm
+# The long form of `confirm` is `{ person: question }`.
+name: confirm-question-key
+model: anthropic/claude-haiku-5-5
+ask:
+  admin: pause
+tools:
+  publish:
+    input: Post
+    confirm: { ask: admin, question: "Publish {{ $title }}?" }
+types:
+  Post: { title: text }
+steps:
+  go:
+    tool: publish
+    with: { title: $input }

@@ -95,10 +95,10 @@ steps:
       "yes, yes": editor
 
   editor:
-    ask: editor
-    question: |
-      Report on "{{ $run.input }}" is ready ({{ size($findings) }} findings).
-      {{ $draft | truncate(1500) }}
+    ask:
+      editor: |
+        Report on "{{ $run.input }}" is ready ({{ size($findings) }} findings).
+        {{ $draft | truncate(1500) }}
     choices: EditorDecision
     timeout: 48h
     default: reject

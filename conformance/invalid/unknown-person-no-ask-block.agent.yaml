@@ -4,6 +4,6 @@ name: no-ask-block
 model: anthropic/claude-haiku-5-5
 steps:
   approve:
-    ask: admin
-    question: "Approve {{ $input }}?"
+    ask:
+      admin: "Approve {{ $input }}?"
     choices: yes/no

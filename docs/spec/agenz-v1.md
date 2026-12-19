@@ -166,8 +166,8 @@ steps:
     with: { query: "refunds for {{ $context.customer_id }}" }
     next: decide
   decide:                            # reads both results, so it waits for both
-    ask: billing_lead
-    question: "Refund {{ $invoice.amount }}?"
+    ask:
+      billing_lead: "Refund {{ $invoice.amount }}?"
     choices: yes/no
     next: reply
   reply:
@@ -433,8 +433,8 @@ A person declared `{}` needs a handler: without one the agent fails to start. Th
 ### Asking in a step
 ```yaml
 refund:
-  ask: billing_lead
-  question: "Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?"
+  ask:
+    billing_lead: "Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?"
   choices: Refund               # a type name, or yes/no
   pick: one                     # one (default) | many
   min: 1                        # only with pick: many
@@ -457,7 +457,7 @@ refund:
 tools:
   issue_refund:
     confirm: admin                          # default question names the tool and arguments
-    # confirm: { ask: admin, question: "Refund {{ $amount }}?" }
+    # confirm: { admin: "Refund {{ $amount }}?" }
 ```
 The person is asked before every call. A “no” skips the call, and the step’s result says it was declined.
 ### What the engine does
@@ -1026,10 +1026,10 @@ steps:
     next: refund
 
   refund:                          # reads both lookups' results, so it waits for both
-    ask: billing_lead
-    question: |
-      Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?
-      Past refunds: {{ $history }}
+    ask:
+      billing_lead: |
+        Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?
+        Past refunds: {{ $history }}
     choices: Refund
     allow_other: true
     timeout: 24h
@@ -1195,10 +1195,10 @@ steps:
       "yes, yes": editor
 
   editor:
-    ask: editor
-    question: |
-      Report on "{{ $run.input }}" is ready ({{ size($findings) }} findings).
-      {{ $draft | truncate(1500) }}
+    ask:
+      editor: |
+        Report on "{{ $run.input }}" is ready ({{ size($findings) }} findings).
+        {{ $draft | truncate(1500) }}
     choices: EditorDecision
     timeout: 48h
     default: reject

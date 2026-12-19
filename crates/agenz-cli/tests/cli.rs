@@ -72,7 +72,7 @@ fn exit_codes(#[case] args: &[&str], #[case] fixture: &str, #[case] code: i32, #
     }
 }
 
-const BAD_HTTP: &str = "name: bad-http\nmodel: anthropic/claude-haiku-5-5\nask:\n  admin:\n    http: { url: \"https://x.test/asks\", verify_ssl: maybe }\nsteps:\n  decide:\n    ask: admin\n    question: ok?\n    choices: yes/no\n";
+const BAD_HTTP: &str = "name: bad-http\nmodel: anthropic/claude-haiku-5-5\nask:\n  admin:\n    http: { url: \"https://x.test/asks\", verify_ssl: maybe }\nsteps:\n  decide:\n    ask: { admin: ok? }\n    choices: yes/no\n";
 
 /// `validate --json` reports `ok` and, when given, a diagnostic with `code` at `path`.
 #[rstest]

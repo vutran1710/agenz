@@ -71,8 +71,8 @@ steps:
       no: answer
 
   decide:
-    ask: lead
-    question: "Send this reply to {{ $context.customer_id }}? {{ $answer }}"
+    ask:
+      lead: "Send this reply to {{ $context.customer_id }}? {{ $answer }}"
     choices: Decision
     timeout: 24h
     next:

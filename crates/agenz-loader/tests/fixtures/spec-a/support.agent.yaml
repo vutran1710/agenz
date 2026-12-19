@@ -91,10 +91,10 @@ steps:
     next: refund
 
   refund:                          # reads both lookups' results, so it waits for both
-    ask: billing_lead
-    question: |
-      Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?
-      Past refunds: {{ $history }}
+    ask:
+      billing_lead: |
+        Refund {{ $invoice.amount }} for invoice {{ $invoice.id }}?
+        Past refunds: {{ $history }}
     choices: Refund
     allow_other: true
     timeout: 24h

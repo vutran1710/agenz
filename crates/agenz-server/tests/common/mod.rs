@@ -52,8 +52,8 @@ ask:
   lead: pause
 steps:
   review:
-    ask: lead
-    question: "Approve {{ $input }}?"
+    ask:
+      lead: "Approve {{ $input }}?"
     choices: Decision
     next:
       approve: approved
@@ -78,8 +78,8 @@ ask:
     http: { url: "http://TOOLS/review", headers: { X-Token: t } }
 steps:
   review:
-    ask: reviewer
-    question: "Approve {{ $input }}?"
+    ask:
+      reviewer: "Approve {{ $input }}?"
     choices: Decision
   approved:
     return: { status: approved, decision: $review }
@@ -93,8 +93,8 @@ ask:
   customer: {}
 steps:
   wrap:
-    ask: customer
-    question: "Gift wrap {{ $input }}?"
+    ask:
+      customer: "Gift wrap {{ $input }}?"
     choices: yes/no
 "#;
 

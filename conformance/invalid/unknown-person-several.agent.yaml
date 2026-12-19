@@ -7,6 +7,7 @@ ask:
 checkpoints: sqlite
 steps:
   quick:
-    ask: [admin, mdo]
-    question: "Publish {{ $input }}?"
+    ask:
+      admin: "Publish {{ $input }}?"
+      mdo: "Publish {{ $input }}?"
     choices: yes/no

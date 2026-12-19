@@ -8,6 +8,6 @@ ask:
 checkpoints: sqlite
 steps:
   refund:
-    ask: lead
-    question: "Refund {{ $input }}?"
+    ask:
+      lead: "Refund {{ $input }}?"
     choices: Refnd

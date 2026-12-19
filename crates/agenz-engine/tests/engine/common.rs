@@ -576,6 +576,7 @@ impl Agent {
                 people: a.people.clone(),
                 need: a.need,
                 question,
+                questions: Default::default(),
                 choices,
                 pick: a.pick,
                 min: a.min,

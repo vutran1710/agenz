@@ -7,8 +7,8 @@ ask:
   lead: {}
 steps:
   refund:
-    ask: lead
-    question: Refund?
+    ask:
+      lead: Refund?
     choices: Refund
     next:
       approve: done
