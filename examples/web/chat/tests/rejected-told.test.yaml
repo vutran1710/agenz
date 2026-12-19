@@ -5,7 +5,6 @@ context: { order_id: A-1 }
 input: I was charged twice
 mock:
   steps:
-    screen: safe
     topic: charged_twice
   tools:
     lookup_order: { order_id: A-1, amount: 42, status: paid }
@@ -13,6 +12,6 @@ mock:
     approval: { reject: { reason: only one charge went through } }
 expect:
   status: completed
-  ran: [screen, topic, order, approval, declined]
+  ran: [topic, order, approval, declined]
   not_ran: [refund, paid]
   output: "No refund: only one charge went through"

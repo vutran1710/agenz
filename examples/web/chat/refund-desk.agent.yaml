@@ -29,14 +29,9 @@ ask:
   bill_leader: pause
 
 steps:
-  screen:
-    type: guard
-    next:
-      safe: topic
-      unsafe: refuse
-
   topic:
     type: classify
+    min_confidence: 0.5                  # a tapped problem's bare name scores 0.5 to 0.8
     next:
       charged_twice: order
       never_arrived: order

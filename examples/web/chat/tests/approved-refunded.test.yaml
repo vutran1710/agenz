@@ -6,7 +6,6 @@ context: { order_id: A-1 }
 input: my parcel never came
 mock:
   steps:
-    screen: safe
     topic: never_arrived
   tools:
     lookup_order: { order_id: A-1, amount: 42, status: delivered }
@@ -20,5 +19,5 @@ then:
       approval: approve
     expect:
       status: completed
-      ran: [screen, topic, order, approval, refund, paid]
+      ran: [topic, order, approval, refund, paid]
       output: Refunded 42 USD. Reference RF-1.

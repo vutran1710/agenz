@@ -4,14 +4,13 @@ A chat on one agent file, [`refund-desk.agent.yaml`](refund-desk.agent.yaml), wi
 run drawn live beside it. Built with Next.js, the AI SDK's `useChat`, daisyUI, and
 `agenz` from npm.
 
-The agent has nine steps, run as a pipeline: each step receives what the step before it
-passed on. Two are ready-made (`type:`): their prompts are fixed inside Agenz, and
+The agent has eight steps, run as a pipeline: each step receives what the step before it
+passed on. One is ready-made (`type:`): its prompt is fixed inside Agenz, and
 `agenz explain refund-desk.agent.yaml topic` prints them.
 
 | Step | Does |
 | --- | --- |
-| `screen` | `type: guard`: checks the free-text message is safe to act on; an attempt to change the agent's rules goes to `refuse` |
-| `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, off topic, or unclear. It never asks: when unsure, the result is unclear, the last case, which goes to `clarify` |
+| `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, off topic, or unclear; an attempt to change the agent's rules is off topic, as the message is only data to it. It never asks: below `min_confidence: 0.5` the result is unclear, the last case, which goes to `clarify` |
 | `clarify` | Asks the **customer** what went wrong: a button per problem, or their own words. The answer goes back to `topic`, which sorts it. It runs once (`max_runs: 1`): still unclear goes to `refuse` |
 | `order` | `lookup_order`, a tool provided in code by `app/desk.ts` |
 | `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason |
@@ -45,7 +44,7 @@ npm run build && npm start      # http://localhost:3000
 ```
 
 Paste an OpenRouter key at the top. The page checks it with OpenRouter, and the chat
-opens once it is valid. `screen` and `topic` call the model through OpenRouter with that
+opens once it is valid. `topic` calls the model through OpenRouter with that
 key (`model:` in the agent file). The key stays in your browser and is sent with each
 request.
 

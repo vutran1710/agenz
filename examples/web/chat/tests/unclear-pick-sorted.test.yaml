@@ -5,8 +5,6 @@ env: { OPENROUTER_API_KEY: test }
 context: { order_id: A-1 }
 input: delivery issue
 mock:
-  steps:
-    screen: safe
   sequences:
     topic: [never_arrived, never_arrived]
   confidence: { topic: [0.3, 0.95] }
