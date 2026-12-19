@@ -156,8 +156,9 @@ Decided with the user after the design above. Where they differ, this wins.
   - an inline `ask.customer("Which draft?", $drafts)` in a value: as today;
   - **a tool a `prompt` step's model can call:** `tools: [ask.customer]` (who is fixed)
     or `tools: [ask]` (the model also picks who, among the declared people). The model
-    writes the question and may offer choices; the person can always answer in their
-    own words. The run pauses as for a tool's `confirm:` and resumes with the answer as
+    writes the question and may offer choices, as an `ask:` step does: single-select
+    or multi-select, with or without the person's own words (`pick`, `allow_other`).
+    With no choices the answer is free text. The run pauses as for a tool's `confirm:` and resumes with the answer as
     the tool's result. The ask key is `<step>.ask.<n>`.
 - So a clarifying question is a prompt step, and its output (the model's reply, written
   knowing the whole exchange) is what the next step receives:
