@@ -3,6 +3,39 @@
 All notable changes to Agenz. Versions follow [Semantic Versioning](https://semver.org);
 the Python package, the npm packages and the Rust crates share one version.
 
+## 0.5.0
+
+Every value now has `_meta` beside it, with `confidence`, so a step can tell how sure the
+steps before it were. Agent files from 0.4.0 load unchanged; read the note on custom
+gateways below.
+
+- **`_meta` and `confidence` on every value.** `$x._meta.confidence` (from 0 to 1) is
+  always there, and `_meta` never shows in the value itself, so types and `returns:`
+  ignore it. Route on it like on anything else: `match: $invoice._meta.confidence >= 0.7`.
+- **Where confidence comes from.** A model step rates its own answer in the same call.
+  A tool or `run:` handler can return a top-level `_meta`, which is lifted off the
+  result. A person's answer is rated 1, and a timed-out ask's default 0.
+- **How it combines.** A step is as sure as the least sure value it read.
+  `meta: { confidence: max | avg | 0.8 | "<expression>" }` changes that, and other keys
+  of `meta:` add facts (`meta: { source: crm }`). Fields keep their writes' `_meta`;
+  parallel branches keep their own.
+- **New helpers** `min`, `max` and `avg` take a list of numbers.
+- **Results and events**: `RunResult.output_meta` (Python `output_meta`, Node
+  `outputMeta`) and `step_ended.meta`. Test files can check them with `expect.meta: {
+  <step>: { confidence: … }, output: { … } }`, and `mock.confidence` now works for any
+  model step.
+- **New load errors**: `ReservedField` (a `return:` or `with:` record has a `_meta` key)
+  and `InvalidMeta` (a `meta.confidence` that is not `min`, `max`, `avg`, a number from 0
+  to 1 or a number expression).
+- **What the model is sent.** Every model step now ends its system text with a short
+  rating instruction. A typed answer's response format is `{ answer, confidence }`,
+  unwrapped by the engine; a free-text reply ends with a `confidence: <0..1>` line that
+  is stripped and never streamed (a reply without one is rated 0.5). `agenz explain`
+  shows both.
+  - **Upgrading a custom gateway or a scripted test model:** a typed answer must now come
+    as `{"answer": …, "confidence": …}`; one without `confidence` is asked again, like any
+    answer that does not fit. Real models follow the response format and need no change.
+
 ## 0.4.0
 
 Breaking: `say` is a hook, asks name each person with their question, and `max_runs` /

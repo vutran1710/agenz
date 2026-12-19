@@ -108,11 +108,12 @@ One reference syntax, `$name`, works wherever a value is read: `match:`, `with:`
 | `$field`, `$field.a.b` | A state field, and paths into it |
 | `$run.id`, `$run.steps`, `$run.runs.<step>` | Run metadata |
 | `$env.X` | An environment variable |
+| `$x._meta`, `$x._meta.confidence` | What the step that made a value tells about it (see Metadata and confidence) |
 
 ### Conditions
 - `match:`, `check:` and values in `with:` are CEL, with `$` references rewritten before compiling.
 - Write `not`, `and`, `or`: they avoid YAML quoting problems (`!$x` at the start of a value is a YAML error).
-- Helpers: `has($x)` (present), `first_of($a, $b)` (first present), `size`, `contains`, `startsWith`, `matches`.
+- Helpers: `has($x)` (present), `first_of($a, $b)` (first present), `size`, `contains`, `startsWith`, `matches`, and `min`, `max`, `avg` of a list of numbers.
 - Expressions compile at load: a reference to a name that is no step, saved field or declared state fails `validate`. Paths inside untyped values (tool results) are checked when the step runs.
 ### Templates
 Prompt text and string values use minijinja: `{{ $x }}`, `{% if $x %}…{% endif %}`, `{% for x in $list %}…{% endfor %}`, filters such as `truncate(2000)`. Non-text values render as compact JSON.
@@ -190,6 +191,18 @@ Steps form a pipeline: each step receives one value, `$input`, and passes one va
 - Each branch of `next: [a, b]` receives what the fork passed on. A join receives nothing, and so do the steps after it that pass their input on. Reading `$input` in any of them is a load error (`JoinInput`): read the branches by name.
 - Defaults read it: a ready-made step works on `$input` unless `from:` says otherwise, and a `tool` step without `with:` sends `$input` when the tool's input has a required field (otherwise `{}`).
 - `$input` is typed where it can be: after `extract` it is the record, so `$input.order_id` is checked at load. Where incoming types differ, it is untyped.
+### Metadata and confidence
+Every value has `_meta` beside it: how sure the step that made it is (`confidence`, from 0 to 1) and any facts it added. It is never part of the value, so types and `returns:` ignore it; `$x._meta.confidence` is always there.
+- A step's own rating: a model step's, from the same call (a typed answer comes as `{answer, confidence}`; free text ends with a line `confidence: <0..1>`, which is stripped and never streamed; without one, 0.5). A tool or handler result's top-level `_meta`, which is lifted off the result. A person's answer: 1. A timed-out ask's `default`: 0.
+- A step is as sure as the least sure value it read, its own rating included. "Read" is every `$` reference in its prompt, `with:`, `from:` or action that holds a value, plus `$input` when it works on it by default. `match:`, `check:` and hooks don't count.
+- `meta: { confidence: … }` combines otherwise: `min` (the default), `max`, `avg`, a number, or an expression giving a number from 0 to 1. The expression may read the step's own result, with `$<step>._meta.confidence` its rating before combining. Other keys of `meta:` add facts.
+- A step that passes on what it received passes its `_meta` on too. A skipped step's empty result, and a branch read empty under `wait: first`, have confidence 0.
+- A field keeps the `_meta` of its last write; a list, sum or other reducer keeps the lowest confidence of its writes.
+```yaml
+gather:                                    # after parallel branches
+  match: min([$billing._meta.confidence, $history._meta.confidence]) >= 0.7
+  next: { yes: reply, no: review }         # unsure: a person looks first
+```
 ### Fields any step may have
 | Field | Default | Purpose |
 | `next` | the next step written | Where to go; see Flow |
@@ -200,6 +213,7 @@ Steps form a pipeline: each step receives one value, `$input`, and passes one va
 | `timeout` | `limits.step_timeout` | Time limit, retries included |
 | `on_error` | `fail` | `fail`, `skip` (go on with an empty result), a step, or `{ to: step, say: { … } }` |
 | `say_before`, `say` | none | Tell people something before the action or after success (Telling people) |
+| `meta` | `{ confidence: min }` | How the result's confidence combines, and facts to add (Metadata and confidence) |
 
 ### Prompt steps
 ```yaml
@@ -552,6 +566,7 @@ await support.resume(result.run_id, {"refund": "approve"})
 | `pending` | paused | Open questions, each with its ask id and answer schema |
 | `error` | failed | Kind, message, step |
 | `meta` | always | Steps, runs per step, working time, usage, `stopped_by` |
+| `output_meta` | completed | The output's `_meta`: `confidence` and any facts added |
 
 - `get` and `wait` read the store, so another process can collect a run (`wait` polls every 500 ms). Results stay until `checkpoints.keep` expires.
 - `agenz codegen <file> --lang py|ts` generates types for `returns:`, `types:`, tool inputs and the possible outputs, with a typed wrapper.
@@ -560,7 +575,7 @@ Events share one versioned JSON schema across bindings:
 
 | Event | Fields |
 | `run_started` | `run_id` |
-| `step_started` / `step_ended` | `step`, `branch?` / `step`, `duration_ms` |
+| `step_started` / `step_ended` | `step`, `branch?` / `step`, `duration_ms`, `meta?` (the result's `_meta`) |
 | `token` | `step`, `text` |
 | `tool_called` | `step`, `tool` |
 | `state_updated` | `field` |
@@ -615,6 +630,8 @@ Loading runs every check and reports every failure at once, in plain words with 
 | `UnknownStep` | error | Every `next`, case target and `on_error` names a step or `end` |
 | `UnknownName` | error | Every `$` reference is a step, saved or declared field, or `input`, `context`, `run`, `env` |
 | `ReservedName` | error | No step or field is named `input`, `context`, `run`, `env`, `result` or `end` |
+| `ReservedField` | error | A `return:` or `with:` record has no `_meta` key |
+| `InvalidMeta` | error | `meta.confidence` is `min`, `max`, `avg`, a number from 0 to 1, or a number expression |
 | `UnknownTool` | error | Steps and `tools:` lists use only declared tools |
 | `UnknownPerson` | error | `ask:`, `say:`, `say_before:`, `confirm:` and people tools use only declared people (or `user`) |
 | `NonExhaustiveMatch` | error | Cases cover every value or include `_` |
@@ -653,7 +670,7 @@ context: { customer_id: c1 }
 mock:
   steps: { topic: billing, review: { ok: false, notes: "too long" } }   # the model's answer, by step
   tools: { lookup_invoice: { id: inv_1, amount: 40 } }
-  confidence: { topic: [0.4, 0.9] }       # one value, or one per run of a classify step; default 1.0, the last repeats
+  confidence: { topic: [0.4, 0.9] }       # a model step's rating: one value, or one per run; default 1.0, the last repeats
   people: { refund: { reject: { reason: duplicate } } }   # by ask key
 expect:
   status: completed
@@ -663,6 +680,7 @@ expect:
   stopped_by: null
   said: [{ to: customer, message: { contains: "refund" } }]
   output: { reply: { contains: "sorry" } }
+  meta: { topic: { confidence: 0.4 }, output: { confidence: 0.4 } }   # `_meta` of a step's last result, and of the output
 ```
 - A model call without a mock is an error unless `live: true`.
 - Mocks are checked like real values: against `returns:`, categories or choices. A ready-made step's mock is its model's answer: a category, the record (missing required fields are then asked for, and in a mocked run the answer is the field's value), `safe` or `{ unsafe: … }`, or text.
