@@ -46,6 +46,8 @@ fn hooks(s: &Step, out: &mut String) {
     }
     let to = s.on_max_step().map_or("end", |t| t.as_str());
     each(out, &format!("on_max → {to}, says to "), &s.on_max_say);
+    let to = s.on_max_tool_rounds_step().map_or("end", |t| t.as_str());
+    each(out, &format!("on_max_tool_rounds → {to}, says to "), &s.on_max_tool_rounds_say);
 }
 
 fn target(t: &Target) -> String {
@@ -145,6 +147,14 @@ fn plain(s: &Step, a: &Action, out: &mut String) {
     match a {
         Action::Prompt(pa) => {
             setting(out, "model", &pa.model, false);
+            let n = pa.max_tool_rounds;
+            setting(out, "max_tool_rounds", n, n == agenz::model::program::DEFAULT_MAX_TOOL_ROUNDS);
+            let way_out = match &s.on_max_tool_rounds {
+                None => "fail",
+                Some(Target::Step { step }) => step.as_str(),
+                Some(_) => "end",
+            };
+            setting(out, "on_max_tool_rounds", way_out, s.on_max_tool_rounds.is_none());
             block(out, "prompt:", &pa.prompt.src);
             let rate = if pa.returns.is_some() { RATE_TYPED } else { RATE_TEXT };
             block(out, "added to the system text:", rate);

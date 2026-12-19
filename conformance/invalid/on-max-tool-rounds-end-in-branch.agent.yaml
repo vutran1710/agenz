@@ -1,0 +1,20 @@
+# expect: UnjoinedBranches @ steps.start.next
+# The end is no way out of a parallel branch, `on_max_tool_rounds: end` included.
+name: branch-rounds-end
+model: anthropic/claude-haiku-5-5
+tools: { poll: {} }
+steps:
+  start:
+    tool: poll
+    next: [left, right]
+  left:
+    prompt: "Check: {{ $input }}"
+    tools: [poll]
+    on_max_tool_rounds: end
+    next: join
+  right:
+    tool: poll
+    next: join
+  join:
+    tool: poll
+    with: { l: $left, r: $right }

@@ -114,6 +114,20 @@ pub fn graph(program: &Program) -> String {
             let to = step.on_max_step().map_or(END.to_string(), |t| node_id(t.as_str()));
             let _ = writeln!(out, "  {} -. \"{}\" .-> {to}", node_id(from), esc(&label));
         }
+        // A prompt step's way out at its tool-round limit, when written.
+        if let (Some(t), agenz_model::Action::Prompt(pa)) = (&step.on_max_tool_rounds, &step.action) {
+            let n = pa.max_tool_rounds;
+            let rounds = if n == 1 { "tool round" } else { "tool rounds" };
+            let label = match tells(&step.on_max_tool_rounds_say) {
+                Some(w) => format!("after {n} {rounds} ({w})"),
+                None => format!("after {n} {rounds}"),
+            };
+            let to = match t {
+                agenz_model::Target::Step { step } => node_id(step.as_str()),
+                _ => END.to_string(),
+            };
+            let _ = writeln!(out, "  {} -. \"{}\" .-> {to}", node_id(from), esc(&label));
+        }
     }
     out
 }

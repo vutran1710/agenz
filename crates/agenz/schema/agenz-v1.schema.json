@@ -382,6 +382,29 @@
               "type": "integer",
               "minimum": 1
             },
+            "on_max_tool_rounds": {
+              "description": "A prompt step's way out when the model asks for tool calls past `max_tool_rounds`: `end`, a step, or `{ to: step or end, say: { person: message } }`. The target receives `{ input, calls }`. Not written: the step fails at the limit.",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "to"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "to": {
+                      "type": "string"
+                    },
+                    "say": {
+                      "$ref": "#/$defs/sayHook"
+                    }
+                  }
+                }
+              ]
+            },
             "returns": {
               "$ref": "#/$defs/typeRef"
             },
@@ -590,6 +613,7 @@
                     "model",
                     "tools",
                     "max_tool_rounds",
+                    "on_max_tool_rounds",
                     "returns",
                     "next",
                     "match",
@@ -946,6 +970,7 @@
                     "model",
                     "tools",
                     "max_tool_rounds",
+                    "on_max_tool_rounds",
                     "returns",
                     "next",
                     "match",

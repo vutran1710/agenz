@@ -3,7 +3,8 @@
 //! A step receives what the step before it passed on; the first step receives what the
 //! user typed (text). A step that only decides or tells (a routing step, a step with
 //! only `say:` hooks, `classify`, `guard`) passes on what it received; an ask that takes the person's own words passes on
-//! either a choice or text, so untyped; every other step passes on its result. Where
+//! either a choice or text, so untyped; every other step passes on its result. A
+//! prompt step's `on_max_tool_rounds:` step gets its work so far ([`Ty::tool_work`]). Where
 //! several steps lead into one and pass on different types, its `$input` is untyped and
 //! checked when the step runs.
 
@@ -18,6 +19,8 @@ struct Out {
     next: Vec<String>,
     /// `on_error:` steps: carry what the step itself received.
     same: Vec<String>,
+    /// A prompt step's `on_max_tool_rounds:` step: gets its work so far.
+    work: Vec<String>,
     /// `on_error: skip`: the `next:` targets may also get what it received.
     skip: bool,
 }
@@ -63,7 +66,14 @@ fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
     if let Some(s) = m.and_then(Node::as_str).filter(|s| *s != "end") {
         same.push(s.to_string());
     }
-    Out { next, same, skip }
+    let mut work = vec![];
+    if matches!(shapes[i].act, Act::Prompt | Act::PromptFromFile) {
+        let w = n.get("on_max_tool_rounds").map(|v| v.get("to").unwrap_or(v));
+        if let Some(s) = w.and_then(Node::as_str).filter(|s| *s != "end") {
+            work.push(s.to_string());
+        }
+    }
+    Out { next, same, skip, work }
 }
 
 /// What a step passes on, given what it received.
@@ -116,6 +126,11 @@ pub(crate) fn input_types(srcs: &[StepSrc], shapes: &[Shape]) -> Vec<Ty> {
             for t in &outs[i].same {
                 if let Some(j) = index(t) {
                     give(j, &input, &mut ins);
+                }
+            }
+            for t in &outs[i].work {
+                if let Some(j) = index(t) {
+                    give(j, &Ty::tool_work(input.clone()), &mut ins);
                 }
             }
         }

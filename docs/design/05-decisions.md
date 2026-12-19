@@ -577,3 +577,16 @@ way out is the warning `NoExit`, and analysis gives its first step the default e
 the end, so joins in it are found. The owner decided (2026-12-19: "when max rounds limit
 is hit, always fall to the exit point of the graph", "or per-step config the out step";
 default 5; NoExit a warning; the names `max_runs`/`on_max`).
+
+**D-76. A way out at a prompt step's tool-round limit: `on_max_tool_rounds` (0.5.1).**
+`max_runs` counts how often a step starts; a prompt step whose model keeps calling tools
+starts once and fails at `max_tool_rounds`, and its `on_error` target sees the state
+from before it, so what the model read is lost. A prompt step may now write
+`on_max_tool_rounds:` (`end`, a step, or `{ to, say }`): the calls of the round past the
+limit are not made, the step ends without a result, and the target receives the work so
+far, `{ input, calls: [{ tool, with, result }] }`, typed at load. Not written, the step
+fails as before. It is an edge like `on_max` everywhere: graph checks, `NoExit`, joins,
+`agenz graph`, `agenz explain`. Considered and dropped: one more round in the same step
+with fewer tools (not an edge, so not in the graph) and an implicit last round chosen by
+the engine (it cannot tell which of the agent's tools finish a turn). The owner decided
+(2026-12-20: "have an explicit exit for it, configure per step"; the edge to a step).

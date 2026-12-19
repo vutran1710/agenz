@@ -78,6 +78,11 @@ pub(crate) enum Outcome {
     },
     /// Waiting for a person.
     Paused,
+    /// A prompt step's model asked for tool calls past `max_tool_rounds`, and the step
+    /// has `on_max_tool_rounds:`: no result; `work` is what its target receives.
+    RoundsOut {
+        work: Value,
+    },
     /// `stopped_by`: the limit behind the error, if any. `case`: with `on_error: skip`,
     /// the `next:` case the step took for its null result (its `say:` already told).
     Failed {
@@ -112,6 +117,9 @@ enum Body {
         meta: Option<Meta>,
     },
     Paused,
+    RoundsOut {
+        work: Value,
+    },
 }
 
 struct StepRun {
@@ -135,6 +143,41 @@ struct StepRun {
 /// An action that ran: its result, the inline answers, whether it was `return`, and
 /// the result's `_meta`.
 type Acted = (Option<Value>, IndexMap<String, Value>, bool, Option<Meta>);
+
+/// How a prompt step's model conversation ended.
+enum Prompted {
+    Answer(Value),
+    /// A confirmation or an ask waits.
+    Waiting,
+    /// Past `max_tool_rounds`, with `on_max_tool_rounds:`: the step's work so far.
+    OutOfRounds(Value),
+}
+
+/// A prompt step's work so far, as its `on_max_tool_rounds:` target receives it:
+/// `{ input, calls: [{ tool, with, result }] }`, each call of the finished rounds in
+/// order with the result the model saw.
+fn tool_work(input: &Value, messages: &[agenz_model::Message]) -> Value {
+    let mut calls: Vec<(String, String, Value)> = vec![];
+    let mut results: IndexMap<String, Value> = IndexMap::new();
+    for m in messages {
+        for (id, name, args) in m.tool_calls() {
+            calls.push((id.to_string(), name.to_string(), args.clone()));
+        }
+        for p in &m.parts {
+            if let Part::ToolResult { call_id, content, .. } = p {
+                results.insert(call_id.clone(), content.clone());
+            }
+        }
+    }
+    let calls: Vec<Value> = calls
+        .into_iter()
+        .map(|(id, tool, with)| {
+            let result = results.get(&id).cloned().unwrap_or(Value::Null);
+            json!({ "tool": tool, "with": with, "result": result })
+        })
+        .collect();
+    json!({ "input": input, "calls": calls })
+}
 
 /// Run one step and report what happened.
 pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
@@ -209,6 +252,7 @@ pub(crate) async fn run_step(sh: Arc<Shared>, mut job: StepJob) -> StepOutcome {
             Outcome::Done { result, locals, returned, case, hook_error: hook_error.map(|e| e.in_step(&id)), meta }
         }
         Ok(Ok(Body::Paused)) => Outcome::Paused,
+        Ok(Ok(Body::RoundsOut { work })) => Outcome::RoundsOut { work },
         Ok(Err(e)) if e.kind == ErrorKind::Cancelled && cancelled => Outcome::Cancelled,
         Ok(Err(e)) => Outcome::Failed { error: e.in_step(&id), stopped_by: None, case: None },
         // The action ran and its time ran out while its messages were being told: the
@@ -460,8 +504,9 @@ impl StepRun {
         }
         let (result, returned) = match &step.action {
             Action::Prompt(pa) => match self.prompt(pa, &locals).await? {
-                Some(v) => (Some(v), false),
-                None => return Ok(Body::Paused),
+                Prompted::Answer(v) => (Some(v), false),
+                Prompted::Waiting => return Ok(Body::Paused),
+                Prompted::OutOfRounds(work) => return Ok(Body::RoundsOut { work }),
             },
             Action::Tool(ta) => match self.tool(ta, &locals).await? {
                 Some(v) => (Some(v), false),
@@ -1025,13 +1070,15 @@ impl StepRun {
         mock: Option<&MockReply>,
     ) -> Result<Turn, RunError> {
         if let Some(m) = mock {
-            if pp.rounds == 0 && !m.calls.is_empty() {
-                let parts = m
-                    .calls
+            let round = pp.rounds as usize;
+            if let Some(calls) = m.calls.get(round).filter(|c| !c.is_empty()) {
+                // Call ids count on across rounds.
+                let before: usize = m.calls[..round].iter().map(Vec::len).sum();
+                let parts = calls
                     .iter()
                     .enumerate()
                     .map(|(i, (name, arguments))| Part::ToolCall {
-                        id: format!("call_{i}"),
+                        id: format!("call_{}", before + i),
                         name: name.clone(),
                         arguments: arguments.clone(),
                     })
@@ -1087,9 +1134,11 @@ impl StepRun {
     }
 
     /// `prompt`: the model, with the tools it may call (each through its `confirm:`),
-    /// up to `max_tool_rounds` rounds. `None` while a confirmation waits; the
-    /// conversation is kept in `progress` so a resumed step does not repeat it.
-    async fn prompt(&self, pa: &PromptAction, locals: &IndexMap<String, Value>) -> Result<Option<Value>, RunError> {
+    /// up to `max_tool_rounds` rounds. `Waiting` while a confirmation waits; the
+    /// conversation is kept in `progress` so a resumed step does not repeat it. A model
+    /// that asks for calls past the limit fails the step, or with `on_max_tool_rounds:`
+    /// ends it with its work so far (those calls not made).
+    async fn prompt(&self, pa: &PromptAction, locals: &IndexMap<String, Value>) -> Result<Prompted, RunError> {
         let c = &self.sh.inner.compiled;
         let mock = self.mock()?;
         let saved = self.progress().prompt.clone();
@@ -1114,9 +1163,12 @@ impl StepRun {
         loop {
             if pp.calls.is_empty() {
                 match self.model_turn(pa, &pp, mock.as_ref()).await? {
-                    Turn::Final(v) => return Ok(Some(v)),
+                    Turn::Final(v) => return Ok(Prompted::Answer(v)),
                     Turn::Calls(msg) => {
                         pp.rounds += 1;
+                        if pp.rounds > pa.max_tool_rounds && self.step.on_max_tool_rounds.is_some() {
+                            return Ok(Prompted::OutOfRounds(tool_work(&self.job.input, &pp.messages)));
+                        }
                         if pp.rounds > pa.max_tool_rounds {
                             return Err(RunError::new(
                                 ErrorKind::Limit,
@@ -1153,7 +1205,7 @@ impl StepRun {
             }
             self.progress().prompt = Some(pp.clone());
             if waiting {
-                return Ok(None);
+                return Ok(Prompted::Waiting);
             }
             let parts = pp
                 .calls

@@ -143,7 +143,13 @@ For thread T at step S:
    - `prompt`: system (`PromptAction.system`), user message (rendered prompt), model
      (`models[model]` with retries, timeout per attempt and `fallback`), tools the
      model may call (each call goes through the tool's `confirm:` first), up to
-     `max_tool_rounds` rounds. The people tools (`ask.<p>`, `say.<p>`, bare `ask`/`say`)
+     `max_tool_rounds` rounds. A model that asks for calls in one more round fails the
+     step (`Limit`); with `on_max_tool_rounds:` those calls are not made and the step
+     ends as `Outcome::RoundsOut` with its work, `{ input, calls: [{ tool, with,
+     result }] }` built from the conversation, which becomes the thread's `$input`
+     (its `_meta` the step's input's); the thread takes the edge (its messages render
+     with that `$input`, keyed `.on_max_tool_rounds`, told as the target starts or as
+     the run completes). No result is saved and `on_error` does not apply. The people tools (`ask.<p>`, `say.<p>`, bare `ask`/`say`)
      are tools too: an ask call pauses the step under `<step>.ask.<n>` and its answer is
      the call's result; a say call tells the person (hook `tool`) and gives
      `delivered`. A call with bad input gives an error result. With `returns:` the
@@ -236,6 +242,7 @@ means another worker owns the run (`resume` reports `NotPaused`).
 | Limit | On exceeding | `stopped_by` |
 | --- | --- | --- |
 | `max_runs` of step S | S's `on_max` (the end by default: the run completes) | `max_runs:S` when it ends or fails the run |
+| `max_tool_rounds` of prompt step S | S's `on_max_tool_rounds` if written, else a `Limit` step error (`on_error`) | `max_tool_rounds:S` when its edge ends the run |
 | `max_steps` | `on_limit` (`fail` / `stop`) | `max_steps` |
 | step timeout | `on_error` | `timeout:S` when it fails the run |
 | `limits.timeout` (working time) | `on_limit` | `timeout` |

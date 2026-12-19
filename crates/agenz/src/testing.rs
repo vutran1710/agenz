@@ -30,6 +30,26 @@ pub struct MockCall {
     pub input: Value,
 }
 
+/// `mock.calls` of one prompt step: the calls of its first round, or one list per
+/// round.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum MockCalls {
+    Rounds(Vec<Vec<MockCall>>),
+    One(Vec<MockCall>),
+}
+
+impl MockCalls {
+    /// The calls of each round, as `(tool, input)`.
+    pub fn rounds(&self) -> Vec<Vec<(String, Value)>> {
+        let one = |c: &[MockCall]| c.iter().map(|c| (c.tool.clone(), c.input.clone())).collect();
+        match self {
+            MockCalls::Rounds(r) => r.iter().map(|c| one(c)).collect(),
+            MockCalls::One(c) => vec![one(c)],
+        }
+    }
+}
+
 /// `mock.confidence` of one model step (classify, any other ready-made step, a prompt):
 /// how sure the model is of its mocked answer. One value, or a list read one per run of
 /// the step (the last repeats), like `sequences`.
@@ -64,9 +84,10 @@ pub struct Mocks {
     /// model call in the step run (the last repeats). Unset: 1.
     #[serde(default)]
     pub confidence: IndexMap<String, Confidence>,
-    /// Prompt step -> tool calls the model makes before answering.
+    /// Prompt step -> tool calls the model makes before answering: one round, or a
+    /// list of rounds.
     #[serde(default)]
-    pub calls: IndexMap<String, Vec<MockCall>>,
+    pub calls: IndexMap<String, MockCalls>,
     #[serde(default)]
     pub tools: IndexMap<String, Value>,
     #[serde(default)]
@@ -140,11 +161,7 @@ impl StepMocks for StepMockTable {
             value: Ok(value),
             confidence: m.confidence.get(step).and_then(|c| c.at(run)).into_iter().collect(),
             delay: m.delay(step),
-            calls: m
-                .calls
-                .get(step)
-                .map(|c| c.iter().map(|c| (c.tool.clone(), c.input.clone())).collect())
-                .unwrap_or_default(),
+            calls: m.calls.get(step).map(MockCalls::rounds).unwrap_or_default(),
         })
     }
     fn strict(&self) -> bool {

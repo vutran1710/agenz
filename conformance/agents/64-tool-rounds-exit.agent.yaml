@@ -1,0 +1,19 @@
+# A prompt step's `on_max_tool_rounds:` is its way out when the model keeps calling
+# tools past `max_tool_rounds`: that round's calls are not made, the step ends without
+# a result, and the run goes to the target. The target receives the step's work so far
+# as `$input`: `{ input, calls: [{ tool, with, result }] }`; so does the edge's message.
+name: order-desk
+model: anthropic/claude-haiku-5-5
+tools:
+  find_order: {}
+steps:
+  answer:
+    prompt: "Answer from the order records: {{ $input }}"
+    tools: [find_order]
+    max_tool_rounds: 2
+    on_max_tool_rounds:
+      to: write
+      say: { user: "Looked up {{ $input.calls[0].with.id }} ({{ $input.calls[0].result.status }}) and {{ $input.calls[1].with.id }} for: {{ $input.input }}" }
+    next: end
+  write:
+    prompt: "Reply to the customer from what was found: {{ $input.calls }}"

@@ -1,0 +1,11 @@
+# expect: UnknownStep @ steps.answer.on_max_tool_rounds
+name: lost-exit
+model: anthropic/claude-haiku-5-5
+tools: { find_order: {} }
+steps:
+  answer:
+    prompt: "Answer: {{ $input }}"
+    tools: [find_order]
+    on_max_tool_rounds: wrtie
+  write:
+    prompt: "Reply: {{ $input }}"

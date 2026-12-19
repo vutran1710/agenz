@@ -141,6 +141,9 @@ fn graph_and_schema_print() {
 #[case::written("agents/59-", "s_poll -. \"after 2 runs (tells user)\" .-> s_give_up", true)]
 #[case::default_not_drawn("agents/56-", "after 5 runs", false)]
 #[case::written_end("agents/63-", "s_join -. \"after 1 run (tells customer)\" .-> end_((end))", true)]
+#[case::tool_rounds("agents/64-", "s_answer -. \"after 2 tool rounds (tells user)\" .-> s_write", true)]
+#[case::tool_rounds_end("agents/65-", "s_answer -. \"after 1 tool round\" .-> end_((end))", true)]
+#[case::tool_rounds_not_written("agents/66-", "tool round", false)]
 fn graph_draws_on_max(#[case] agent: &str, #[case] line: &str, #[case] drawn: bool) {
     let o = bin().arg("graph").arg(conf(agent)).output().unwrap();
     let g = text(&o).0;
@@ -448,6 +451,20 @@ fn explain(#[case] step: &str, #[case] code: i32, #[case] has: &[&str]) {
     }
     if step == "notes" {
         assert!(!all.contains("{length}"), "{all}");
+    }
+}
+
+/// A prompt step shows its tool-round limit and its way out there: failing, unless
+/// `on_max_tool_rounds:` is written (with that edge's messages).
+#[rstest]
+#[case::written("agents/64-", &["max_tool_rounds: 2", "on_max_tool_rounds: write", "on_max_tool_rounds → write, says to user:", "Looked up {{ $input.calls[0].with.id }}"])]
+#[case::not_written("agents/66-", &["max_tool_rounds: 1", "on_max_tool_rounds: (default) fail"])]
+fn explain_tool_rounds(#[case] agent: &str, #[case] has: &[&str]) {
+    let o = bin().arg("explain").arg(conf(agent)).arg("answer").output().unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{out}{err}");
+    for h in has {
+        assert!(out.contains(h), "missing `{h}` in:\n{out}");
     }
 }
 

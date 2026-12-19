@@ -1,0 +1,22 @@
+# Three rounds of calls against `max_tool_rounds: 2`: the third round's call is not
+# made; the run goes to `write` with the first two calls, telling the user first.
+agent: ../agents/64-tool-rounds-exit.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: where is A1?
+mock:
+  calls:
+    answer:
+      - [{ tool: find_order, input: { id: A1 } }]
+      - [{ tool: find_order, input: { id: A2 } }]
+      - [{ tool: find_order, input: { id: A3 } }]
+  tools:
+    find_order: { status: packed }
+  steps:
+    answer: never reached
+    write: Order A1 is packed.
+expect:
+  status: completed
+  runs: { answer: 1, write: 1 }
+  output: Order A1 is packed.
+  stopped_by: null
+  said: [{ to: user, hook: edge, message: "Looked up A1 (packed) and A2 for: where is A1?" }]

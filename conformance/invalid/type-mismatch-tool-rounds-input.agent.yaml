@@ -1,0 +1,17 @@
+# expect: TypeMismatch @ steps.write.prompt
+# An `on_max_tool_rounds:` target receives `{ input, calls }`: other fields are errors.
+name: order-desk-typo
+model: anthropic/claude-haiku-5-5
+tools:
+  find_order: {}
+steps:
+  answer:
+    prompt: "Answer from the order records: {{ $input }}"
+    tools: [find_order]
+    max_tool_rounds: 2
+    on_max_tool_rounds:
+      to: write
+      say: { user: "Looked up {{ $input.calls[0].with.id }} ({{ $input.calls[0].result.status }}) and {{ $input.calls[1].with.id }} for: {{ $input.input }}" }
+    next: end
+  write:
+    prompt: "Reply to the customer from what was found: {{ $input.reads }}"

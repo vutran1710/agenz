@@ -1,0 +1,11 @@
+# Without `on_max_tool_rounds:` a model that keeps calling tools fails the step with a
+# `limit` error at `max_tool_rounds`.
+name: order-desk-limit
+model: anthropic/claude-haiku-5-5
+tools:
+  find_order: {}
+steps:
+  answer:
+    prompt: "Answer from the order records: {{ $input }}"
+    tools: [find_order]
+    max_tool_rounds: 1

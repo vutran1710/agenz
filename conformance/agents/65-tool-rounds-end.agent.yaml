@@ -1,0 +1,12 @@
+# `on_max_tool_rounds: end`: the run completes at the limit, `stopped_by`
+# `max_tool_rounds:<step>`.
+name: order-desk-end
+model: anthropic/claude-haiku-5-5
+tools:
+  find_order: {}
+steps:
+  answer:
+    prompt: "Answer from the order records: {{ $input }}"
+    tools: [find_order]
+    max_tool_rounds: 1
+    on_max_tool_rounds: end

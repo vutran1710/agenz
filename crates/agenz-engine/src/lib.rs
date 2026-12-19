@@ -70,9 +70,9 @@ pub struct MockReply {
     pub confidence: Vec<f64>,
     /// Simulated latency, counted toward the step timeout.
     pub delay: Option<Duration>,
-    /// Tool calls the mocked model makes in its first round, before answering
+    /// Tool calls the mocked model makes before answering, one list per round
     /// (`(tool, input)`); they go through `confirm:` and the host like real ones.
-    pub calls: Vec<(String, Value)>,
+    pub calls: Vec<Vec<(String, Value)>>,
 }
 
 impl MockReply {
@@ -211,6 +211,9 @@ impl Inner {
                 todo.push(s.clone());
             }
             if let Some(s) = step.on_max_step() {
+                todo.push(s.clone());
+            }
+            if let Some(s) = step.on_max_tool_rounds_step() {
                 todo.push(s.clone());
             }
         }

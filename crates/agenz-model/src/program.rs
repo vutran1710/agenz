@@ -167,6 +167,14 @@ pub struct Step {
     /// `on_max: { to: …, say: … }`: told as the run takes that edge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_max_say: Vec<SayHook>,
+    /// A prompt step's `on_max_tool_rounds:`: where the run goes when the model asks
+    /// for tool calls past `max_tool_rounds` (a step, or `end`), the target receiving
+    /// the step's work so far. `None`: not written, the step fails at the limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_max_tool_rounds: Option<Target>,
+    /// `on_max_tool_rounds: { to: …, say: … }`: told as the run takes that edge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_max_tool_rounds_say: Vec<SayHook>,
     /// State fields this step reads anywhere (action, `with`, prompts, `match`,
     /// `check`), for waiting on parallel branches. Computed by the loader.
     pub reads: Vec<String>,
@@ -188,6 +196,14 @@ impl Step {
     /// The step `on_max` goes to; `None` for the end of the run (written or not).
     pub fn on_max_step(&self) -> Option<&StepId> {
         match &self.on_max {
+            Some(Target::Step { step }) => Some(step),
+            _ => None,
+        }
+    }
+
+    /// The step `on_max_tool_rounds` goes to; `None` for the end, or not written.
+    pub fn on_max_tool_rounds_step(&self) -> Option<&StepId> {
+        match &self.on_max_tool_rounds {
             Some(Target::Step { step }) => Some(step),
             _ => None,
         }

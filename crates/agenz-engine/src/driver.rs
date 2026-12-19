@@ -613,6 +613,10 @@ impl Driver {
                 self.sh.emitter.emit(ended);
                 self.step_failed(id, step, error, stopped_by, case, o.progress)?;
             }
+            Outcome::RoundsOut { work } => {
+                self.sh.emitter.emit(ended);
+                self.take_rounds_out(id, step, work, &o.progress)?;
+            }
             Outcome::Cancelled => {
                 self.sh.emitter.emit(ended);
                 if self.sh.cancel.is_cancelled() {
@@ -813,6 +817,44 @@ impl Driver {
                 return self.fail_thread(id, e, Some(format!("max_runs:{}", step.id)));
             }
             at = next;
+        }
+    }
+
+    /// A prompt step's model asked for tool calls past `max_tool_rounds`: take its
+    /// `on_max_tool_rounds` edge. The step has no result; its target receives `work`
+    /// (so does the edge's message), with the confidence of what the step received.
+    /// To the end, the run completes (`stopped_by` `max_tool_rounds:<step>`).
+    fn take_rounds_out(&mut self, id: u32, step: &Step, work: Value, prog: &Progress) -> Flow {
+        let limit = format!("max_tool_rounds:{}", step.id);
+        {
+            let t = self.thread_mut(id);
+            t.progress = None;
+            t.input = Some(work);
+        }
+        let carry = match self.edge_says(id, step, &step.on_max_tool_rounds_say, prog, "on_max_tool_rounds") {
+            Ok(c) => c,
+            Err(e) => return self.fail_thread(id, e.in_step(&step.id), Some(limit)),
+        };
+        match step.on_max_tool_rounds_step() {
+            Some(to) => {
+                let t = self.thread_mut(id);
+                t.at = Some(to.clone());
+                t.status = ThreadStatus::Running;
+                t.carry = carry;
+                Ok(())
+            }
+            None if id == MAIN_THREAD => {
+                self.cp.ended_by = Some(limit);
+                let t = self.thread_mut(id);
+                t.at = None;
+                t.status = ThreadStatus::Running;
+                t.carry = carry;
+                Ok(())
+            }
+            None => {
+                let e = RunError::new(ErrorKind::Internal, "a parallel branch cannot end the run").in_step(&step.id);
+                self.fail_thread(id, e, Some(limit))
+            }
         }
     }
 
@@ -1106,7 +1148,8 @@ impl Driver {
         result
     }
 
-    /// Tell the messages the main thread still carries: an `on_max` edge to the end.
+    /// Tell the messages the main thread still carries: an `on_max` or
+    /// `on_max_tool_rounds` edge to the end.
     async fn tell_carried(&mut self) -> Result<(), RunError> {
         let carry = match self.cp.threads.iter_mut().find(|t| t.id == MAIN_THREAD) {
             Some(t) => std::mem::take(&mut t.carry),

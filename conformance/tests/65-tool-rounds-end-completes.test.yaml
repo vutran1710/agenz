@@ -1,0 +1,17 @@
+# Two rounds against `max_tool_rounds: 1` and `on_max_tool_rounds: end`: the run
+# completes there.
+agent: ../agents/65-tool-rounds-end.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: where is A1?
+mock:
+  calls:
+    answer:
+      - [{ tool: find_order, input: { id: A1 } }]
+      - [{ tool: find_order, input: { id: A2 } }]
+  tools:
+    find_order: { status: packed }
+  steps:
+    answer: never reached
+expect:
+  status: completed
+  stopped_by: max_tool_rounds:answer

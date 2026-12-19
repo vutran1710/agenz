@@ -64,7 +64,7 @@ const COMMON: &[&str] = &[
     "max_runs",
     "on_max",
 ];
-const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "returns"];
+const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "on_max_tool_rounds", "returns"];
 /// The `classify:` action, replaced by `type: classify` in 0.2.0.
 const REMOVED_CLASSIFY: &str = "the `classify:` action was replaced by `type: classify` in 0.2.0: categories are \
      names only (descriptions and `unsure:` are gone), and it reads `from:` (default `$input`)";
@@ -1566,39 +1566,14 @@ impl<'a, 's> Pass2<'a, 's> {
                 None
             }
         });
-        let mut on_max_say = vec![];
-        let on_max = match n.get("on_max") {
-            None => None,
-            Some(v) => {
-                let mpath = join(path, "on_max");
-                let is_map = matches!(v.kind, NodeKind::Map(_));
-                if is_map {
-                    crate::util::known_keys(v, &mpath, &["to", "say"], self.d);
-                }
-                let (to, tpath) = if is_map { (v.get("to"), join(&mpath, "to")) } else { (Some(v), mpath.clone()) };
-                let target = match to.and_then(|t| t.as_str().map(|s| (s, t))) {
-                    Some(("end", _)) => Some(Target::End),
-                    Some((step, t)) => self.step_ref(step, t, &tpath).map(|step| Target::Step { step }),
-                    None => {
-                        self.d.at(
-                            DiagCode::Parse,
-                            &mpath,
-                            v,
-                            "`on_max` is `end`, a step name, or `{ to: step or end, say: … }`",
-                        );
-                        None
-                    }
-                };
-                if let Some(sv) = v.get("say").filter(|_| is_map) {
-                    // Taken instead of running the step: its message sees what the step
-                    // would have received, and the state before it.
-                    match self.says(sv, &join(&mpath, "say"), id, false) {
-                        Some(h) => on_max_say = h,
-                        None => ok = false,
-                    }
-                }
-                target
-            }
+        let (on_max, on_max_say) = self.limit_edge(n, "on_max", path, id, None, &mut ok);
+        // A prompt step's way out at its tool-round limit: its target, and the edge's
+        // message, receive the step's work so far.
+        let (on_max_tool_rounds, on_max_tool_rounds_say) = if matches!(shape.act, Act::Prompt | Act::PromptFromFile) {
+            let work = Ty::tool_work(self.env.input.clone());
+            self.limit_edge(n, "on_max_tool_rounds", path, id, Some(work), &mut ok)
+        } else {
+            (None, vec![])
         };
         let timeout = if shape.act == Act::Ask {
             None
@@ -1637,6 +1612,8 @@ impl<'a, 's> Pass2<'a, 's> {
             max_runs,
             on_max,
             on_max_say,
+            on_max_tool_rounds,
+            on_max_tool_rounds_say,
             reads,
             result_ty,
             span: s.span,
@@ -1948,6 +1925,48 @@ impl<'a, 's> Pass2<'a, 's> {
         }
         self.in_match = saved;
         ok.then_some(out)
+    }
+
+    /// A limit's way out, `key` (`on_max`, `on_max_tool_rounds`): `end`, a step, or
+    /// `{ to: …, say: … }`. Its message sees the state before the step, and as `$input`
+    /// what the step received, or `input` when given.
+    fn limit_edge(
+        &mut self,
+        n: &Node,
+        key: &str,
+        path: &str,
+        id: &str,
+        input: Option<Ty>,
+        ok: &mut bool,
+    ) -> (Option<Target>, Vec<SayHook>) {
+        let Some(v) = n.get(key) else { return (None, vec![]) };
+        let mpath = join(path, key);
+        let is_map = matches!(v.kind, NodeKind::Map(_));
+        if is_map {
+            crate::util::known_keys(v, &mpath, &["to", "say"], self.d);
+        }
+        let (to, tpath) = if is_map { (v.get("to"), join(&mpath, "to")) } else { (Some(v), mpath.clone()) };
+        let target = match to.and_then(|t| t.as_str().map(|s| (s, t))) {
+            Some(("end", _)) => Some(Target::End),
+            Some((step, t)) => self.step_ref(step, t, &tpath).map(|step| Target::Step { step }),
+            None => {
+                let msg = format!("`{key}` is `end`, a step name, or `{{ to: step or end, say: … }}`");
+                self.d.at(DiagCode::Parse, &mpath, v, msg);
+                None
+            }
+        };
+        let mut says = vec![];
+        if let Some(sv) = v.get("say").filter(|_| is_map) {
+            let saved = input.map(|t| std::mem::replace(&mut self.env.input, t));
+            match self.says(sv, &join(&mpath, "say"), id, false) {
+                Some(h) => says = h,
+                None => *ok = false,
+            }
+            if let Some(t) = saved {
+                self.env.input = t;
+            }
+        }
+        (target, says)
     }
 
     /// A target: a step, `end`, or a parallel list.

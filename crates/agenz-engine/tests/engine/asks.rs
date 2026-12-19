@@ -191,7 +191,7 @@ async fn confirm(#[case] by_model: bool, #[case] answer: &str, #[case] output: V
     let agent = Agent::new(vec![step]).tool(tool);
     let mocks = Mocks::new().on(
         "reply",
-        MockReply { calls: vec![("pay".into(), json!({"amount": 5}))], ..MockReply::value(json!("done")) },
+        MockReply { calls: vec![vec![("pay".into(), json!({"amount": 5}))]], ..MockReply::value(json!("done")) },
     );
     let h = H::new(agent, host(), mocks);
     let r = h.run("").await;

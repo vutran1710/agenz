@@ -21,8 +21,8 @@ enum Edge {
     /// A case of `next:`.
     Case,
     OnError,
-    /// `on_max:` written on the step (its default, the end, is not an edge here: a loop
-    /// that only ends there gets `NoExit`).
+    /// `on_max:` or `on_max_tool_rounds:` written on the step (`on_max`'s default, the
+    /// end, is not an edge here: a loop that only ends there gets `NoExit`).
     OnMax,
 }
 
@@ -159,14 +159,17 @@ fn build(steps: &IndexMap<StepId, Step>) -> (Graph, Vec<Fork>) {
         {
             out.push((j, Edge::OnError));
         }
-        match &s.on_max {
-            Some(agenz_model::Target::Step { step }) => {
-                if let Some(&j) = index.get(step) {
-                    out.push((j, Edge::OnMax));
+        // `on_max:` and `on_max_tool_rounds:` as written.
+        for t in [&s.on_max, &s.on_max_tool_rounds] {
+            match t {
+                Some(agenz_model::Target::Step { step }) => {
+                    if let Some(&j) = index.get(step) {
+                        out.push((j, Edge::OnMax));
+                    }
                 }
+                Some(agenz_model::Target::End) => out.push((n, Edge::OnMax)),
+                _ => {}
             }
-            Some(agenz_model::Target::End) => out.push((n, Edge::OnMax)),
-            _ => {}
         }
     }
     (Graph { n, succ }, forks)

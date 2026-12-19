@@ -1,0 +1,16 @@
+# Two rounds against `max_tool_rounds: 1`, no `on_max_tool_rounds`: the step fails.
+agent: ../agents/66-tool-rounds-limit.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: where is A1?
+mock:
+  calls:
+    answer:
+      - [{ tool: find_order, input: { id: A1 } }]
+      - [{ tool: find_order, input: { id: A2 } }]
+  tools:
+    find_order: { status: packed }
+  steps:
+    answer: never reached
+expect:
+  status: failed
+  error: { kind: limit, step: answer }

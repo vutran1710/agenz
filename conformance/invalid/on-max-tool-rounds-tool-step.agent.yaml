@@ -1,0 +1,9 @@
+# expect: Parse @ steps.lookup.on_max_tool_rounds
+# `on_max_tool_rounds` belongs to prompt steps, which have tool rounds.
+name: no-rounds
+model: anthropic/claude-haiku-5-5
+tools: { find_order: {} }
+steps:
+  lookup:
+    tool: find_order
+    on_max_tool_rounds: end

@@ -459,6 +459,16 @@ impl Ty {
     pub fn record(fields: impl IntoIterator<Item = (String, Ty)>) -> Ty {
         Ty::Record(Arc::new(RecordTy { fields: fields.into_iter().collect() }))
     }
+    /// What an `on_max_tool_rounds:` target receives from a prompt step that received
+    /// `input`: `{ input, calls: [{ tool, with, result }] }`, the step's work so far.
+    pub fn tool_work(input: Ty) -> Ty {
+        let call = Ty::record([
+            ("tool".to_string(), Ty::String),
+            ("with".to_string(), Ty::Json),
+            ("result".to_string(), Ty::Json),
+        ]);
+        Ty::record([("input".to_string(), input), ("calls".to_string(), Ty::list(call))])
+    }
     pub fn is_numeric(&self) -> bool {
         matches!(self, Ty::Int | Ty::Number)
     }

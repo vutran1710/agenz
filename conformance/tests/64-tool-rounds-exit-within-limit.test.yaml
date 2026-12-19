@@ -1,0 +1,18 @@
+# Two rounds of calls, then an answer: within `max_tool_rounds: 2`, so no exit.
+agent: ../agents/64-tool-rounds-exit.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: where is A1?
+mock:
+  calls:
+    answer:
+      - [{ tool: find_order, input: { id: A1 } }]
+      - [{ tool: find_order, input: { id: A2 } }]
+  tools:
+    find_order: { status: packed }
+  steps:
+    answer: A1 is packed.
+    write: not used
+expect:
+  status: completed
+  output: A1 is packed.
+  not_ran: [write]

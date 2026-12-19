@@ -3,6 +3,19 @@
 All notable changes to Agenz. Versions follow [Semantic Versioning](https://semver.org);
 the Python package, the npm packages and the Rust crates share one version.
 
+## 0.5.1
+
+- **A way out at a prompt step's tool-round limit: `on_max_tool_rounds`.** A model
+  that kept calling tools past `max_tool_rounds` failed the step, and its `on_error`
+  target never saw what the model had read. A prompt step may now write
+  `on_max_tool_rounds: <step>` (or `end`, or `{ to: …, say: { … } }`): the extra calls
+  are not made, the step ends without a result, and the target receives the work so far
+  as `$input`: `{ input, calls: [{ tool, with, result }] }`. Ending at `end`, the run
+  completes with `meta.stopped_by: max_tool_rounds:<step>`. Without it, nothing changes.
+  `agenz graph` draws the edge and `agenz explain` shows it.
+- **Tests:** `mock.calls.<step>` may be a list of rounds, so a test can drive a model
+  past its tool-round limit.
+
 ## 0.5.0
 
 Every value now has `_meta` beside it, with `confidence`, so a step can tell how sure the

@@ -23,7 +23,8 @@ mock:
   confidence:                            # classify step -> confidence of the mocked category (default 1.0):
     topic: [0.4, 0.9]                    # one value, or one per run of the step (the last repeats)
   calls:                                 # prompt step -> tool calls the model makes before answering
-    reply: [{ tool: lookup_invoice, input: { customer_id: c1 } }]
+    reply: [{ tool: lookup_invoice, input: { customer_id: c1 } }]   # one round, or a list of rounds:
+    answer: [[{ tool: find_order, input: { id: A1 } }], [{ tool: find_order, input: { id: A2 } }]]
   tools:                                 # tool -> result (every call)
     lookup_invoice: { id: inv_1, amount: 40, status: paid }
   tool_sequences:                        # tool -> results for successive calls (last repeats)
@@ -44,7 +45,7 @@ expect:
   not_ran: [full_refund]
   runs: { reply: 3 }                     # runs per step
   steps: 7                               # all step runs (meta.steps)
-  stopped_by: null                       # exact: max_steps, max_runs:<step>, timeout:<step>, timeout, wait_timeout, cancelled
+  stopped_by: null                       # exact: max_steps, max_runs:<step>, max_tool_rounds:<step>, timeout:<step>, timeout, wait_timeout, cancelled
   output: { reply: { contains: "sorry" } }
   partial: { any: true }
   state: { tags: [refund] }              # the fields listed
@@ -73,8 +74,10 @@ then:                                    # optional resume phases, in order
   read one per run, like `sequences`. In a mocked test a person's answer to an extract
   question is the field's value as given, and `language:` is skipped (questions stay in
   English). Extract ask keys: `<step>.<field>`, then `<step>.<field>.2`.
-* `calls` makes the mocked model ask for those tool calls in its first round; the
-  calls go through the tool's `confirm:` and its mock; then `steps` is the final answer.
+* `calls` makes the mocked model ask for those tool calls in its first round, or, as a
+  list of lists, one list per round; the calls go through the tool's `confirm:` and
+  their mocks; then `steps` is the final answer. More rounds than `max_tool_rounds`
+  test the step's limit (and its `on_max_tool_rounds:`).
   A call may name a people tool (`{ tool: ask_customer, input: { question, choices } }`,
   `say_customer`): an ask call is answered from `mock.people` by `<step>.ask.<n>`.
 * A mocked answer that does not fit `returns:` (or a classify category) fails the step

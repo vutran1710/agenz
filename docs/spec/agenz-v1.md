@@ -171,7 +171,7 @@ steps:
 A step has at most one action:
 
 | Key | Does | Fields |
-| `prompt` | Calls the model with this instruction | `system`, `model`, `tools`, `max_tool_rounds`, `returns` |
+| `prompt` | Calls the model with this instruction | `system`, `model`, `tools`, `max_tool_rounds`, `on_max_tool_rounds`, `returns` |
 | none | Calls the model with the step's text from `prompts:` | as `prompt` |
 | `tool` | Calls a declared tool | `with` |
 | `ask` | Asks declared people, each their question | `choices`, `pick`, `allow_other`, `timeout`, `default` |
@@ -188,6 +188,7 @@ Steps form a pipeline: each step receives one value, `$input`, and passes one va
 - An `ask` step passes on the answer. An own-words answer is passed on as the text, while `$<step>` keeps `{other: …}`.
 - Every other step passes on its result.
 - A step skipped by `on_error: skip` passes on what it received; an `on_error:` target receives what the failing step received.
+- An `on_max_tool_rounds:` target receives the prompt step's work so far: `{ input, calls: [{ tool, with, result }] }` (Prompt steps).
 - Each branch of `next: [a, b]` receives what the fork passed on. A join receives nothing, and so do the steps after it that pass their input on. Reading `$input` in any of them is a load error (`JoinInput`): read the branches by name.
 - Defaults read it: a ready-made step works on `$input` unless `from:` says otherwise, and a `tool` step without `with:` sends `$input` when the tool's input has a required field (otherwise `{}`).
 - `$input` is typed where it can be: after `extract` it is the record, so `$input.order_id` is checked at load. Where incoming types differ, it is untyped.
@@ -227,6 +228,18 @@ review:
   returns: Review                 # a type name; default text
 ```
 - `tools:` may also list `ask.customer` (or `ask`, the model naming who) and `say.customer` (or `say`): see The ask and say tools.
+- The model calls tools for up to `max_tool_rounds` rounds (8 by default). Asking for calls in one more round fails the step (`limit`), unless the step has `on_max_tool_rounds:`, its way out there: `end`, a step, or `{ to: …, say: { … } }`. Those calls are not made, and the step ends without a result (nothing saved; `on_error` does not apply). The target receives the work so far, every call of the finished rounds in order with the result the model saw, and so does the edge's message:
+```yaml
+answer:
+  prompt: "Answer from the order records: {{ $input }}"
+  tools: [find_order, reply]
+  max_tool_rounds: 6
+  on_max_tool_rounds: write       # $input: { input, calls: [{ tool, with, result }] }
+write:
+  prompt: "Reply to the customer from what was found: {{ $input.calls }}"
+  tools: [reply]
+```
+- Ending at `on_max_tool_rounds: end`, the run completes with the last result and `meta.stopped_by` is `max_tool_rounds:<step>`. In a parallel branch, `end` is `UnjoinedBranches`, as for `on_max`.
 - With `returns:`, the engine checks the final answer against the type. An answer that doesn't fit goes back to the model with what is wrong, twice at most; then the step fails (`InvalidOutput`). The same holds for `classify`, `extract` and `guard`. There is no setting for it, and mocked answers are never sent back.
 - Tool results are untyped and saved as returned. Data is checked where it is used: by a tool's `input`, by `check:` or by `returns:`. Reading a missing path is a step error.
 - `validate` warns when the ends of the graph give results of different shapes, and when a run can end right after a tool with `confirm:`.
@@ -349,7 +362,7 @@ review:
     "no, yes": reply            # three replies at most
     "no, no": send
 ```
-`agenz graph` (and `agent.graph()`) draws the file as a Mermaid flowchart: default edges, cases, parallel groups, joins, a step's written `max_runs`/`on_max`, and whom each step and edge tells.
+`agenz graph` (and `agent.graph()`) draws the file as a Mermaid flowchart: default edges, cases, parallel groups, joins, a step's written `max_runs`/`on_max` and `on_max_tool_rounds`, and whom each step and edge tells.
 ## Asking people
 People are declared like tools: a top-level `ask:` block names each person or group and how to reach them. Steps may ask or tell only someone listed there.
 ### Declaring who can be asked
@@ -443,12 +456,12 @@ refund:
 ```
 - Each person maps to a message template, or `{ message, metadata }` with any value as metadata. Unknown people fail with `UnknownPerson`.
 - Order: `say_before:` once the step has its input (before an `ask:` question goes out); the action; `say:`, which can read the step's result; the edge's `say:`; the next step. People go in the order written.
-- An `on_error:` edge's messages go as its target starts and see the state before the failed step; reading what that step would have saved is a load error. An `on_max:` edge's messages go the same way (as the run completes, for `end`), and see what the limited step would have received; one that cannot be told fails the run.
+- An `on_error:` edge's messages go as its target starts and see the state before the failed step; reading what that step would have saved is a load error. An `on_max:` edge's messages go the same way (as the run completes, for `end`), and see what the limited step would have received; one that cannot be told fails the run. An `on_max_tool_rounds:` edge's messages go the same way and see the work its target receives.
 - A failed action sends no `say:`. With `on_error: skip` neither, but the case then taken still tells.
 - An after-message that is not delivered (the channel fails, or the step times out while telling) keeps the action's result; then `on_error` decides: `fail` fails the run, `skip` goes on without it, a step goes there with its edge's `say:`. `return:` steps too. If an `on_error:` edge's own message can't render, the run fails with the step's error, noting it.
 - The old `say: x` with `message:` is a load error that shows the hook form.
 - Delivery goes to the person's channel, then a `said` event follows. `http` POSTs `{ "type": "say", "key", "run_id", "step", "to", "message", "metadata", "hook" }` with the channel's extras and retries (`Idempotency-Key: <run_id>/<key>`); a non-2xx fails the step. A plugin's `say` errors fail it too. The action is never undone, and an undelivered message emits no `said`. For `pause`, `{}`, `cli` and `user`, the event is the delivery.
-- `hook` is `before`, `after`, `edge` or `tool`. `key` is `<step>#<n>.<hook>.<person>`, with `.<branch>` before the hook in a branch; `.tool.<k>` (a say tool) or `.on_error` or `.on_max` (an `on_error:` or `on_max:` edge, hook `edge`) replaces `.<hook>`. It is the same on every retry and new for each pass of a cycle.
+- `hook` is `before`, `after`, `edge` or `tool`. `key` is `<step>#<n>.<hook>.<person>`, with `.<branch>` before the hook in a branch; `.tool.<k>` (a say tool) or `.on_error`, `.on_max` or `.on_max_tool_rounds` (that edge, hook `edge`) replaces `.<hook>`. It is the same on every retry and new for each pass of a cycle.
 - Mocked runs reach no channel but still emit `said`; tests can expect it with `said:`.
 ## Limits and timeouts
 Every run, step and model call has a time limit, and every run a step limit. All have defaults.
@@ -472,7 +485,7 @@ limits:
 
 - A step timeout is a step error, handled by `on_error`. A run limit follows `on_limit`: `fail` (status `failed`), or `stop` (status `stopped`, the current result as `partial`).
 - On any timeout, work in progress is cancelled. App callbacks get a cancellation signal; one still running 5 seconds later is abandoned and its result ignored.
-- `result.meta.stopped_by` is `max_steps`, `timeout:<id>`, `timeout`, `wait_timeout`, `cancelled` or empty; a run that completed at a step's run limit has `max_runs:<step>`.
+- `result.meta.stopped_by` is `max_steps`, `timeout:<id>`, `timeout`, `wait_timeout`, `cancelled` or empty; a run that completed at a step's run limit has `max_runs:<step>`, and at a prompt step's tool-round limit `max_tool_rounds:<step>`.
 - Durations: `500ms`, `30s`, `5m`, `2h`, `7d`.
 ## Models and gateways
 Most agents need one line, `model: anthropic/claude-haiku-5-5` (through OpenRouter with `OPENROUTER_API_KEY`). Switching providers is a YAML change.

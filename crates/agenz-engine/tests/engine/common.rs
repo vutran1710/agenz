@@ -768,6 +768,8 @@ impl Agent {
                     max_runs: None,
                     on_max: None,
                     on_max_say: vec![],
+                    on_max_tool_rounds: None,
+                    on_max_tool_rounds_say: vec![],
                     reads,
                     result_ty: s.result_ty(&self),
                     span: Default::default(),
