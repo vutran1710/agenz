@@ -100,8 +100,14 @@ export function refundDesk(yaml: string, key: string): Promise<Agent> {
   return desks.get(id)!;
 }
 
-// Large text, tight spacing: the graph is scaled down to fit the column.
-initialize({ themeVariables: { fontSize: "20px" }, flowchart: { nodeSpacing: 14, rankSpacing: 24, padding: 4, diagramPadding: 4 } });
+// Mermaid's neo look on its dark theme, curved edges; large text and tight spacing, as
+// the graph is scaled down to fit the column.
+initialize({
+  theme: "neo-dark",
+  look: "neo",
+  themeVariables: { fontSize: "20px" },
+  flowchart: { curve: "basis", nodeSpacing: 14, rankSpacing: 24, padding: 4, diagramPadding: 4 },
+});
 
 /**
  * `agent.graph()` (the Mermaid flowchart `agenz graph` prints), made compact for the

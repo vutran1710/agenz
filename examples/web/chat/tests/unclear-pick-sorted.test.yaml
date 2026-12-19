@@ -1,0 +1,30 @@
+# Unsure ("delivery issue"): `clarify`'s model asks the customer what went wrong, with
+# choices, and the customer taps one. Its one-sentence summary goes back to `topic`,
+# which sorts it; the bill leader sees the problem in their question.
+agent: ../refund-desk.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { order_id: A-1 }
+input: delivery issue
+mock:
+  sequences:
+    topic: [never_arrived, never_arrived]
+  confidence: { topic: [0.3, 0.95] }
+  calls:
+    clarify:
+      - { tool: ask_customer, input: { question: What went wrong with this order?, choices: [charged twice, never arrived, damaged] } }
+  steps:
+    clarify: The customer's parcel never arrived.
+  tools:
+    lookup_order: { order_id: A-1, amount: 42, status: delivered }
+expect:
+  status: paused
+  pending:
+    - { key: clarify.ask.1, to: customer, question: What went wrong with this order? }
+then:
+  - people:
+      clarify.ask.1: never arrived
+    expect:
+      status: paused
+      runs: { topic: 2, clarify: 1 }
+      pending:
+        - { key: approval, to: bill_leader, question: { contains: "Problem: never arrived." } }

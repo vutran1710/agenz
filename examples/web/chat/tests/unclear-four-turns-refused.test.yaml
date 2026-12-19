@@ -1,0 +1,30 @@
+# Still unclear after four questions: `clarify` routes on `$run.runs.clarify` to the
+# end, telling the customer what the desk handles. Each round pauses for a fresh answer.
+agent: ../refund-desk.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+context: { order_id: A-1 }
+input: delivery issue
+mock:
+  steps:
+    topic: never_arrived
+    clarify: Not clear.
+  confidence: { topic: 0.3 }
+  calls:
+    clarify:
+      - { tool: ask_customer, input: { question: What went wrong? } }
+expect:
+  status: paused
+  pending: [clarify.ask.1]
+then:
+  - people: { clarify.ask.1: not sure }
+    expect: { status: paused, runs: { topic: 2, clarify: 2 }, pending: [clarify.ask.1] }
+  - people: { clarify.ask.1: still not sure }
+    expect: { status: paused, runs: { topic: 3, clarify: 3 }, pending: [clarify.ask.1] }
+  - people: { clarify.ask.1: hmm }
+    expect: { status: paused, runs: { topic: 4, clarify: 4 }, pending: [clarify.ask.1] }
+  - people: { clarify.ask.1: no idea }
+    expect:
+      status: completed
+      runs: { topic: 4, clarify: 4 }
+      not_ran: [order, approval]
+      said: [{ to: customer, hook: edge, message: { contains: I can only help with refunds } }]

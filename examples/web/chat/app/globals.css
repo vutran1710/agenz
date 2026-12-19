@@ -43,24 +43,20 @@
   --font-mono: var(--mono), monospace;
 }
 
-/* The graph: Mermaid's SVG of `agent.graph()`, on black. Not reached: grey; done: white;
-   running: blue, pulsing; waiting for a person: blue, pulsing slower. Edges taken turn
-   white; the one being taken runs blue. */
+/* The graph: Mermaid's SVG of `agent.graph()` (neo-dark, neo look), on black. Not reached:
+   Mermaid's own gradient outline; done: white; running: blue and glowing; waiting for a
+   person: the same, slower. Lines not taken are dim; taken ones turn white, the one being
+   taken runs blue. */
 .flow { --blue: #4d8dff; }
-.flow svg {
-  display: block; margin: 0 auto; max-height: 48vh;
-  --mermaid-background: transparent; --mermaid-mainBkg: #1d1d1d; --mermaid-nodeBorder: #4a4a4a;
-  --mermaid-nodeTextColor: #9a9a9a; --mermaid-lineColor: #3a3a3a; --mermaid-edgeLabelBackground: var(--color-neutral);
-  --mermaid-flowchartEdgeLabelColor: #8a8a8a; --mermaid-dropShadow: none;
-}
-.flow .node > :first-child { transition: stroke 0.35s, fill 0.35s; }
-.flow .node text { transition: fill 0.35s; }
-.flow .node.done > :first-child { stroke: #fff; }
+.flow svg { display: block; margin: 0 auto; max-height: 48vh; --mermaid-lineColor: #555; }
+.flow .node > :not(text), .flow .node text { transition: stroke 0.35s, fill 0.35s; }
+.flow .node.done > :not(text) { stroke: #fff; }
 .flow .node.done text { fill: #fff; }
-.flow .node:is(.active, .waiting) > :first-child { stroke: var(--blue); fill: #13233f; stroke-width: 2.5px; animation: glow 1.2s ease-in-out infinite; }
+.flow .node:is(.active, .waiting) > :not(text) { stroke: var(--blue); stroke-width: 3px; }
+.flow .node:is(.active, .waiting) > :first-child { fill: #13233f; animation: glow 1.2s ease-in-out infinite; }
 .flow .node:is(.active, .waiting) text { fill: #fff; }
 .flow .node.waiting > :first-child { animation-duration: 2.2s; }
-.flow .node.failed > :first-child { stroke: var(--color-primary); }
+.flow .node.failed > :not(text) { stroke: var(--color-primary); }
 .flow .edge path { transition: stroke 0.35s, fill 0.35s; }
 .flow .edge.taken path:not(.marker) { stroke: #fff; }
 .flow .edge.taken path.marker { fill: #fff; }
