@@ -537,7 +537,7 @@
               "description": "The result's `_meta`: `confidence` combines the step's own rating with what it read (`min` by default, `max`, `avg`, a number or an expression); other keys are added fields.",
               "properties": {
                 "confidence": {
-                  "oneOf": [
+                  "anyOf": [
                     { "enum": ["min", "max", "avg"] },
                     { "type": "number", "minimum": 0, "maximum": 1 },
                     { "type": "string" }
