@@ -320,7 +320,7 @@ ask:
   lead: pause
 steps:
   tell:
-    say: { oncall: "{{ $input }} is down." }
+    say: { oncall: { message: "{{ $input }} is down.", metadata: { severity: 1 } } }
   note:
     say: { lead: "Paged oncall about {{ $input }}." }
 """
@@ -351,12 +351,12 @@ async def test_a_plugin_says_it(write, form: str, mode: str) -> None:
     told: list[tuple[str, agenz.SayRequest]] = []
     a = _say_agent(write, form, variant(mode, lambda person, request: told.append((person.name, request))))
     events = await a.stream("billing").collect()
-    assert [(e["to"], e["message"]) for e in events if e["type"] == "said"] == [
-        ("oncall", "billing is down."),
-        ("lead", "Paged oncall about billing."),
+    assert [(e["to"], e["message"], e["hook"], e.get("metadata")) for e in events if e["type"] == "said"] == [
+        ("oncall", "billing is down.", "after", {"severity": 1}),
+        ("lead", "Paged oncall about billing.", "after", None),
     ]
-    assert [(n, r.step, r.to, r.message, r.key) for n, r in told] == [
-        ("oncall", "tell", "oncall", "billing is down.", "tell#1")
+    assert [(n, r.step, r.to, r.message, r.key, r.hook, r.metadata) for n, r in told] == [
+        ("oncall", "tell", "oncall", "billing is down.", "tell#1.after.oncall", "after", {"severity": 1})
     ]
 
 

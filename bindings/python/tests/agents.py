@@ -193,8 +193,12 @@ steps:
 
 
 def ask_agent(question: str) -> str:
-    """An agent whose output is the answer to one `ask: user` step, `question` being the
-    step's fields after `ask: user` (YAML, two-space indented)."""
+    """An agent whose output is the answer to one `ask:` step to `user`. `question` is
+    the step's fields (YAML, two-space indented) whose first line is
+    `    question: "<text>"`; that text becomes `ask: { user: "<text>" }`."""
+    first, _, rest = question.partition("\n")
+    text = first.split("question:", 1)[1].strip()
+    question = rest
     return f"""
 name: ask-shape
 types:
@@ -207,7 +211,7 @@ types:
   Tags: one of [p1, p2, p3]
 steps:
   answer:
-    ask: user
+    ask: {{ user: {text} }}
 {question}
 """
 

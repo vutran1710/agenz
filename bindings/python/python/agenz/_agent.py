@@ -91,6 +91,11 @@ class Agent:
     def sealed(self) -> bool:
         return self._native.sealed
 
+    def graph(self) -> str:
+        """The agent's flow as a Mermaid flowchart (`flowchart TD ...`): steps, cases and
+        joins."""
+        return self._native.graph()
+
     def __repr__(self) -> str:
         return f"Agent(name={self.name!r}, path={self.path!r}, sealed={self.sealed})"
 

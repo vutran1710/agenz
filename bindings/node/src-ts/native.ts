@@ -23,6 +23,7 @@ export interface NativeAgent {
   info(): string;
   /** The people a channel plugin may serve: `[{ name, channel, config }]` (JSON), config resolved. */
   channelPeople(): string;
+  graph(): string;
   readonly sealed: boolean;
   /**
    * Build with the registered callbacks and check them: `{ tools: [{ name, description?,

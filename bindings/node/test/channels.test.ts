@@ -299,17 +299,31 @@ describe("say: telling people", () => {
     });
     const events: RunEvent[] = [];
     for await (const e of a.stream(input)) events.push(e);
-    expect(said).toEqual([["oncall", expect.objectContaining({ step: "tell", to: "oncall", message: "billing is down.", key: "tell#1" })]]);
+    expect(said).toEqual([
+      [
+        "oncall",
+        expect.objectContaining({
+          step: "tell",
+          to: "oncall",
+          message: "billing is down.",
+          key: "tell#1.after.oncall",
+          hook: "after",
+          metadata: { severity: 1 },
+        }),
+      ],
+    ]);
     expect(events.filter((e) => e.type === "said")).toEqual([
-      expect.objectContaining({ type: "said", step: "tell", to: "oncall", message: "billing is down." }),
-      expect.objectContaining({ type: "said", step: "note", to: "lead", message: "Paged oncall about billing." }),
+      expect.objectContaining({ type: "said", step: "tell", to: "oncall", message: "billing is down.", hook: "after", metadata: { severity: 1 } }),
+      expect.objectContaining({ type: "said", step: "note", to: "lead", message: "Paged oncall about billing.", hook: "after" }),
     ]);
   });
 
   test("a plugin without say: the run still completes", async () => {
     const a = await agent(files.saySlack, { env: SLACK_ENV, channels: [{ kind: "slack", ask: () => Defer }] });
     const r = await a.run(input);
-    expect(r).toMatchObject({ status: "completed", output: "Paged oncall about billing." });
+    // Steps with only a `say:` hook give no result, like routing steps.
+    expect(r.status).toBe("completed");
+    expect(r.output ?? null).toBeNull();
   });
 
   test("a say that throws fails the step", async () => {

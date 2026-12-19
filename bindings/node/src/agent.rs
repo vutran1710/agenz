@@ -259,6 +259,12 @@ impl NativeAgent {
         }))
     }
 
+    /// The agent's flow as a Mermaid flowchart.
+    #[napi]
+    pub fn graph(&self) -> String {
+        agenz::mermaid::graph(self.inner.probe.program())
+    }
+
     /// The people reached through a channel a plugin may serve (`http`, or any kind
     /// besides `{}`, `pause` and `cli`), as a plugin sees them (JSON list of
     /// `{name, channel, config}`, config with `$env` resolved), in file order. The

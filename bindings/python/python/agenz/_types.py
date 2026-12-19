@@ -65,21 +65,35 @@ class Confirm:
 
 @dataclass(frozen=True)
 class SayRequest:
-    """What a `say:` step tells a person: what a channel plugin's `say` receives (and the
-    body the `http` channel posts, with `"type": "say"`). Nothing is answered."""
+    """What a `say:` hook (or a prompt's say tool) tells a person: what a channel
+    plugin's `say` receives (and the body the `http` channel posts, with
+    `"type": "say"`). Nothing is answered."""
 
     key: str
-    """`<step>#<n>`: the step and how many times it has run; the same on every delivery
-    attempt of one message."""
+    """`<step>#<n>.<hook>.<person>`: the step, how many times it has run, the hook and who
+    is told; the same on every delivery attempt of one message."""
     run_id: str
     step: str
     to: str
     """Who is told: a name from the agent's `ask:` block, or `user`."""
     message: str
+    hook: str = "after"
+    """When it is told: `before` (`say_before:`), `after` (`say:`), `edge` (a case's or
+    `on_error`'s `say:`) or `tool` (a prompt's model called its say tool)."""
+    metadata: Any = None
+    """Data sent along with the message (`say: { lead: { message, metadata } }`)."""
 
     @classmethod
     def _from_dict(cls, d: Mapping[str, Any]) -> SayRequest:
-        return cls(key=d["key"], run_id=d["run_id"], step=d["step"], to=d.get("to", ""), message=d.get("message", ""))
+        return cls(
+            key=d["key"],
+            run_id=d["run_id"],
+            step=d["step"],
+            to=d.get("to", ""),
+            message=d.get("message", ""),
+            hook=d.get("hook", "after"),
+            metadata=d.get("metadata"),
+        )
 
 
 @dataclass(frozen=True)

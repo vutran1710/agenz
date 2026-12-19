@@ -210,6 +210,10 @@ class AgentImpl implements Api.Agent {
     return this.native.sealed;
   }
 
+  graph(): string {
+    return this.native.graph();
+  }
+
   /** Throws `Sealed` once registration is closed. */
   private open(what: string): void {
     if (this.native.sealed) {

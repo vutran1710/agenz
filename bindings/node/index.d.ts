@@ -202,13 +202,21 @@ export interface AskPendingEvent extends EventEnvelope {
   request: AskRequest;
 }
 
-/** A `say:` step told `to` something; nothing is answered. */
+/**
+ * When a message is told: `before` (`say_before:`), `after` (`say:`), `edge` (a case's or
+ * `on_error`'s `say:`), or `tool` (a prompt's model called its say tool).
+ */
+export type SayHook = "before" | "after" | "edge" | "tool";
+
+/** `to` was told something; nothing is answered. */
 export interface SaidEvent extends EventEnvelope {
   type: "said";
   step: string;
   branch?: number;
   to: string;
   message: string;
+  metadata?: unknown;
+  hook: SayHook;
 }
 
 export interface StepEndedEvent extends EventEnvelope {
@@ -394,13 +402,19 @@ export type ChannelAskFn = (person: Person, request: AskRequest, ctx: CallContex
 
 /** What a `say:` step tells a person: nothing comes back. */
 export interface SayRequest {
-  /** `<step>#<n>`: the step and how many times it has run; the same on every delivery attempt. */
+  /**
+   * `<step>#<n>.<hook>.<person>`: the step, how many times it has run, the hook and who is
+   * told; the same on every delivery attempt.
+   */
   key: string;
   runId: string;
   step: string;
   /** Who is told: a name from the agent's `ask:` block, or `user`. */
   to: string;
   message: string;
+  /** Data sent along with the message (`say: { lead: { message, metadata } }`). */
+  metadata?: unknown;
+  hook: SayHook;
 }
 
 export type ChannelSayFn = (person: Person, request: SayRequest, ctx: CallContext) => void | Promise<void>;
@@ -525,6 +539,8 @@ export interface Agent {
   readonly warnings: Diagnostic[];
   /** Whether registration is closed. */
   readonly sealed: boolean;
+  /** The agent's flow as a Mermaid flowchart (`flowchart TD …`): steps, cases and joins. */
+  graph(): string;
 
   /**
    * Provide a tool the agent file declares `{}` (`tool` steps and the tool calls of

@@ -301,7 +301,7 @@ ask:
   lead: pause
 steps:
   tell:
-    say: { oncall: "{{ $input }} is down." }
+    say: { oncall: { message: "{{ $input }} is down.", metadata: { severity: 1 } } }
   note:
     say: { lead: "Paged oncall about {{ $input }}." }
 `;

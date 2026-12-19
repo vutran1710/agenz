@@ -108,6 +108,7 @@ class NativeAgent:
         """`(name, channel kind)` of everyone the agent may ask, in file order."""
     @property
     def sealed(self) -> bool: ...
+    def graph(self) -> str: ...
     def register_tool(
         self,
         name: str,

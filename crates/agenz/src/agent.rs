@@ -670,6 +670,11 @@ impl Agent {
         self.inner.engine.program()
     }
 
+    /// The agent's flow as a Mermaid flowchart.
+    pub fn graph(&self) -> String {
+        agenz_loader::mermaid::graph(self.program())
+    }
+
     pub fn engine(&self) -> &Engine {
         &self.inner.engine
     }

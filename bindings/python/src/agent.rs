@@ -344,6 +344,11 @@ impl NativeAgent {
         matches!(&*self.lock(), State::Sealed(_))
     }
 
+    /// The agent's flow as a Mermaid flowchart.
+    fn graph(&self) -> String {
+        self.current().graph()
+    }
+
     /// Register a tool. `params`.. describe its signature for the registration check
     /// (`params=None`: unknown); `ctx`: pass the call context as `ctx=`. `description`
     /// and `input_schema` are shown to the model when the agent file gives none.
