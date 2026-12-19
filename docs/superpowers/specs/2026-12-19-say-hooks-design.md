@@ -199,7 +199,10 @@ steps:
       You can't tell what went wrong with the order. Ask the customer for details,
       then reply with their problem in one sentence.
     tools: [ask.customer]
-    next: topic
+    match: $run.runs.clarify < 4        # the topic-clarify loop: 4 turns at most (user)
+    next:
+      true: topic
+      false: { to: end, say: { customer: "I can only help with refunds for this order: charged twice, never arrived, or damaged." } }
   order:
     tool: lookup_order
     with: { order_id: $context.order_id }
