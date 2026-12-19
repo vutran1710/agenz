@@ -77,6 +77,45 @@ async fn tool_rounds_call_the_host_and_feed_results_back() {
     assert!(fed_back.contains("packed"), "{fed_back}");
 }
 
+/// Past `max_tool_rounds`, `on_max_tool_rounds:` hands the next step every call with
+/// its own result, even when the provider gives each round the same call ids.
+#[tokio::test]
+async fn tool_rounds_exit_keeps_each_calls_result() {
+    let body = r#"
+name: rounds
+tools:
+  find_order: {}
+  read_policy: {}
+steps:
+  answer:
+    prompt: "Where is order {{ $input }}?"
+    tools: [find_order, read_policy]
+    max_tool_rounds: 2
+    on_max_tool_rounds: write
+    next: end
+  write:
+    prompt: "Found: {{ $input.calls }}"
+"#;
+    let llm = ScriptedLlm::new([
+        Reply::ToolCalls(vec![("find_order".into(), json!({"id": "A-1"}))]),
+        Reply::ToolCalls(vec![("read_policy".into(), json!({}))]),
+        Reply::ToolCalls(vec![("find_order".into(), json!({"id": "A-2"}))]),
+        Reply::text("A-1 is packed."),
+    ]);
+    let agent = builder(body, &llm)
+        .tool("find_order", |_, _| async { Ok(json!({"status": "packed"})) })
+        .tool("read_policy", |_, _| async { Ok(json!({"days": 30})) })
+        .build()
+        .unwrap();
+    let r = agent.run("A-1").await.unwrap();
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    assert_eq!(r.output, Some(json!("A-1 is packed.")));
+    let reqs = llm.requests.lock().unwrap();
+    let shown = serde_json::to_string(&reqs.last().unwrap().messages).unwrap();
+    let calls = r#"[{\"result\":{\"status\":\"packed\"},\"tool\":\"find_order\",\"with\":{\"id\":\"A-1\"}},{\"result\":{\"days\":30},\"tool\":\"read_policy\",\"with\":{}}]"#;
+    assert!(shown.contains(calls), "{shown}");
+}
+
 /// A tool the agent file declares without a description or input type shows the model
 /// what the app said when registering it.
 #[tokio::test]

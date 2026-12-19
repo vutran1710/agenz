@@ -155,27 +155,38 @@ enum Prompted {
 
 /// A prompt step's work so far, as its `on_max_tool_rounds:` target receives it:
 /// `{ input, calls: [{ tool, with, result }] }`, each call of the finished rounds in
-/// order with the result the model saw.
+/// order with the result the model saw. A round's results answer only that round's
+/// calls: providers may give every round the same call ids.
 fn tool_work(input: &Value, messages: &[agenz_model::Message]) -> Value {
-    let mut calls: Vec<(String, String, Value)> = vec![];
-    let mut results: IndexMap<String, Value> = IndexMap::new();
-    for m in messages {
-        for (id, name, args) in m.tool_calls() {
-            calls.push((id.to_string(), name.to_string(), args.clone()));
+    let mut calls: Vec<Value> = vec![];
+    let mut round: Vec<(String, String, Value)> = vec![];
+    let mut flush = |round: &mut Vec<(String, String, Value)>, results: &IndexMap<String, Value>| {
+        for (id, tool, with) in round.drain(..) {
+            let result = results.get(&id).cloned().unwrap_or(Value::Null);
+            calls.push(json!({ "tool": tool, "with": with, "result": result }));
         }
-        for p in &m.parts {
-            if let Part::ToolResult { call_id, content, .. } = p {
-                results.insert(call_id.clone(), content.clone());
-            }
+    };
+    for m in messages {
+        let asked = m.tool_calls();
+        if !asked.is_empty() {
+            flush(&mut round, &IndexMap::new());
+            round =
+                asked.into_iter().map(|(id, name, args)| (id.to_string(), name.to_string(), args.clone())).collect();
+            continue;
+        }
+        let results: IndexMap<String, Value> = m
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::ToolResult { call_id, content, .. } => Some((call_id.clone(), content.clone())),
+                _ => None,
+            })
+            .collect();
+        if !results.is_empty() {
+            flush(&mut round, &results);
         }
     }
-    let calls: Vec<Value> = calls
-        .into_iter()
-        .map(|(id, tool, with)| {
-            let result = results.get(&id).cloned().unwrap_or(Value::Null);
-            json!({ "tool": tool, "with": with, "result": result })
-        })
-        .collect();
+    flush(&mut round, &IndexMap::new());
     json!({ "input": input, "calls": calls })
 }
 
