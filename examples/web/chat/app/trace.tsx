@@ -58,9 +58,12 @@ function Flow({ svg, run }: { svg: string; run: ReturnType<typeof progress> }) {
     const edges = new Map([...run.taken].map((t) => [t.split(">").map(nodeId).join(">"), t === run.flowing ? "flowing" : "taken"]));
     for (const g of root.querySelectorAll<SVGGElement>("g.edge[data-ast]")) {
       const id = g.dataset.ast!.replace(/^e:/, "").replace(/#\d+$/, "");
-      g.classList.remove("taken", "flowing");
+      const label = root.querySelector(`g.edgeLabel[data-id="${g.dataset.id}"]`);
       const mark = edges.get(id);
-      if (mark) g.classList.add(mark);
+      for (const el of [g, label]) {
+        el?.classList.remove("taken", "flowing");
+        if (mark) el?.classList.add(mark);
+      }
     }
   }, [svg, marks]); // eslint-disable-line react-hooks/exhaustive-deps
   return <div ref={box} className="flow rounded-box bg-neutral px-3 py-4" role="img" aria-label="The agent's steps" dangerouslySetInnerHTML={{ __html: svg }} />;

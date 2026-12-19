@@ -43,25 +43,31 @@
   --font-mono: var(--mono), monospace;
 }
 
-/* The graph: Mermaid's SVG of `agent.graph()` (neo-dark, neo look), on black. Not reached:
-   Mermaid's own gradient outline; done: white; running: blue and glowing; waiting for a
-   person: the same, slower. Lines not taken are dim; taken ones turn white, the one being
-   taken runs blue. */
+/* The graph: Mermaid's layout of `agent.graph()`, on black, a solid dot per step. Not
+   reached: grey; done: white; running: blue, pulsing; waiting for a person: blue,
+   pulsing slower. Lines not taken are dim; taken ones turn white with their cases, the
+   one being taken runs blue. */
 .flow { --blue: #4d8dff; }
-.flow svg { display: block; margin: 0 auto; max-height: 48vh; --mermaid-lineColor: #555; }
-.flow .node > :not(text), .flow .node text { transition: stroke 0.35s, fill 0.35s; }
-.flow .node.done > :not(text) { stroke: #fff; }
-.flow .node.done text { fill: #fff; }
-.flow .node:is(.active, .waiting) > :not(text) { stroke: var(--blue); stroke-width: 3px; }
-.flow .node:is(.active, .waiting) > :first-child { fill: #13233f; animation: glow 1.2s ease-in-out infinite; }
-.flow .node:is(.active, .waiting) text { fill: #fff; }
-.flow .node.waiting > :first-child { animation-duration: 2.2s; }
-.flow .node.failed > :not(text) { stroke: var(--color-primary); }
+.flow svg { display: block; margin: 0 auto; max-height: 48vh; --mermaid-lineColor: #444; }
+.flow .node circle:not(.pulse) { fill: #4a4a4a; stroke: none; filter: none; transition: fill 0.35s; }
+.flow .node text { paint-order: stroke; stroke: var(--color-neutral); stroke-width: 6px; stroke-linejoin: round; transition: fill 0.35s; }
+.flow .node .name { font-weight: 600; fill: #9a9a9a; }
+.flow .node .kind { font-size: 15px; font-style: italic; fill: #7a7a7a; }
+.flow .node.done circle:not(.pulse), .flow .node.done .name { fill: #fff; }
+.flow .node:is(.active, .waiting) circle:not(.pulse), .flow .node:is(.active, .waiting) .name { fill: var(--blue); }
+.flow .node.failed circle:not(.pulse) { fill: var(--color-primary); }
+.flow .node.failed .name { fill: #fff; }
+.flow .pulse { fill: none; stroke: none; transform-box: fill-box; transform-origin: center; }
+.flow .node:is(.active, .waiting) .pulse { stroke: var(--blue); stroke-width: 2.5px; animation: ping 1.2s ease-out infinite; }
+.flow .node.waiting .pulse { animation-duration: 2.2s; }
 .flow .edge path { transition: stroke 0.35s, fill 0.35s; }
 .flow .edge.taken path:not(.marker) { stroke: #fff; }
 .flow .edge.taken path.marker { fill: #fff; }
 .flow .edge.flowing path:not(.marker) { stroke: var(--blue); stroke-width: 2.5px; stroke-dasharray: 7 5; animation: flow 0.6s linear infinite; }
 .flow .edge.flowing path.marker { fill: var(--blue); }
+.flow .edgeLabel :is(rect, path) { fill: var(--color-neutral); stroke: none; }
+.flow .edgeLabel text { font-size: 16px; fill: #777; transition: fill 0.35s; }
+.flow .edgeLabel:is(.taken, .flowing) text { fill: #fff; }
 
 /* The agent file: the lines of each step, in the step's state. */
 .line { border-radius: 3px; transition: background 0.35s, color 0.35s; }
@@ -75,6 +81,6 @@
 .event.run_ended { font-weight: 600; }
 
 @keyframes beat { 50% { opacity: 0.6; } }
-@keyframes glow { 50% { filter: drop-shadow(0 0 6px var(--blue)); } }
+@keyframes ping { from { transform: scale(1); opacity: 0.9; } to { transform: scale(3); opacity: 0; } }
 @keyframes flow { to { stroke-dashoffset: -12; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

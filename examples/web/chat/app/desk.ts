@@ -100,25 +100,37 @@ export function refundDesk(yaml: string, key: string): Promise<Agent> {
   return desks.get(id)!;
 }
 
-// Mermaid's neo look on its dark theme, curved edges; large text and tight spacing, as
-// the graph is scaled down to fit the column.
+// Mermaid lays the graph out and routes its edges, left to right with curves; each step
+// is drawn as a dot, its name and kind under it, as the page always drew them.
 initialize({
   theme: "neo-dark",
   look: "neo",
   themeVariables: { fontSize: "20px" },
-  flowchart: { curve: "basis", nodeSpacing: 14, rankSpacing: 24, padding: 4, diagramPadding: 4 },
+  flowchart: { curve: "basis", nodeSpacing: 90, rankSpacing: 60, padding: 4, diagramPadding: 30 },
 });
 
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 /**
- * `agent.graph()` (the Mermaid flowchart `agenz graph` prints), made compact for the
- * column: left to right, no start pill, one edge per pair of steps (cases joined), and
- * "tells …" on its own line.
+ * `agent.graph()` (the Mermaid flowchart `agenz graph` prints) as dots: each step a
+ * small circle (`end` a framed one), left to right, no start pill, one edge per pair
+ * of steps (cases joined), "tells …" on its own line. `labels`: each node's lines (its
+ * name, then its kind), drawn under its dot.
  */
-export function compact(text: string): string {
+export function asDots(text: string): { text: string; labels: Map<string, string[]> } {
+  const labels = new Map<string, string[]>([["end_", ["end"]]]);
   const out: string[] = [];
   const seen = new Map<string, number>();
-  for (const line of text.replace(/^flowchart TD/, "flowchart LR").split("\n")) {
-    if (/^\s*start\b/.test(line)) continue;
+  for (const raw of text.replace(/^flowchart TD/, "flowchart LR").split("\n")) {
+    if (/^\s*start\b/.test(raw)) continue;
+    const line = raw.replace(/end_\(\(end\)\)/g, "end_");
+    const node = line.match(/^(\s*)(s_\w+)\W*"(.*)"\W*$/);
+    if (node) {
+      const [name, ...rest] = node[3].split("<br/>");
+      labels.set(node[2], [name, rest.map((r) => r.replace(/<\/?i>/g, "")).join(", ")].filter(Boolean));
+      out.push(`${node[1]}${node[2]}@{ shape: sm-circ }`);
+      continue;
+    }
     const edge = line.match(/^\s*(\S+) -->\|"(.*)"\| (\S+)$/);
     const at = edge ? seen.get(`${edge[1]}>${edge[3]}`) : undefined;
     if (edge && at !== undefined) {
@@ -128,16 +140,25 @@ export function compact(text: string): string {
     if (edge) seen.set(`${edge[1]}>${edge[3]}`, out.length);
     out.push(line);
   }
-  return out.join("\n").replace(/ \(tells (\w+)\)"/g, '<br/>tells $1"');
+  out.splice(1, 0, "  end_@{ shape: fr-circ }");
+  return { text: out.join("\n").replace(/ \(tells (\w+)\)"/g, '<br/>tells $1"'), labels };
 }
 
 /**
- * The agent's graph as an SVG. Each step is a node `data-id="s_<step>"`, each edge
- * `data-ast="e:s_<from>>s_<to>"`; the page marks them as the run goes.
+ * The agent's graph as an SVG. Each step is a node `data-id="s_<step>"` holding its dot,
+ * a `.pulse` ring and its `.name` and `.kind`; each edge `data-ast="e:s_<from>>s_<to>"`,
+ * its cases a `.edgeLabel` of the same `data-id`. The page marks them as the run goes.
  */
 let drawn = 0;
 async function draw(desk: Agent): Promise<string> {
-  return (await render(`graph-${++drawn}`, compact(desk.graph()))).svg;
+  const { text, labels } = asDots(desk.graph());
+  const { svg } = await render(`graph-${++drawn}`, text);
+  return svg.replace(/(<g class="node[^"]*" data-id="(\w+)"[^>]*>)([\s\S]*?)(<\/g>)/g, (_, open, id, body, close) => {
+    const lines = (labels.get(id) ?? []).map(
+      (l, i) => `<text class="${i ? "kind" : "name"}" text-anchor="middle" y="${30 + i * 20}">${esc(l)}</text>`,
+    );
+    return `${open}<circle class="pulse" r="10"/>${body.replace(/r="7"/, 'r="10"')}${lines.join("")}${close}`;
+  });
 }
 
 /** What is wrong with an agent file (none when it loads), and its graph when it does. */

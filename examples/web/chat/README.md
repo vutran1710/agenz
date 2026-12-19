@@ -24,9 +24,9 @@ the customer's own words, or not in four turns.
 
 Each question pauses the run: the customer answers in the chat, the bill leader in
 their own tab. What the desk tells the customer is its reply in the chat. The right
-column draws the agent's graph, as `agent.graph()` gives it in Mermaid, left to right:
-a step done is white, the step running is blue and glows, and the edges the run took
-turn white. Below it are the file itself (folding, with the same step
+column draws the agent's graph from `agent.graph()`, laid out by Mermaid left to right,
+a dot per step: a step done is white, the step running is blue and pulses, and the
+edges the run took turn white with their cases. Below it are the file itself (folding, with the same step
 lit) and the run's raw events.
 
 You can edit the file in the page. Saving (⌘S or Save) checks it with the server: errors
