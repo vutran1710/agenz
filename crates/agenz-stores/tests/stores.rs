@@ -46,6 +46,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
     runs.insert("classify".to_string(), 1);
     runs.insert("review".to_string(), 3);
     let branch = |index: u32, start: &str, writes: Vec<Write>| Branch {
+        metas: IndexMap::new(),
         parent: MAIN_THREAD,
         fork: StepId::new("dispatch"),
         start: StepId::new(start),
@@ -59,6 +60,8 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
     };
     let threads = vec![
         Thread {
+            input_meta: Some(agenz_model::Meta::with_confidence(0.4)),
+            last_meta: None,
             id: MAIN_THREAD,
             status: ThreadStatus::Waiting,
             at: Some(StepId::new("finish")),
@@ -71,6 +74,8 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             carry: vec![],
         },
         Thread {
+            input_meta: None,
+            last_meta: None,
             id: 1,
             status: ThreadStatus::Delivered,
             at: Some(StepId::new("finish")),
@@ -83,6 +88,8 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             carry: vec![],
         },
         Thread {
+            input_meta: None,
+            last_meta: None,
             id: 2,
             status: ThreadStatus::Paused,
             at: Some(StepId::new("review")),
@@ -108,6 +115,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
     let mut ask_deadlines = IndexMap::new();
     ask_deadlines.insert("review".to_string(), 1_900_000_000_000u64);
     let result = status.is_terminal().then(|| RunResult {
+        output_meta: Some(agenz_model::Meta::with_confidence(0.7)),
         run_id,
         agent: agent.to_string(),
         status,
@@ -123,7 +131,10 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             stopped_by: None,
         },
     });
+    let mut metas = IndexMap::new();
+    metas.insert("classify".to_string(), agenz_model::Meta::with_confidence(0.9));
     Checkpoint {
+        metas,
         schema_version: agenz_model::checkpoint::CHECKPOINT_SCHEMA_VERSION,
         agent: AgentRef {
             name: agent.to_string(),

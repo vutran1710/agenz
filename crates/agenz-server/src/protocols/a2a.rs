@@ -480,6 +480,7 @@ mod tests {
         let run_id = RunId::new();
         RunResult {
             run_id,
+            output_meta: None,
             agent: "a".into(),
             status,
             output: (status == RunStatus::Completed).then(|| json!({"x": 1})),

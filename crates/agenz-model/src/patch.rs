@@ -8,11 +8,17 @@ use serde_json::Value;
 pub struct Write {
     pub field: String,
     pub value: Value,
+    /// The value's `_meta`; `None` reads as confidence 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<crate::meta::Meta>,
 }
 
 impl Write {
     pub fn new(field: impl Into<String>, value: Value) -> Self {
-        Write { field: field.into(), value }
+        Write { field: field.into(), value, meta: None }
+    }
+    pub fn with_meta(field: impl Into<String>, value: Value, meta: crate::meta::Meta) -> Self {
+        Write { field: field.into(), value, meta: Some(meta) }
     }
 }
 

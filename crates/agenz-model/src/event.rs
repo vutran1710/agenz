@@ -63,6 +63,9 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<u32>,
         duration_ms: u64,
+        /// The `_meta` of the step's result, when it has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        meta: Option<crate::meta::Meta>,
     },
     RunEnded {
         result: RunResult,

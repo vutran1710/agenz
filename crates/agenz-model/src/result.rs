@@ -45,6 +45,9 @@ pub struct RunResult {
     /// value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<Value>,
+    /// The output's `_meta`, when there is an output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_meta: Option<crate::meta::Meta>,
     /// `stopped` only: the current result when a limit stopped the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<Value>,

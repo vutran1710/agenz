@@ -42,6 +42,10 @@ pub struct Checkpoint {
     pub context: Map<String, Value>,
     /// The main state: set fields only; unset fields are absent.
     pub state: IndexMap<String, Value>,
+    /// `_meta` of each set state field, keyed like `state`. Missing (a checkpoint from
+    /// before 0.5): confidence 1.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub metas: IndexMap<String, crate::meta::Meta>,
     /// Every thread that has not finished; thread 0 (main) first.
     pub threads: Vec<Thread>,
     /// Runs per step (`$run.runs`).
@@ -93,6 +97,12 @@ pub struct Thread {
     /// text) and at a parallel join, which has no single previous step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<Value>,
+    /// `_meta` of `input`; `None` reads as confidence 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_meta: Option<crate::meta::Meta>,
+    /// `_meta` of `last`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_meta: Option<crate::meta::Meta>,
     /// For a branch thread: where it came from and where it stops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<Branch>,
@@ -136,6 +146,9 @@ pub struct Branch {
     /// State as the branch sees it: the snapshot taken when the group started, plus
     /// the branch's own writes.
     pub state: IndexMap<String, Value>,
+    /// `_meta` of the fields in `state`.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub metas: IndexMap<String, crate::meta::Meta>,
     /// The branch's writes, in order, merged into the parent when it delivers.
     pub writes: Vec<Write>,
     /// Fields the branch may still write (computed by the loader per branch), so steps
@@ -164,4 +177,34 @@ pub enum ThreadStatus {
     /// A branch that failed (`error`); a step waiting on it fails with that error, and
     /// so does the run if nothing consumed it before the run ends.
     Failed,
+}
+
+#[cfg(test)]
+mod meta_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A checkpoint written by 0.4.0 has no metadata: it loads, every value reads
+    /// confidence 1, and it is written back without the new keys.
+    #[test]
+    fn old_checkpoint_loads() {
+        let old = json!({
+            "schema_version": 1,
+            "agent": { "name": "a", "version": null, "digest": "d" },
+            "run_id": "0190b3c4-0000-7000-8000-000000000000",
+            "version": 3, "status": "paused", "input": "hi",
+            "state": { "topic": "damaged" },
+            "threads": [{ "id": 0, "status": "paused", "at": "clarify", "input": "hi", "last": "damaged" }],
+            "runs": { "topic": 1 }, "steps_executed": 1,
+            "active_time_ms": 5, "started_at_ms": 1, "updated_at_ms": 2
+        });
+        let cp: Checkpoint = serde_json::from_value(old).unwrap();
+        assert!(cp.metas.is_empty());
+        assert_eq!(cp.threads[0].input_meta, None);
+        assert_eq!(cp.threads[0].last_meta, None);
+        let back = serde_json::to_value(&cp).unwrap();
+        assert!(back["threads"][0].get("input_meta").is_none(), "{back}");
+        assert!(back["threads"][0].get("last_meta").is_none(), "{back}");
+    }
 }

@@ -410,6 +410,7 @@ pub fn result_of(cp: &Checkpoint) -> RunResult {
     }
     RunResult {
         run_id: cp.run_id,
+        output_meta: None,
         agent: cp.agent.name.clone(),
         status: cp.status,
         output: None,

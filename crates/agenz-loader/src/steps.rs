@@ -1472,6 +1472,8 @@ impl<'a, 's> Pass2<'a, 's> {
         }
         let step = Step {
             id: StepId::new(id),
+            meta: Default::default(),
+            rated_reads: vec![],
             action,
             save: shape.save.clone(),
             next,

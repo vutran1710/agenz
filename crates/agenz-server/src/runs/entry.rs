@@ -408,6 +408,7 @@ mod tests {
     fn ended(run_id: RunId, status: RunStatus) -> EventEnvelope {
         let result = RunResult {
             run_id,
+            output_meta: None,
             agent: "a".into(),
             status,
             output: None,

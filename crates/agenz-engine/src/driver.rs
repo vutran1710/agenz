@@ -536,7 +536,7 @@ impl Driver {
         self.cp.ask_deadlines.retain(|k, _| !drop_keys.contains(k) && !own(k));
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
         let ended =
-            Event::StepEnded { step: o.step.clone(), branch, duration_ms: o.started.elapsed().as_millis() as u64 };
+            Event::StepEnded { step: o.step.clone(), branch, duration_ms: o.started.elapsed().as_millis() as u64, meta: None };
         match o.outcome {
             Outcome::Paused => unreachable!("handled above"),
             Outcome::Done { result, returned: true, hook_error, .. } => {
@@ -811,12 +811,15 @@ impl Driver {
             let next_id = first + index as u32;
             self.cp.threads.push(Thread {
                 id: next_id,
+                input_meta: None,
+                last_meta: None,
                 status: ThreadStatus::Running,
                 at: Some(start.clone()),
                 last: None,
                 input: passed.clone(),
                 branch: Some(Branch {
                     parent: id,
+                    metas: IndexMap::new(),
                     fork: from.clone(),
                     start,
                     group: seq,
@@ -958,6 +961,7 @@ impl Driver {
         }
         let result = RunResult {
             run_id: self.cp.run_id,
+            output_meta: None,
             agent: self.sh.inner.program.name.clone(),
             status: RunStatus::Paused,
             output: None,
@@ -1005,6 +1009,7 @@ impl Driver {
         self.cp.active_time_ms = self.sh.clock.elapsed().as_millis() as u64;
         let mut result = RunResult {
             run_id: self.cp.run_id,
+            output_meta: None,
             agent: self.sh.inner.program.name.clone(),
             status,
             output,
@@ -1043,6 +1048,7 @@ pub(crate) async fn start(inner: Arc<Inner>, input: RunInput, opts: RunOptions) 
     let text = Value::String(input.input.clone());
     let cp = Checkpoint {
         schema_version: CHECKPOINT_SCHEMA_VERSION,
+        metas: IndexMap::new(),
         agent: AgentRef { name: p.name.clone(), version: p.version.clone(), digest: p.digest.clone() },
         run_id,
         version: 0,
@@ -1052,6 +1058,8 @@ pub(crate) async fn start(inner: Arc<Inner>, input: RunInput, opts: RunOptions) 
         state: IndexMap::new(),
         threads: vec![Thread {
             id: MAIN_THREAD,
+            input_meta: None,
+            last_meta: None,
             status: ThreadStatus::Running,
             at: p.steps.keys().next().cloned(),
             last: None,

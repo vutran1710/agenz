@@ -752,6 +752,8 @@ impl Agent {
                 StepId::from(s.id.as_str()),
                 Step {
                     id: StepId::from(s.id.as_str()),
+                    meta: Default::default(),
+                    rated_reads: vec![],
                     action,
                     save,
                     next,

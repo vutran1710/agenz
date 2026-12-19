@@ -389,7 +389,7 @@ mod tests {
     #[rstest]
     #[case::run_started(Event::RunStarted { run_id: RunId::new(), agent: "a".into() }, &["RUN_STARTED"])]
     #[case::step_started(Event::StepStarted { step: "s".into(), branch: Some(2) }, &["STEP_STARTED"])]
-    #[case::step_ended(Event::StepEnded { step: "s".into(), branch: None, duration_ms: 3 }, &["STEP_FINISHED"])]
+    #[case::step_ended(Event::StepEnded { step: "s".into(), branch: None, duration_ms: 3, meta: None }, &["STEP_FINISHED"])]
     #[case::first_token(Event::Token { step: "s".into(), branch: None, text: "hi".into() }, &["TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT"])]
     #[case::empty_token(Event::Token { step: "s".into(), branch: None, text: String::new() }, &[])]
     #[case::tool(
@@ -414,6 +414,7 @@ mod tests {
         .unwrap();
         RunResult {
             run_id,
+            output_meta: None,
             agent: "a".into(),
             status,
             output: (status == RunStatus::Completed).then(|| json!({"x": 1})),
@@ -482,7 +483,7 @@ mod tests {
         let b = m.map(&env(id, Event::Token { step: "s".into(), branch: None, text: "llo".into() }));
         assert_eq!(types(&b), ["TEXT_MESSAGE_CONTENT"]);
         assert_eq!(a[0]["messageId"], b[0]["messageId"]);
-        let c = m.map(&env(id, Event::StepEnded { step: "s".into(), branch: None, duration_ms: 1 }));
+        let c = m.map(&env(id, Event::StepEnded { step: "s".into(), branch: None, duration_ms: 1, meta: None }));
         assert_eq!(types(&c), ["TEXT_MESSAGE_END", "STEP_FINISHED"]);
     }
 

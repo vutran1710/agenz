@@ -160,6 +160,14 @@ pub struct Step {
     /// State fields this step reads anywhere (action, `with`, prompts, `match`,
     /// `check`), for waiting on parallel branches. Computed by the loader.
     pub reads: Vec<String>,
+    /// `meta:`: how the result's confidence combines, and fields added to its `_meta`.
+    #[serde(default, skip_serializing_if = "crate::meta::MetaSpec::is_default")]
+    pub meta: crate::meta::MetaSpec,
+    /// The roots whose confidence counts toward the result's (`input`, `run.input`,
+    /// `context` or a field): what the prompt, `system`, `with:`, `from:` or action reads,
+    /// plus `input` when the step works on it by default. Computed by the loader.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rated_reads: Vec<String>,
     /// The static type of this step's result.
     pub result_ty: Ty,
     #[serde(skip, default)]

@@ -112,6 +112,7 @@ pub struct Supervisor {
 pub fn running_result(run_id: RunId, agent: &str) -> RunResult {
     RunResult {
         run_id,
+        output_meta: None,
         agent: agent.to_string(),
         status: RunStatus::Running,
         output: None,
