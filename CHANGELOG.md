@@ -3,7 +3,7 @@
 All notable changes to Agenz. Versions follow [Semantic Versioning](https://semver.org);
 the Python package, the npm packages and the Rust crates share one version.
 
-## 0.4.0 (unreleased)
+## 0.4.0
 
 Breaking: `say` is a hook, asks name each person with their question, and `max_runs` /
 `on_max` are gone. Read the upgrade notes below.
