@@ -119,6 +119,10 @@ pub(crate) struct Progress {
     /// A ready-made step's work so far, kept across the asks that paused it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<ReadyProgress>,
+    /// The highest the step's own rating may be, kept across a pause: 0 once an ask's
+    /// default answered for someone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<f64>,
 }
 
 /// What a ready-made step learned before it paused, so a resumed step repeats no

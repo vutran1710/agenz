@@ -257,7 +257,8 @@ impl StepRun {
                 let v = Self::json_reply(&t, "the classification")?;
                 (
                     v.get("class").and_then(Value::as_str).unwrap_or_default().to_string(),
-                    v.get("confidence").and_then(Value::as_f64).unwrap_or(0.0),
+                    // Outside 0 to 1 (a percent, say) is no rating: unsure.
+                    v.get("confidence").and_then(Value::as_f64).filter(|c| (0.0..=1.0).contains(c)).unwrap_or(0.0),
                 )
             }
         };

@@ -69,7 +69,9 @@ pub fn rated_schema(mut answer: serde_json::Value) -> serde_json::Value {
         "type": "object",
         "properties": {
             "answer": answer,
-            "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+            // No `minimum`/`maximum`: some gateways refuse numeric constraints; the engine
+            // checks the range.
+            "confidence": { "type": "number" }
         },
         "required": ["answer", "confidence"],
         "additionalProperties": false

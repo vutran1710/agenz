@@ -1405,11 +1405,18 @@ impl<'a, 's> Pass2<'a, 's> {
                 let a = shape.ask.clone()?;
                 let NodeKind::Map(words) = &n.get("ask")?.kind else { return None };
                 let mut questions = IndexMap::new();
+                // What a question shows is for the person: their answer is rated 1,
+                // whatever it shows.
+                let was = std::mem::replace(&mut self.rating, false);
                 for (person, _, q) in words {
                     let qpath = join(&join(path, "ask"), person);
-                    let t = self.template(q.as_str()?, q, &qpath, None)?;
+                    let Some(t) = self.template(q.as_str()?, q, &qpath, None) else {
+                        self.rating = was;
+                        return None;
+                    };
                     questions.insert(person.clone(), t);
                 }
+                self.rating = was;
                 let question = questions.values().next()?.clone();
                 self.declare_ask(AskId::new(id), AskSite::Step, a, question, questions);
                 Action::Ask(AskAction { ask: AskId::new(id) })

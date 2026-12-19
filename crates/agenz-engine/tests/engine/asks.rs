@@ -268,6 +268,31 @@ async fn ask_person_timeout_takes_the_default() {
     assert_eq!(r.output, Some(json!(true)), "{r:?}");
 }
 
+/// A default that answered for someone is a guess: the step rates 0, also when it
+/// pauses for someone else first and resumes with their answer.
+#[rstest]
+#[case::nobody_else_asked(&["alice"], false)]
+#[case::someone_else_answers_later(&["alice", "bob"], true)]
+#[tokio::test]
+async fn a_default_answer_rates_zero(#[case] to: &[&str], #[case] pauses: bool) {
+    let host = host()
+        .ask("alice", |_| Err(HostError::Timeout))
+        .ask("bob", |_| Ok(HumanReply::Defer));
+    let spec = AskSpec::new("Go?").to(to).all().timeout(60_000, Some(json!("yes")));
+    let h = H::new(asking(spec), host, Mocks::new());
+    let mut r = h.run("").await;
+    if pauses {
+        assert_eq!(r.status, RunStatus::Paused, "{r:?}");
+        r = h.resume(&r, json!({"q@bob": "yes"})).await;
+    }
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    let q = h.events.lock().unwrap().iter().rev().find_map(|e| match &e.event {
+        Event::StepEnded { step, meta, .. } if step.as_str() == "q" => Some(meta.clone()),
+        _ => None,
+    });
+    assert_eq!(q.flatten().map(|m| m.confidence), Some(0.0));
+}
+
 /// A branch that asks pauses only itself; the run pauses when nothing else can move.
 #[tokio::test(start_paused = true)]
 async fn a_branch_pauses_while_others_finish() {

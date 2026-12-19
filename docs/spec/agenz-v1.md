@@ -250,7 +250,7 @@ steps:
 | `ask:` | extract | Who is asked for a missing required field | nobody: the step fails |
 | `language:` | extract | Language of that question (`vi`, `fr`, `pt-BR`) | English |
 | `model:` | all | A name from `models:` | the agent's model |
-| `min_confidence:` | classify | Below this, the result is the last case | `0.6` |
+| `min_confidence:` | classify | Below this, the result is the last case (a confidence outside 0 to 1 counts as 0) | `0.6` |
 | `returns:` | extract | The record type to fill | required |
 | `length:` | summarize | `short`, `medium` or `long` | `short` |
 

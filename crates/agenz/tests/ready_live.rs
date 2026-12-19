@@ -179,13 +179,19 @@ async fn language_translates_in_a_live_test() {
     assert_eq!(t.requests().len(), 2);
 }
 
-/// An unsure classify takes the last case after its one model call: nobody is asked.
+/// An unsure classify takes the last case after its one model call: nobody is asked. A
+/// confidence outside 0 to 1 (a model answering in percent) is no rating: unsure, 0.
+#[rstest]
+#[case::low(r#"{"class": "billing", "confidence": 0.2}"#, 0.2)]
+#[case::percent(r#"{"class": "billing", "confidence": 85}"#, 0.0)]
+#[case::negative(r#"{"class": "billing", "confidence": -1}"#, 0.0)]
 #[tokio::test]
-async fn unsure_classify_takes_the_last_case() {
+async fn unsure_classify_takes_the_last_case(#[case] reply: &str, #[case] c: f64) {
     let steps = "steps:\n  topic:\n    type: classify\n    next:\n      billing: end\n      other: end\n";
-    let t = Scripted::new(steps, &[r#"{"class": "billing", "confidence": 0.2}"#], false);
+    let t = Scripted::new(steps, &[reply], false);
     let r = t.run("hmm", Value::Null).await;
     assert_eq!((r.status, r.output.clone()), (RunStatus::Completed, Some(json!("other"))), "{r:?}");
+    assert_eq!(r.output_meta.as_ref().map(|m| m.confidence), Some(c));
     assert_eq!(t.requests().len(), 1);
 }
 

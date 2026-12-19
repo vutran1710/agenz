@@ -58,3 +58,19 @@ fn kinds_round_trip() {
 fn fixed_prompts_are_pinned(#[case] prompt: &str, #[case] sha: &str) {
     assert_eq!(hex_sha256(prompt), sha, "prompt changed:\n{prompt}");
 }
+
+/// Every gateway accepts the rating wrapper: Anthropic's structured output refuses
+/// numeric constraints (`minimum`, `maximum`, …) with a 400, so the schema has none; the
+/// engine checks the range itself. The answer's `$defs` move to the root.
+#[test]
+fn rated_schema_works_everywhere() {
+    let answer = serde_json::json!({ "$ref": "#/$defs/A", "$defs": { "A": { "type": "object" } } });
+    let s = ready::rated_schema(answer);
+    let text = s.to_string();
+    for k in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] {
+        assert!(!text.contains(k), "{k} in {text}");
+    }
+    assert_eq!(s["properties"]["confidence"], serde_json::json!({ "type": "number" }));
+    assert_eq!(s["$defs"]["A"]["type"], "object");
+    assert!(s["properties"]["answer"].get("$defs").is_none());
+}

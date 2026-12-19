@@ -217,10 +217,16 @@ async fn bad_metadata_fails_the_step(#[case] steps: &str, #[case] msg: &str) {
     assert!(e.message.contains(msg), "{}", e.message);
 }
 
-/// A person's answer is rated 1.
+/// A person's answer is rated 1, even when their question shows a doubtful value.
+#[rstest]
+#[case::plain("Refund?")]
+#[case::showing_a_doubtful_value("\"Refund? {{ $lookup.ok }}\"")]
 #[tokio::test]
-async fn a_persons_answer_is_certain() {
-    let steps = "\nsteps:\n  decide:\n    ask: { staff: Refund? }\n    choices: yes/no\n  show:\n    return: { c: $decide._meta.confidence }\n";
+async fn a_persons_answer_is_certain(#[case] question: &str) {
+    let steps = format!(
+        "\nsteps:\n  lookup:\n    tool: lookup\n  decide:\n    ask: {{ staff: {question} }}\n    choices: yes/no\n  show:\n    return: {{ c: $decide._meta.confidence }}\n"
+    );
+    let steps = steps.as_str();
     let a = agent(steps, "", out, None);
     let paused = run(&a, "hi", None).await;
     assert_eq!(paused.status, RunStatus::Paused, "{paused:?}");
@@ -271,4 +277,44 @@ async fn a_run_paused_before_metadata_resumes() {
         agent(steps, "", out, Some(Checkpoints::Store(open()))).resume(paused.run_id, answers).await.unwrap();
     assert_eq!(done.status, RunStatus::Completed, "{done:?}");
     assert_eq!(done.output, Some(json!({"c": 1.0})));
+}
+
+const SELF_ROUTE: &str = r#"
+steps:
+  draft:
+    prompt: Write it
+    match: $draft._meta.confidence >= 0.7
+    next:
+      true: { to: send, say: { staff: "Sending it." } }
+      false: review
+  send:
+    return: sent
+  review:
+    return: review
+"#;
+
+const OWN_IN_EXPR: &str = r#"
+steps:
+  lookup:
+    tool: lookup
+  draft:
+    prompt: "Sum up {{ $lookup.ok }}"
+    meta: { confidence: "$draft._meta.confidence" }
+"#;
+
+/// A step routes on its own result's `_meta`, also when its cases tell people; and a
+/// `meta:` expression reads the step's own rating, before combining, as
+/// `$<step>._meta.confidence`.
+#[rstest]
+#[case::routes_on_its_own_rating_low(SELF_ROUTE, "steps: {draft: hi}\nconfidence: {draft: 0.2}", json!("review"), 0.2)]
+#[case::routes_on_its_own_rating_high(SELF_ROUTE, "steps: {draft: hi}\nconfidence: {draft: 0.9}", json!("sent"), 0.9)]
+#[case::expression_reads_the_own_rating(OWN_IN_EXPR, "steps: {draft: hi}\nconfidence: {draft: 0.9}", json!("hi"), 0.9)]
+#[tokio::test]
+async fn a_step_reads_its_own_rating(#[case] steps: &str, #[case] mocks: &str, #[case] output: Value, #[case] c: f64) {
+    let r = run(&agent(steps, mocks, out, None), "hi", None).await;
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    assert_eq!(r.output, Some(output));
+    if steps == OWN_IN_EXPR {
+        assert_eq!(r.output_meta.map(|m| m.confidence), Some(c));
+    }
 }

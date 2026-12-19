@@ -366,7 +366,11 @@ impl StepRun {
     /// with the confidence of each value it read that holds something now; then the
     /// extra fields of its own rating and of `meta:`.
     fn result_meta(&self, result: &Value, locals: &IndexMap<String, Value>) -> Result<Meta, RunError> {
-        let own = self.own.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let mut own = self.own.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(c) = self.progress().ceiling {
+            let m = own.get_or_insert_with(Meta::certain);
+            m.confidence = m.confidence.min(c);
+        }
         let scope = self.scope(locals);
         let reads: Vec<f64> = self
             .step
@@ -376,16 +380,21 @@ impl StepRun {
             .map(|r| scope.meta_of(r).confidence)
             .collect();
         let spec = &self.step.meta;
-        let base = crate::meta::combine(&spec.confidence, own.as_ref().map(|m| m.confidence), &reads);
+        let own_c = own.as_ref().map(|m| m.confidence);
+        let base = crate::meta::combine(&spec.confidence, own_c, &reads);
         let mut meta = Meta { confidence: base, extra: own.map(|m| m.extra).unwrap_or_default() };
         if spec.is_default() {
             return Ok(meta);
         }
-        // `meta:` may read the step's own result, with `_meta` as combined so far.
+        // `meta:` may read the step's own result; its `_meta` there is the step's own
+        // rating, before combining (1 when it has none).
         let mut view = self.view_with(Some(result));
         view.insert(self.step.id.to_string(), result.clone());
+        let own_meta = Meta { confidence: own_c.unwrap_or(1.0), extra: meta.extra.clone() };
         let mut metas = self.job.metas.clone();
-        metas.insert(self.step.id.to_string(), meta.clone());
+        for k in [Some(self.step.id.to_string()), self.step.save.clone()].into_iter().flatten() {
+            metas.insert(k, own_meta.clone());
+        }
         let scope = ThreadScope { state: &view, metas: &metas, ..self.scope(locals) };
         if let agenz_model::Combine::Expr(e) = &spec.confidence {
             let v = self.sh.inner.compiled.eval(*e, &scope).map_err(RunError::from)?;
@@ -514,7 +523,8 @@ impl StepRun {
             && !returned
         {
             let view = self.view_with(result.as_ref());
-            let scope = ThreadScope { state: &view, ..self.scope(&locals) };
+            let metas = self.metas_after();
+            let scope = ThreadScope { state: &view, metas: &metas, ..self.scope(&locals) };
             let value = result.clone().unwrap_or(Value::Null);
             if let Ok(i) = crate::flow::next_case(&self.sh.inner.compiled, &step, &value, &scope) {
                 case = Some(i);
@@ -545,6 +555,18 @@ impl StepRun {
     }
 
     /// The state as the step's own `say:` and its edges see it: with its result saved.
+    /// The state's `_meta` once this step's result is saved with its `_meta`, for what
+    /// runs after the action (its `say:`, the case it takes).
+    fn metas_after(&self) -> IndexMap<String, Meta> {
+        let mut metas = self.job.metas.clone();
+        let acted = self.acted.lock().unwrap_or_else(|p| p.into_inner());
+        if let (Some((Some(v), _, _, Some(m))), Some(f)) = (acted.as_ref(), &self.step.save) {
+            let w = agenz_model::Write { field: f.clone(), value: v.clone(), meta: Some(m.clone()) };
+            crate::state::apply_meta(self.p(), &mut metas, &w);
+        }
+        metas
+    }
+
     fn view_with(&self, result: Option<&Value>) -> IndexMap<String, Value> {
         let mut view = self.job.view.clone();
         if let (Some(f), Some(v)) = (&self.step.save, result) {
@@ -568,7 +590,8 @@ impl StepRun {
             return Ok(());
         }
         let view = if hook == Hook::Before { self.job.view.clone() } else { self.view_with(result) };
-        let scope = ThreadScope { state: &view, ..self.scope(locals) };
+        let metas = if hook == Hook::Before { self.job.metas.clone() } else { self.metas_after() };
+        let scope = ThreadScope { state: &view, metas: &metas, ..self.scope(locals) };
         let runs = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
         let at = match self.job.branch {
             Some(b) => format!("{}#{runs}.{b}", self.step.id),
@@ -691,7 +714,8 @@ impl StepRun {
                     RunError::new(ErrorKind::InvalidAnswer, format!("the default answer of `{key}`: {m}"))
                 })?;
                 self.log().answers.insert(key.clone(), v.clone());
-                // Nobody answered: the default is a guess.
+                // Nobody answered: the default is a guess, whatever the step rates later.
+                self.progress().ceiling = Some(0.0);
                 self.rate(Meta::empty());
                 Ok(v)
             }
