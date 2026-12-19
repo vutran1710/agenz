@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use agenz_model::program::Pick;
 use agenz_model::{
-    AgentRef, AskId, AskKind, AskRequest, Branch, Checkpoint, Choice, Digest, ErrorKind, MAIN_THREAD, RunError, RunId,
-    RunMeta, RunResult, RunStatus, StepId, StoreError, Thread, ThreadStatus, Usage, Write, json,
+    AgentRef, AskId, AskKind, AskRequest, Branch, Checkpoint, Choice, Digest, ErrorKind, Hook, MAIN_THREAD, RunError,
+    RunId, RunMeta, RunResult, RunStatus, SayRequest, StepId, StoreError, Thread, ThreadStatus, Usage, Write, json,
 };
 use agenz_ports::{CheckpointStore, RunFilter};
 use agenz_stores::{DEFAULT_SQLITE_FILE, MemoryStore, SqliteStore, open_uri};
@@ -68,6 +68,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             progress: None,
             error: None,
             stopped_by: None,
+            carry: vec![],
         },
         Thread {
             id: 1,
@@ -79,6 +80,7 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             progress: None,
             error: None,
             stopped_by: None,
+            carry: vec![],
         },
         Thread {
             id: 2,
@@ -90,6 +92,15 @@ fn checkpoint(agent: &str, version: u64, status: RunStatus, updated_at_ms: u64) 
             progress: Some(json!({"asks": ["review"], "messages": [{"role": "user", "text": "hi"}]})),
             error: Some(RunError::new(ErrorKind::Host, "flaky").in_step(&StepId::new("lookup"))),
             stopped_by: Some("timeout:lookup".into()),
+            carry: vec![SayRequest {
+                key: "lookup#1.edge.lead".into(),
+                run_id: RunId::new(),
+                step: StepId::new("lookup"),
+                to: "lead".into(),
+                message: "Looking up failed; reviewing.".into(),
+                metadata: Some(json!({"order": "A-1"})),
+                hook: Hook::Edge,
+            }],
         },
     ];
     let mut answers = IndexMap::new();

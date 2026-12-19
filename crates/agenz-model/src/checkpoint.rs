@@ -109,6 +109,10 @@ pub struct Thread {
     /// the run's `stopped_by` if the failure ends the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<String>,
+    /// Messages of the edge this thread took (`on_error: { to, say }`), told as its
+    /// next step starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carry: Vec<crate::ask::SayRequest>,
 }
 
 /// A branch thread's place in its parallel group.

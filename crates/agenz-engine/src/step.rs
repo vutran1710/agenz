@@ -49,6 +49,8 @@ pub(crate) struct StepJob {
     pub pending: IndexMap<String, AskRequest>,
     pub deadlines: IndexMap<String, u64>,
     pub progress: Progress,
+    /// Messages of the edge that led here, told before anything else.
+    pub carry: Vec<SayRequest>,
     /// A branch this step waited on failed: the step fails with its error (and the
     /// limit behind it).
     pub wait_error: Option<(RunError, Option<String>)>,
@@ -312,6 +314,12 @@ impl StepRun {
     async fn body(&self) -> Result<Body, RunError> {
         use agenz_model::Action;
         let mut locals = IndexMap::new();
+        for req in &self.job.carry {
+            if !self.progress().said.contains(&req.key) {
+                self.tell(req.clone()).await?;
+                self.progress().said.push(req.key.clone());
+            }
+        }
         if !self.resolve_inline(&check_exprs(&self.step), &mut locals).await? {
             return Ok(Body::Paused);
         }

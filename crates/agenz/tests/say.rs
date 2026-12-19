@@ -274,3 +274,21 @@ async fn mocked_runs_reach_no_channel() {
     assert_eq!(saids(&evs).len(), 2);
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// An `on_error` edge's `say:` is told as the run takes that edge: after the failing
+/// step ends, before the step it goes to does anything.
+#[tokio::test]
+async fn on_error_edge_says_at_target() {
+    let src = "name: t\ntools:\n  pay: {}\n  fix: {}\nsteps:\n  pay:\n    tool: pay\n    on_error: { to: fix, say: { user: \"Trying again after {{ $input }} failed.\" } }\n    next: end\n  fix:\n    tool: fix\n";
+    let b = AgentBuilder::from_source(src.to_string(), None)
+        .tool("pay", |_, _| async { Err(HostError::Failed { message: "card declined".into() }) })
+        .tool("fix", |_, _| async { Ok(json!("fixed")) });
+    let (evs, r) = events(b, "A-1").await;
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    let told = said("user", "Trying again after A-1 failed.", "edge");
+    let at = pos(&evs, &told);
+    let pay_ended = evs.iter().position(|e| *e == other("step_ended")).unwrap();
+    let fix_called = evs.iter().rposition(|e| *e == other("tool_called")).unwrap();
+    assert!(pay_ended < at && at < fix_called, "{evs:?}");
+    assert_eq!(saids(&evs).len(), 1);
+}

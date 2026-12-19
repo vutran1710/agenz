@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use agenz_model::checkpoint::CHECKPOINT_SCHEMA_VERSION;
 use agenz_model::{
-    Action, AgentRef, AskRequest, Branch, Checkpoint, ErrorKind, Event, MAIN_THREAD, OnError, OnLimit, OnMax, Program,
-    ReadyKind, RunError, RunId, RunInput, RunMeta, RunResult, RunStatus, Step, StepId, StoreError, Thread,
-    ThreadStatus, Wait, Write,
+    Action, AgentRef, AskRequest, Branch, Checkpoint, ErrorKind, Event, Hook, MAIN_THREAD, OnError, OnLimit, OnMax,
+    Program, ReadyKind, RunError, RunId, RunInput, RunMeta, RunResult, RunStatus, SayHook, SayRequest, Step, StepId,
+    StoreError, Thread, ThreadStatus, Wait, Write,
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -489,11 +489,12 @@ impl Driver {
         let view = self.view(id).clone();
         let input = self.input_of(id);
         let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
-        {
+        let carry = {
             let t = self.thread_mut(id);
             t.progress = Some(prog.to_value());
             t.status = ThreadStatus::Running;
-        }
+            std::mem::take(&mut t.carry)
+        };
         let token = self.sh.cancel.child_token();
         self.next_ticket += 1;
         let ticket = self.next_ticket;
@@ -511,6 +512,7 @@ impl Driver {
             pending: self.cp.pending.iter().map(|r| (r.key.clone(), r.clone())).collect(),
             deadlines: self.cp.ask_deadlines.clone(),
             progress: prog,
+            carry,
             wait_error,
             cancel: token.clone(),
         };
@@ -692,12 +694,61 @@ impl Driver {
                 }
             }
             OnError::Goto(s) => {
+                let carry = match self.edge_says(id, step, &step.on_error_say, &prog) {
+                    Ok(c) => c,
+                    Err(e2) => return self.fail_thread(id, e2.in_step(&step.id), None),
+                };
                 let t = self.thread_mut(id);
                 t.at = Some(s.clone());
                 t.status = ThreadStatus::Running;
+                t.carry = carry;
                 Ok(())
             }
         }
+    }
+
+    /// Render an edge's `say:` from where the thread is (the failing step's input and
+    /// the state before it), to be told as the thread's next step starts.
+    fn edge_says(&self, id: u32, step: &Step, says: &[SayHook], prog: &Progress) -> Result<Vec<SayRequest>, RunError> {
+        if says.is_empty() {
+            return Ok(vec![]);
+        }
+        let locals = IndexMap::new();
+        let input = self.input_of(id);
+        let scope = ThreadScope {
+            sh: &self.sh,
+            input: &input,
+            state: self.view(id),
+            masked: &prog.masked,
+            runs: &self.cp.runs,
+            steps: self.cp.steps_executed,
+            locals: &locals,
+        };
+        let runs = self.cp.runs.get(step.id.as_str()).copied().unwrap_or(1);
+        let branch = self.thread(id).and_then(|t| t.branch.as_ref()).map(|_| id);
+        let at = match branch {
+            Some(b) => format!("{}#{runs}.{b}", step.id),
+            None => format!("{}#{runs}", step.id),
+        };
+        let compiled = &self.sh.inner.compiled;
+        says.iter()
+            .map(|h| {
+                let message = compiled.render(h.message.id, &scope).map_err(RunError::from)?;
+                let metadata = match &h.metadata {
+                    Some(m) => Some(crate::scope::eval_value(compiled, m, &scope).map_err(RunError::from)?),
+                    None => None,
+                };
+                Ok(SayRequest {
+                    key: format!("{at}.edge.{}", h.to),
+                    run_id: self.sh.run_id,
+                    step: step.id.clone(),
+                    to: h.to.clone(),
+                    message,
+                    metadata,
+                    hook: Hook::Edge,
+                })
+            })
+            .collect()
     }
 
     fn go(&mut self, id: u32, from: &StepId, mv: Move, seq: u32) -> Flow {
@@ -764,6 +815,7 @@ impl Driver {
                 progress: None,
                 error: None,
                 stopped_by: None,
+                carry: vec![],
             });
         }
         let t = self.thread_mut(id);
@@ -993,6 +1045,7 @@ pub(crate) async fn start(inner: Arc<Inner>, input: RunInput, opts: RunOptions) 
             progress: None,
             error: None,
             stopped_by: None,
+            carry: vec![],
         }],
         runs: IndexMap::new(),
         steps_executed: 0,
