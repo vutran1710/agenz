@@ -64,6 +64,8 @@ pub enum Hook {
     After,
     /// A case's, or `on_error`'s, `say:`: the run takes that edge.
     Edge,
+    /// A prompt step's model called its say tool.
+    Tool,
 }
 
 impl Hook {
@@ -72,6 +74,7 @@ impl Hook {
             Hook::Before => "before",
             Hook::After => "after",
             Hook::Edge => "edge",
+            Hook::Tool => "tool",
         }
     }
 }

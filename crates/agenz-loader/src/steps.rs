@@ -8,9 +8,9 @@ use agenz_expr::ask::{AskCall, AskChoices, NAMED_ARGS, extract_asks};
 use agenz_expr::{Compiler, TypeEnv};
 use agenz_model::{
     Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, DEFAULT_MAX_TOOL_ROUNDS, DiagCode, Dur,
-    ExprRef, FieldType, MatchOn, ModelDecl, Need, Next, OnError, Pattern, PersonDecl, Pick, PromptAction, ReadyKind,
-    RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction, ToolDecl, Ty, TypeDef,
-    TypeTable, ValueExpr, Wait,
+    ExprRef, FieldType, MatchOn, ModelDecl, Need, Next, OnError, Pattern, PersonDecl, PersonTool, Pick, PromptAction,
+    ReadyKind, RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction, ToolDecl, Ty,
+    TypeDef, TypeTable, ValueExpr, Wait,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
@@ -957,6 +957,42 @@ impl<'a, 's> Pass2<'a, 's> {
         );
     }
 
+    /// A prompt step's ask tool (`<step>.ask`): the question is the call's `question`,
+    /// the choices its `choices` (none: free text); each call's request carries the
+    /// person, `pick` and `allow_other`, which `validate_answer` reads from it.
+    fn ask_tool(&mut self, step: &str, asks: &[PersonTool], node: &Node, path: &str) {
+        let people: Vec<String> = if asks.iter().any(|a| a.who.is_none()) {
+            self.people.keys().cloned().collect()
+        } else {
+            asks.iter().filter_map(|a| a.who.clone()).collect()
+        };
+        let saved = self.env.locals.clone();
+        self.env.locals.insert("question".into(), Ty::String);
+        self.env.locals.insert("choices".into(), Ty::List(Box::new(Ty::String)));
+        let names = ["question".to_string(), "choices".to_string()];
+        self.locals.extend(names.iter().cloned());
+        let question = self.template("{{ $question }}", node, path, None);
+        let choices = self.expr("$choices", node, path);
+        self.env.locals = saved;
+        self.locals.retain(|l| !names.contains(l));
+        let (Some(question), Some(expr)) = (question, choices) else { return };
+        let shape = AskShape {
+            people,
+            need: Need::Any,
+            choices: ChoiceSource::Expr { expr },
+            pick: Pick::One,
+            min: 1,
+            max: None,
+            allow_other: false,
+            timeout: None,
+            default: None,
+            choice_ty: Ty::String,
+            answer_ty: Ty::Json,
+            result_ty: Ty::Json,
+        };
+        self.declare_ask(agenz_model::ask_tool_id(step), AskSite::Tool, shape, question, IndexMap::new());
+    }
+
     /// A tool's confirmation, declared once with the tool's input fields bound.
     pub fn confirm(&mut self, spec: &crate::decls::ConfirmSpec, input: Option<&Ty>) {
         let people = people_of(&spec.people, &spec.path, self.people, self.d);
@@ -1138,15 +1174,42 @@ impl<'a, 's> Pass2<'a, 's> {
                 };
                 let model = self.model(n, path);
                 let mut tools = vec![];
+                let mut asks: Vec<PersonTool> = vec![];
+                let mut says: Vec<PersonTool> = vec![];
                 if let Some(t) = n.get("tools")
                     && let Some(list) = names(t, &join(path, "tools"), "a tool name", self.d)
                 {
-                    for (name, span) in list {
+                    let one = matches!(t.kind, NodeKind::Str(_));
+                    for (k, (name, span)) in list.into_iter().enumerate() {
                         let at = Node { kind: NodeKind::Null, span };
-                        if self.tool_ref(&name, &at, &join(path, "tools")) && !tools.contains(&name) {
+                        let tpath = if one { join(path, "tools") } else { format!("{}[{k}]", join(path, "tools")) };
+                        // A declared tool keeps its name; otherwise `ask`/`say` (with a
+                        // person after a dot) are the people tools.
+                        let person_tool = match name.split_once('.') {
+                            Some((verb @ ("ask" | "say"), who)) => Some((verb, Some(who.to_string()))),
+                            None if (name == "ask" || name == "say") && !self.tools.contains_key(&name) => {
+                                Some((if name == "ask" { "ask" } else { "say" }, None))
+                            }
+                            _ => None,
+                        };
+                        if let Some((verb, who)) = person_tool {
+                            if let Some(w) = &who
+                                && people_of(&[(w.clone(), span)], &tpath, self.people, self.d).is_empty()
+                            {
+                                continue;
+                            }
+                            let list = if verb == "ask" { &mut asks } else { &mut says };
+                            let pt = PersonTool { who };
+                            if !list.contains(&pt) {
+                                list.push(pt);
+                            }
+                        } else if self.tool_ref(&name, &at, &join(path, "tools")) && !tools.contains(&name) {
                             tools.push(name);
                         }
                     }
+                }
+                if !asks.is_empty() {
+                    self.ask_tool(id, &asks, n, &join(path, "tools"));
                 }
                 let max_tool_rounds = match get_u32(n, "max_tool_rounds", path, self.d) {
                     Some(0) => {
@@ -1163,7 +1226,7 @@ impl<'a, 's> Pass2<'a, 's> {
                 };
                 let returns = n.get("returns").map(|_| shape.result_ty.clone());
                 let (Some(prompt), Some(model)) = (prompt, model) else { return None };
-                Action::Prompt(PromptAction { prompt, system, model, tools, max_tool_rounds, returns })
+                Action::Prompt(PromptAction { prompt, system, model, tools, asks, says, max_tool_rounds, returns })
             }
             Act::Tool => {
                 let t = n.get("tool").expect("tool");

@@ -19,6 +19,19 @@ pub(crate) fn person_keys(decl: &AskDecl, base: &str) -> Vec<(String, String)> {
     }
 }
 
+/// A prompt step's tool ask, as one call sets it: `pick`, `allow_other`, and free text
+/// when the call offers no choices.
+pub(crate) fn for_call(decl: &AskDecl, pick: Pick, allow_other: bool, has_choices: bool) -> AskDecl {
+    let mut d = decl.clone();
+    d.pick = pick;
+    d.allow_other = allow_other;
+    if !has_choices {
+        d.choices = ChoiceSource::Text;
+        d.allow_other = false;
+    }
+    d
+}
+
 /// A person from the `ask:` block; the implicit `user` when the agent has none.
 pub(crate) fn person(program: &Program, name: &str) -> PersonDecl {
     program.people.get(name).cloned().unwrap_or_else(|| PersonDecl {
@@ -238,6 +251,13 @@ fn other_text(decl: &AskDecl, v: &Value) -> Result<String, String> {
 /// as a boolean) or `{"other": text}`; `pick: many` gives `{"picked": [...]}` plus
 /// `"other"` when given (a bare list is accepted as `picked`).
 pub fn validate_answer(program: &Program, decl: &AskDecl, req: &AskRequest, v: Value) -> Result<Value, String> {
+    let call;
+    let decl = if decl.site == AskSite::Tool {
+        call = for_call(decl, req.pick, req.allow_other, !req.choices.is_empty());
+        &call
+    } else {
+        decl
+    };
     match decl.pick {
         Pick::One => {
             if let Value::Object(o) = &v

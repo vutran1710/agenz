@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use agenz_model::schema::{SchemaMode, schema_for};
 use agenz_model::{
-    ChatRequest, ChatResponse, ErrorKind, GatewayError, GatewayKind, Program, ResponseFormat, RunError, ToolSpec, Ty,
+    ChatRequest, ChatResponse, ErrorKind, GatewayError, GatewayKind, PersonTool, Program, PromptAction, ResponseFormat,
+    RunError, ToolSpec, Ty,
 };
 use agenz_ports::{Cx, Registry, TokenSink};
 use serde_json::{Value, json};
@@ -132,6 +133,57 @@ pub(crate) fn tool_specs(p: &Program, tools: &[String], registry: &Registry) -> 
             }
         })
         .collect()
+}
+
+/// The ask and say tools of a prompt step (`ask_customer`, `ask`, `say_customer`, `say`).
+pub(crate) fn people_tool_specs(p: &Program, pa: &PromptAction) -> Vec<ToolSpec> {
+    let people: Vec<&String> = p.people.keys().collect();
+    let who = |props: &mut serde_json::Map<String, Value>, required: &mut Vec<&str>, t: &PersonTool| {
+        if t.who.is_none() {
+            props.insert("who".into(), json!({ "type": "string", "enum": people, "description": "Who to address." }));
+            required.insert(0, "who");
+        }
+    };
+    let mut out = vec![];
+    for t in &pa.asks {
+        let mut props = serde_json::Map::new();
+        let mut required = vec!["question"];
+        who(&mut props, &mut required, t);
+        props.insert("question".into(), json!({ "type": "string", "description": "The question, in plain words." }));
+        props.insert(
+            "choices".into(),
+            json!({ "type": "array", "items": { "type": "string" }, "description": "Answers to pick from. Leave out to take a free-text answer." }),
+        );
+        props.insert(
+            "pick".into(),
+            json!({ "type": "string", "enum": ["one", "many"], "description": "How many choices may be picked (default one)." }),
+        );
+        props.insert(
+            "allow_other".into(),
+            json!({ "type": "boolean", "description": "Whether the person may answer in their own words besides the choices (default no)." }),
+        );
+        let whom = t.who.as_deref().unwrap_or("a person");
+        out.push(ToolSpec {
+            name: t.name("ask"),
+            description: Some(format!("Ask {whom} a question and wait for the answer, which is this tool's result.")),
+            input_schema: json!({ "type": "object", "properties": props, "required": required }),
+        });
+    }
+    for t in &pa.says {
+        let mut props = serde_json::Map::new();
+        let mut required = vec!["message"];
+        who(&mut props, &mut required, t);
+        props.insert("message".into(), json!({ "type": "string", "description": "What to tell them." }));
+        props
+            .insert("metadata".into(), json!({ "type": "object", "description": "Data sent along with the message." }));
+        let whom = t.who.as_deref().unwrap_or("a person");
+        out.push(ToolSpec {
+            name: t.name("say"),
+            description: Some(format!("Tell {whom} something. It does not wait for a reply.")),
+            input_schema: json!({ "type": "object", "properties": props, "required": required }),
+        });
+    }
+    out
 }
 
 /// The structured-output format for `returns:`.

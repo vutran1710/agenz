@@ -219,10 +219,39 @@ pub struct PromptAction {
     /// Tools the model may call itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// `tools: [ask.<person>]` / `[ask]`: the model may ask a person (`<step>.ask`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<PersonTool>,
+    /// `tools: [say.<person>]` / `[say]`: the model may tell a person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says: Vec<PersonTool>,
     pub max_tool_rounds: u32,
     /// `returns:`; `None`: plain text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returns: Option<Ty>,
+}
+
+/// `ask.<person>` / `say.<person>` in a prompt step's `tools:` (`who` is the person), or
+/// bare `ask` / `say` (`who: None`: the model names a declared person).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonTool {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+}
+
+impl PersonTool {
+    /// The tool's name for the model: `ask_customer`, or `ask`.
+    pub fn name(&self, verb: &str) -> String {
+        match &self.who {
+            Some(p) => format!("{verb}_{p}"),
+            None => verb.to_string(),
+        }
+    }
+}
+
+/// The ask a prompt step's ask tool uses: `<step>.ask`.
+pub fn ask_tool_id(step: &str) -> AskId {
+    AskId::new(format!("{step}.ask"))
 }
 
 /// Default `max_tool_rounds` of a prompt step.
@@ -646,6 +675,9 @@ pub enum AskSite {
     Inline,
     /// A tool's `confirm:`, asked before every call; the id is `confirm:<tool>`.
     Confirm { tool: String },
+    /// A prompt step's ask tool; the id is `<step>.ask`. Each call sets the question,
+    /// the person and the options, kept in its request.
+    Tool,
     /// A ready-made step's fixed question; the id is the step name (`classify`) or
     /// `<step>.<field>` (`extract`).
     Ready,

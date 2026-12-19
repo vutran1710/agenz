@@ -662,6 +662,8 @@ impl Agent {
                     system: system.as_ref().map(|t| template(&mut c, &env, t)),
                     model: "default".into(),
                     tools: tools.clone(),
+                    asks: vec![],
+                    says: vec![],
                     max_tool_rounds: *max_tool_rounds,
                     returns: returns.clone(),
                 }),

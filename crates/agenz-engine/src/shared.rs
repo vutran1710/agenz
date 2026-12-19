@@ -158,6 +158,12 @@ pub(crate) struct PromptProgress {
     pub rounds: u32,
     /// Confirmations asked so far (`<step>.confirm.<n>`).
     pub confirms: u32,
+    /// Ask tool calls so far (`<step>.ask.<n>`).
+    #[serde(default)]
+    pub asks: u32,
+    /// Say tool calls so far.
+    #[serde(default)]
+    pub says: u32,
     /// The tool calls of the round in progress.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<CallProgress>,
@@ -168,7 +174,7 @@ pub(crate) struct CallProgress {
     pub id: String,
     pub name: String,
     pub args: Value,
-    /// The confirmation's ask key, once numbered.
+    /// The confirmation's (or the ask tool's) ask key, once numbered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<String>,
     /// The result given back to the model, once known.

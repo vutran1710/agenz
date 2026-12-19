@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use agenz_model::{
     AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, Hook, HostError, Message, Need,
-    Part, PromptAction, RunAction, RunError, SayHook, SayRequest, Step, StepId, ToolAction, ToolDecl, ToolRunner, Ty,
-    ValueExpr,
+    Part, PersonTool, Pick, PromptAction, RunAction, RunError, SayHook, SayRequest, Step, StepId, ToolAction, ToolDecl,
+    ToolRunner, Ty, ValueExpr,
 };
 use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
 use indexmap::IndexMap;
@@ -447,7 +447,7 @@ impl StepRun {
             err
         })?;
         self.sh.emitter.emit(Event::Said {
-            step: self.step.id.clone(),
+            step: req.step.clone(),
             branch: self.job.branch,
             to: req.to,
             message: req.message,
@@ -864,7 +864,7 @@ impl StepRun {
             let req = ChatRequest {
                 model: String::new(),
                 messages: messages.clone(),
-                tools: llm::tool_specs(p, &pa.tools, &self.sh.inner.registry),
+                tools: [llm::tool_specs(p, &pa.tools, &self.sh.inner.registry), llm::people_tool_specs(p, pa)].concat(),
                 response_format: pa.returns.as_ref().map(|t| llm::response_format(p, t)),
                 params: Default::default(),
                 stream: false,
@@ -872,7 +872,8 @@ impl StepRun {
             let cx = self.cx();
             let left = || self.left();
             let resp = llm::call_model(&self.sh, &pa.model, req, &cx, self.token_sink(), &left).await?;
-            if !(resp.message.tool_calls().is_empty() || pa.tools.is_empty()) {
+            let has_tools = !(pa.tools.is_empty() && pa.asks.is_empty() && pa.says.is_empty());
+            if has_tools && !resp.message.tool_calls().is_empty() {
                 return Ok(Turn::Calls(resp.message));
             }
             let text = resp.message.joined_text();
@@ -967,10 +968,104 @@ impl StepRun {
         }
     }
 
+    /// A call of the step's ask or say tool; `None` when the call is for another tool.
+    /// An ask waits for its answer (`Some(false)` while it does); the answer, as checked,
+    /// is the call's result. A say tells the person and gives `delivered`. Bad arguments
+    /// go back to the model as an error result.
+    async fn people_tool_call(
+        &self,
+        pa: &PromptAction,
+        pp: &mut PromptProgress,
+        i: usize,
+    ) -> Result<Option<bool>, RunError> {
+        let call = pp.calls[i].clone();
+        let ask = pa.asks.iter().find(|t| t.name("ask") == call.name);
+        let say = pa.says.iter().find(|t| t.name("say") == call.name);
+        let set = |pp: &mut PromptProgress, v: Value, is_error: bool| {
+            pp.calls[i].result = Some(v);
+            pp.calls[i].is_error = is_error;
+        };
+        let p = self.p();
+        if let Some(t) = ask {
+            let c = match ask_call(p, t, &call.args) {
+                Ok(c) => c,
+                Err(m) => {
+                    set(pp, json!({"error": format!("invalid arguments: {m}")}), true);
+                    return Ok(Some(true));
+                }
+            };
+            let key = match &pp.calls[i].confirm {
+                Some(k) => k.clone(),
+                None => {
+                    pp.asks += 1;
+                    let k = format!("{}.ask.{}", self.step.id, pp.asks);
+                    pp.calls[i].confirm = Some(k.clone());
+                    k
+                }
+            };
+            self.progress().prompt = Some(pp.clone());
+            let mut decl = ask::for_call(
+                self.decl(&agenz_model::ask_tool_id(self.step.id.as_str()))?,
+                c.pick,
+                c.allow_other,
+                c.choices.is_some(),
+            );
+            decl.people = vec![c.who];
+            let mut locals = IndexMap::new();
+            locals.insert("question".to_string(), Value::String(c.question));
+            locals.insert("choices".to_string(), Value::Array(c.choices.unwrap_or_default()));
+            return Ok(Some(match self.ask(&decl, &key, AskKind::Ask, &locals).await? {
+                None => false,
+                Some(got) => {
+                    set(pp, got.into_iter().next().map(|(_, v)| v).unwrap_or(Value::Null), false);
+                    true
+                }
+            }));
+        }
+        let Some(t) = say else { return Ok(None) };
+        let empty = Map::new();
+        let args = call.args.as_object().unwrap_or(&empty);
+        let parsed = call_person(p, t, args).and_then(|who| match args.get("message") {
+            Some(Value::String(m)) => Ok((who, m.clone())),
+            _ => Err("`message` is required text".to_string()),
+        });
+        let (who, message) = match parsed {
+            Ok(x) => x,
+            Err(m) => {
+                set(pp, json!({"error": format!("invalid arguments: {m}")}), true);
+                return Ok(Some(true));
+            }
+        };
+        pp.says += 1;
+        let runs = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
+        let at = match self.job.branch {
+            Some(b) => format!("{}#{runs}.{b}", self.step.id),
+            None => format!("{}#{runs}", self.step.id),
+        };
+        let req = SayRequest {
+            key: format!("{at}.tool.{}.{who}", pp.says),
+            run_id: self.sh.run_id,
+            step: self.step.id.clone(),
+            to: who,
+            message,
+            metadata: args.get("metadata").filter(|m| !m.is_null()).cloned(),
+            hook: Hook::Tool,
+        };
+        match self.tell(req).await {
+            Ok(()) => set(pp, json!("delivered"), false),
+            Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
+            Err(e) => set(pp, json!({"error": e.message}), true),
+        }
+        Ok(Some(true))
+    }
+
     /// One tool call the model asked for. A tool error, an unknown tool or invalid
     /// arguments go back to the model as an error result. Returns `false` while the
     /// call's confirmation waits for a person.
     async fn model_tool_call(&self, pa: &PromptAction, pp: &mut PromptProgress, i: usize) -> Result<bool, RunError> {
+        if let Some(done) = self.people_tool_call(pa, pp, i).await? {
+            return Ok(done);
+        }
         let call = pp.calls[i].clone();
         let set = |pp: &mut PromptProgress, v: Value, is_error: bool| {
             pp.calls[i].result = Some(v);
@@ -1025,6 +1120,62 @@ impl StepRun {
         }
         Ok(true)
     }
+}
+
+/// An ask tool call's arguments.
+struct AskCall {
+    who: String,
+    question: String,
+    choices: Option<Vec<Value>>,
+    pick: Pick,
+    allow_other: bool,
+}
+
+/// `who`: the tool's own person, else the call's, which must be declared.
+fn call_person(p: &agenz_model::Program, tool: &PersonTool, args: &Map<String, Value>) -> Result<String, String> {
+    match &tool.who {
+        Some(w) => Ok(w.clone()),
+        None => match args.get("who").and_then(Value::as_str) {
+            Some(w) if p.people.contains_key(w) => Ok(w.to_string()),
+            Some(w) => Err(format!("no person named `{w}`")),
+            None => Err("`who` is required".into()),
+        },
+    }
+}
+
+fn ask_call(p: &agenz_model::Program, tool: &PersonTool, args: &Value) -> Result<AskCall, String> {
+    let empty = Map::new();
+    let args = args.as_object().unwrap_or(&empty);
+    let who = call_person(p, tool, args)?;
+    let question = match args.get("question") {
+        Some(Value::String(q)) if !q.trim().is_empty() => q.clone(),
+        _ => return Err("`question` is required text".into()),
+    };
+    let choices = match args.get("choices") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(items)) if items.iter().all(Value::is_string) => {
+            if items.is_empty() {
+                None
+            } else {
+                Some(items.clone())
+            }
+        }
+        Some(_) => return Err("`choices` is a list of text".into()),
+    };
+    let pick = match args.get("pick").and_then(|v| if v.is_null() { None } else { Some(v) }) {
+        None => Pick::One,
+        Some(v) => match v.as_str() {
+            Some("one") => Pick::One,
+            Some("many") => Pick::Many,
+            _ => return Err("`pick` is `one` or `many`".into()),
+        },
+    };
+    let allow_other = match args.get("allow_other") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("`allow_other` is true or false".into()),
+    };
+    Ok(AskCall { who, question, choices, pick, allow_other })
 }
 
 enum Confirm {
