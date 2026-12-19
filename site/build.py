@@ -114,7 +114,21 @@ def rewrite_links(body: str, source: str) -> str:
     return HREF.sub(fix, body)
 
 
+TABLE = re.compile(r"<table>.*?</table>", re.S)
+CODE = re.compile(r"<code>(.*?)</code>", re.S)
+# Code in a table cell may break after punctuation, so narrow screens wrap
+# `limits.step_timeout` at the dot instead of scrolling the table.
+BREAK_AFTER = re.compile(r"([._/,(=|]|::|&lt;|&gt;)(?=\w|&lt;|\$|\{)|([a-z])(?=[A-Z][a-z])")
+
+
 def wrap_tables(body: str) -> str:
+    def soften(t: re.Match) -> str:
+        def mark(m: re.Match) -> str:
+            return (m.group(1) or m.group(2)) + "<wbr>"
+
+        return CODE.sub(lambda c: "<code>" + BREAK_AFTER.sub(mark, c.group(1)) + "</code>", t.group(0))
+
+    body = TABLE.sub(soften, body)
     return body.replace("<table>", '<div class="table-wrap"><table>').replace("</table>", "</table></div>")
 
 

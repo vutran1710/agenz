@@ -355,7 +355,8 @@ main section > p { max-width: var(--measure); }
 .docs-nav a:hover { background: var(--panel-2); }
 .docs-nav a[aria-current="page"] { background: var(--panel); color: var(--red); font-weight: 600; }
 
-.prose { max-width: 46rem; min-width: 0; padding-bottom: 2rem; }
+/* margin and padding reset the landing page's main rule: auto margins would size the column to its widest code line. */
+.prose { max-width: 46rem; min-width: 0; margin: 0; padding: 0 0 2rem; overflow-wrap: break-word; }
 .prose > :first-child { margin-top: 0; }
 .prose h1 { font-size: 2.4rem; font-weight: 800; line-height: 1.08; letter-spacing: -0.025em; margin: 0 0 1.25rem; }
 .prose h2 { font-size: 1.45rem; font-weight: 800; letter-spacing: -0.01em; margin: 3.2rem 0 0.75rem; }
@@ -396,9 +397,17 @@ main section > p { max-width: var(--measure); }
   /* The map scales down with the screen; its labels are set larger to stay readable. */
   .route-map text { font-size: 26px; }
   .route-map text.kind, .route-map .branch-label { font-size: 20px; }
+  /* Larger labels need wider line spacing: kinds above a stop move up, kinds below move down. */
+  .route-map svg { margin-top: 1rem; }
+  .route-map .stop.interchange .kind, .route-map .stop.approve .kind { transform: translateY(-12px); }
+  .route-map .stop:not(.interchange):not(.approve) .kind { transform: translateY(8px); }
+  .route-map .end text { text-anchor: end; transform: translateX(8px); }
   .events li { grid-template-columns: minmax(0, 1fr); }
   .events li + li { margin-top: 0.3rem; }
   .code pre { font-size: 0.66rem; }
+  .prose table { font-size: 0.8rem; min-width: 0; }
+  .prose th, .prose td { padding: 0.45rem 0.5rem; }
+  .prose pre { font-size: 0.74rem; padding: 0.85rem 0.9rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
