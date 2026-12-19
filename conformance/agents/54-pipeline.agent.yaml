@@ -18,14 +18,15 @@ steps:
     next:
       late: sorted
       broken: draft
-      unclear: clarify
+      unclear: again
+  again:                                 # one clarifying question at most
+    match: $run.runs.clarify < 1
+    next: { yes: clarify, no: refused }
   clarify:
     ask:
       customer: What went wrong?
     choices: Problem
     allow_other: true
-    max_runs: 1
-    on_max: refused
     next: topic
   draft:
     prompt: "Apologise for this: {{ $input }}"

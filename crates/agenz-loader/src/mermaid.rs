@@ -1,9 +1,9 @@
 //! Mermaid flowchart of a program: default edges, case labels, parallel groups and
-//! their joins, and the `max_runs` bound of each step in a cycle.
+//! their joins.
 
 use std::fmt::Write as _;
 
-use agenz_model::{Action, Next, OnError, OnMax, Program, ReadyKind, SayHook, Step, Target};
+use agenz_model::{Action, Next, OnError, Program, ReadyKind, SayHook, Step, Target};
 
 /// `tells customer, lead`: who a hook list tells.
 fn tells(says: &[SayHook]) -> Option<String> {
@@ -28,9 +28,6 @@ const END: &str = "end_((end))";
 
 fn node(id: &str, step: &Step) -> String {
     let mut label = format!("{id}<br/><i>{}</i>", step.kind_name());
-    if let Some(m) = &step.max_runs {
-        let _ = write!(label, "<br/>max {} runs", m.max);
-    }
     let hooks: Vec<SayHook> = step.say_before.iter().chain(&step.say).cloned().collect();
     if let Some(t) = tells(&hooks) {
         let _ = write!(label, "<br/>{t}");
@@ -105,18 +102,6 @@ pub fn graph(program: &Program) -> String {
                 None => "on error".into(),
             };
             let _ = writeln!(out, "  {} -. \"{}\" .-> {}", node_id(from), esc(&label), node_id(t.as_str()));
-        }
-        if let Some(m) = &step.max_runs {
-            match &m.on_max {
-                OnMax::Goto(t) => {
-                    let _ =
-                        writeln!(out, "  {} -. \"after {} runs\" .-> {}", node_id(from), m.max, node_id(t.as_str()));
-                }
-                OnMax::Stop => {
-                    let _ = writeln!(out, "  {} -. \"after {} runs: stop\" .-> {END}", node_id(from), m.max);
-                }
-                OnMax::Fail => {}
-            }
         }
     }
     out

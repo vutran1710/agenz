@@ -1,5 +1,5 @@
-# The job never finishes: after five polls, a sixth would pass max_runs, so the run
-# goes to on_max (`gave_up`). Reaching on_max this way is not a limit stop.
+# The job never finishes: after five polls `check` routes on `$run.runs.poll` to
+# `gave_up`. That is a route, not a limit stop.
 agent: ../agents/30-run-meta.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: job-7

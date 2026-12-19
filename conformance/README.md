@@ -39,7 +39,7 @@ Where the diagnostic points:
 | Unknown or removed key (`Parse`) | the key itself: `descripton`, `steps.review.retuns` |
 | Value of the wrong form (`Parse`) | its key: `steps.sections.pick`, `limits.on_limit` |
 | An inline type, or a type name that is not known (`TypeMismatch`) | the key that holds it: `steps.review.returns`, `steps.a.choices`, `tools.t.input` |
-| A name that is not known | the key that holds it: `steps.a.next`, `steps.a.on_max`, `steps.a.wait`, `steps.a.tool`, `steps.a.ask`, `steps.a.say`, `tools.t.confirm`, `models.m.via` |
+| A name that is not known | the key that holds it: `steps.a.next`, `steps.a.wait`, `steps.a.tool`, `steps.a.ask`, `steps.a.say`, `tools.t.confirm`, `models.m.via` |
 | An item of a list | the list's key and the item's index from 0: `steps.a.next[1]` for `next: [b, typo]` |
 | A case | `steps.a.next.<case>` |
 | A `$` reference, a value of the wrong type | the deepest key holding it: `steps.a.prompt`, `steps.a.with.amount`, `steps.a.save` (`steps.a` when the step saves under its own name) |

@@ -10,17 +10,16 @@ use agenz_engine::{Engine, EngineOptions, MockReply, RunOptions, StepMocks};
 use agenz_expr::{Compiled, Compiler, TypeEnv};
 use agenz_model::{
     Action, AskAction, AskDecl, AskId, AskSite, Case, Channel, Check, ChoiceSource, Digest, Dur, EventEnvelope,
-    ExprRef, FieldType, GatewayDecl, GatewayKind, Limits, MatchOn, MaxRuns, ModelDecl, Need, Next, OnError, OnMax,
-    Pattern, PersonDecl, Pick, Program, PromptAction, Ready, ReadyAction, RecordTy, Requirements, RunAction, RunInput,
-    RunResult, Step, StepId, SumTy, TemplateRef, ToolAction, ToolDecl, ToolRunner, Ty, TypeDef, TypeTable, ValueExpr,
-    Wait,
+    ExprRef, FieldType, GatewayDecl, GatewayKind, Limits, MatchOn, ModelDecl, Need, Next, OnError, Pattern, PersonDecl,
+    Pick, Program, PromptAction, Ready, ReadyAction, RecordTy, Requirements, RunAction, RunInput, RunResult, Step,
+    StepId, SumTy, TemplateRef, ToolAction, ToolDecl, ToolRunner, Ty, TypeDef, TypeTable, ValueExpr, Wait,
 };
 use agenz_ports::{Clock, LlmAdapter};
 use agenz_testkit::{FnHost, MemStore};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
 
-pub use agenz_model::{OnError as OE, OnMax as OM, Pattern as P, Wait as W};
+pub use agenz_model::{OnError as OE, Pattern as P, Wait as W};
 
 // -------------------------------------------------------------------------------------
 // Values
@@ -179,7 +178,6 @@ pub struct S {
     next: N,
     match_on: Vec<V>,
     wait: Wait,
-    max_runs: Option<MaxRuns>,
     checks: Vec<(String, Ty, Option<String>)>,
     timeout: Option<Dur>,
     on_error: OnError,
@@ -196,7 +194,6 @@ impl S {
             next: N::Default,
             match_on: vec![],
             wait: Wait::All,
-            max_runs: None,
             checks: vec![],
             timeout: None,
             on_error: OnError::Fail,
@@ -285,10 +282,6 @@ impl S {
     }
     pub fn wait(mut self, w: Wait) -> Self {
         self.wait = w;
-        self
-    }
-    pub fn max_runs(mut self, max: u32, on_max: OnMax) -> Self {
-        self.max_runs = Some(MaxRuns { max, on_max });
         self
     }
     pub fn check(mut self, value: &str, ty: Ty, cond: Option<&str>) -> Self {
@@ -532,9 +525,6 @@ impl Agent {
             if let OnError::Goto(g) = &spec.on_error {
                 todo.push(g.to_string());
             }
-            if let Some(MaxRuns { on_max: OnMax::Goto(g), .. }) = &spec.max_runs {
-                todo.push(g.to_string());
-            }
         }
         out
     }
@@ -765,7 +755,6 @@ impl Agent {
                     next,
                     match_on,
                     wait: s.wait.clone(),
-                    max_runs: s.max_runs.clone(),
                     checks,
                     timeout: s.timeout,
                     on_error: s.on_error.clone(),

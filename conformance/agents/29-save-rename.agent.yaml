@@ -10,9 +10,8 @@ steps:
   write:
     prompt: "Write tagline variant {{ $run.runs.write }} for {{ $run.input }}"
     save: drafts
-    max_runs: 3
-    on_max: pick
-    next: write
+    match: $run.runs.write < 3           # three variants
+    next: { yes: write, no: pick }
   pick:
     prompt: "Pick the best tagline from: {{ $drafts }}"
     save: choice

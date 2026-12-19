@@ -1,5 +1,5 @@
-# Three rounds of note -> link -> tag -> price -> high -> low -> latest; the fourth
-# `note` would pass max_runs, so the run goes to `done`.
+# Three rounds of note -> link -> tag -> price -> high -> low -> latest; after the
+# third, `latest` routes on `$run.runs.note` to `done`.
 agent: ../agents/28-reducers.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: make the build faster

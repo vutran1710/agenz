@@ -1,4 +1,4 @@
-//! Limits, `on_limit`, `max_runs`/`on_max`, timeouts, cancellation and `stopped_by`.
+//! Limits, `on_limit`, timeouts, cancellation and `stopped_by`.
 
 use std::time::Duration;
 
@@ -13,12 +13,14 @@ fn host() -> FnHost {
     FnHost::new().tool("echo", Ok).slow_tool("slow", Duration::from_millis(100), Ok)
 }
 
-/// A step that loops on itself, counting its runs.
-fn looping(max_runs: Option<(u32, OM)>) -> Vec<S> {
-    let mut s = S::tool("loop", "echo").with(ex("$run.runs.loop")).cases(vec![(P::Any, to("loop"))]);
-    if let Some((n, on)) = max_runs {
-        s = s.max_runs(n, on);
+/// A step that loops on itself, counting its runs; with `out`, it leaves after that
+/// many runs.
+fn looping(out: Option<i64>) -> Vec<S> {
+    let mut cases = vec![(P::Any, to("loop"))];
+    if let Some(n) = out {
+        cases.insert(0, (P::Value(json!(n)), to("after")));
     }
+    let s = S::tool("loop", "echo").with(ex("$run.runs.loop")).cases(cases);
     vec![s, S::ret("after", obj([("loops", ex("$loop"))]))]
 }
 
@@ -49,19 +51,21 @@ fn case(
 
 #[rstest]
 #[case::max_steps_fails(case(
-    Agent::new(looping(Some((100, OM::Fail)))).limits(limits(|l| l.max_steps = 5)),
+    Agent::new(looping(None)).limits(limits(|l| l.max_steps = 5)),
     RunStatus::Failed, Some("max_steps"), Some(ErrorKind::Limit), None, 5))]
 #[case::max_steps_stops(case(
-    Agent::new(looping(Some((100, OM::Fail)))).limits(limits(|l| { l.max_steps = 5; l.on_limit = OnLimit::Stop; })),
+    Agent::new(looping(None)).limits(limits(|l| { l.max_steps = 5; l.on_limit = OnLimit::Stop; })),
     RunStatus::Stopped, Some("max_steps"), None, Some(json!(5)), 5))]
-#[case::max_runs_stop(case(
-    Agent::new(looping(Some((3, OM::Stop)))),
-    RunStatus::Stopped, Some("max_runs:loop"), None, Some(json!(3)), 3))]
-#[case::max_runs_fail(case(
-    Agent::new(looping(Some((3, OM::Fail)))),
-    RunStatus::Failed, Some("max_runs:loop"), Some(ErrorKind::Limit), None, 3))]
-#[case::max_runs_goto(case(
-    Agent::new(looping(Some((3, OM::Goto("after".into()))))),
+#[case::default_max_steps_bounds_a_cycle(case(
+    Agent::new(looping(None)),
+    RunStatus::Failed,
+    Some("max_steps"),
+    Some(ErrorKind::Limit),
+    None,
+    100
+))]
+#[case::run_count_routes_out(case(
+    Agent::new(looping(Some(3))),
     RunStatus::Completed, None, None, Some(json!({"loops": 3})), 4))]
 #[case::step_timeout_fails_the_run(case(
     Agent::new(vec![S::tool("s", "slow").timeout(50)]),

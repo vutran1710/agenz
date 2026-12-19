@@ -1,5 +1,5 @@
-# Still unclear after the customer's own words: `clarify` would ask again, so the run goes
-# to its `on_max`, which says what the desk handles.
+# Still unclear after the customer's own words: `again` routes on `$run.runs.clarify` to
+# `refuse`, which says what the desk handles.
 agent: ../refund-desk.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 context: { order_id: A-1 }

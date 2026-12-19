@@ -1,7 +1,0 @@
-# expect: UnboundedCycle @ steps.a
-name: t
-model: anthropic/claude-haiku-5-5
-steps:
-  a:
-    prompt: hi
-    next: a

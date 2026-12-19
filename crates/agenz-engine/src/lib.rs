@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use agenz_expr::Compiled;
 use agenz_model::{
-    Checkpoint, EventEnvelope, Next, OnError, OnMax, Program, RunId, RunInput, RunMeta, RunResult, RunStatus, StepId,
+    Checkpoint, EventEnvelope, Next, OnError, Program, RunId, RunInput, RunMeta, RunResult, RunStatus, StepId,
     StoreError, Target,
 };
 use agenz_ports::{CheckpointStore, Clock, Host, LlmAdapter, Registry, SystemClock};
@@ -206,11 +206,6 @@ impl Inner {
                 Next::Cases { cases } => cases.iter().for_each(|c| push_target(&c.target)),
             }
             if let OnError::Goto(s) = &step.on_error {
-                todo.push(s.clone());
-            }
-            if let Some(m) = &step.max_runs
-                && let OnMax::Goto(s) = &m.on_max
-            {
                 todo.push(s.clone());
             }
         }

@@ -17,8 +17,6 @@ steps:
     prompt: |
       Write about {{ $run.input }}.
       {% if $review %}Fix: {{ $review.notes }}{% endif %}
-    max_runs: 3
-    on_max: stop
   review:
     prompt: "Review {{ $draft }}"
     returns: Review

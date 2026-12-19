@@ -1,5 +1,5 @@
 # $run.runs.<step> counts one step's runs and $run.steps all step runs so far,
-# including the step running now. `poll` bounds the poll/check cycle with max_runs.
+# including the step running now. `check` ends the poll/check cycle after five polls.
 name: job-poller
 model: anthropic/claude-haiku-5-5
 
@@ -10,13 +10,12 @@ steps:
   poll:
     tool: poll_job
     with: { job: $run.input }
-    max_runs: 5
-    on_max: gave_up
   check:
-    match: $poll.done == true
+    match: [$poll.done == true, $run.runs.poll < 5]   # five polls at most
     next:
-      yes: finished
-      no: poll
+      "yes, _": finished
+      "no, yes": poll
+      "no, no": gave_up
   finished:
     return: { done: true, polls: $run.runs.poll, steps: $run.steps, run_id: $run.id }
   gave_up:

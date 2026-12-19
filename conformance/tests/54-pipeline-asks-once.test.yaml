@@ -1,5 +1,5 @@
-# Still unclear after one answer: `clarify` would run again, so the run goes to its
-# `on_max`, which receives what `clarify` would have received.
+# Still unclear after one answer: `again` routes on `$run.runs.clarify` to `refused`,
+# passing on what it received, the customer's answer.
 agent: ../agents/54-pipeline.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: something is wrong

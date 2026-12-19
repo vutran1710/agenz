@@ -141,7 +141,7 @@ fn failed(agent: Agent, mocks: Mocks, steps: &'static [&'static str], kind: Erro
     Mocks::new().value("p", json!("not a number")), &["p"], ErrorKind::InvalidOutput))]
 #[case::prompt_reruns_in_a_cycle(ok(
     Agent::new(vec![
-        S::prompt("p", "hi").returns(Ty::Int).save("n").max_runs(3, OM::Stop)
+        S::prompt("p", "hi").returns(Ty::Int).save("n")
             .cases(vec![(P::Value(json!(3)), T::End), (P::Any, to("p"))]),
     ]),
     Mocks::new().value("p", json!(1)).value("p", json!(2)).value("p", json!(3)),
@@ -180,7 +180,7 @@ async fn saves_through_reducers(#[case] ft: FieldType, #[case] writes: &[Value],
 #[tokio::test]
 async fn scope_reads() {
     let agent = Agent::new(vec![
-        echo("a", lit(json!(1))).max_runs(2, OM::Fail),
+        echo("a", lit(json!(1))),
         S::ret(
             "out",
             obj([

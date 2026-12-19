@@ -16,7 +16,7 @@ use crate::yaml::{Node, NodeKind};
 struct Out {
     /// `next:` targets (cases, lists, the step written after): carry what it passes on.
     next: Vec<String>,
-    /// `on_error:` and `on_max:` steps: carry what the step itself received.
+    /// `on_error:` steps: carry what the step itself received.
     same: Vec<String>,
     /// `on_error: skip`: the `next:` targets may also get what it received.
     skip: bool,
@@ -51,14 +51,12 @@ fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
     }
     let mut same = vec![];
     let mut skip = false;
-    for key in ["on_error", "on_max"] {
-        // `on_error: { to: step, say: … }`: its target.
-        let v = n.get(key).map(|v| v.get("to").unwrap_or(v));
-        match v.and_then(Node::as_str) {
-            Some("skip") if key == "on_error" => skip = true,
-            Some("fail" | "stop") | None => {}
-            Some(s) => same.push(s.to_string()),
-        }
+    // `on_error: { to: step, say: … }`: its target.
+    let v = n.get("on_error").map(|v| v.get("to").unwrap_or(v));
+    match v.and_then(Node::as_str) {
+        Some("skip") => skip = true,
+        Some("fail") | None => {}
+        Some(s) => same.push(s.to_string()),
     }
     Out { next, same, skip }
 }

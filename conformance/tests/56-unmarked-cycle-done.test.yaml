@@ -1,0 +1,11 @@
+# The job finishes on the second poll: the cycle ends on its own.
+agent: ../agents/56-unmarked-cycle.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: job-2
+mock:
+  tool_sequences:
+    poll_job: [{ done: false }, { done: true }]
+expect:
+  status: completed
+  runs: { poll: 2 }
+  output: { done: true }

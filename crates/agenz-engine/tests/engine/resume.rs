@@ -67,9 +67,12 @@ fn pausing(name: &str) -> (Agent, Value, Value) {
         ),
         "loop" => (
             Agent::new(vec![
-                S::tool("n", "echo").with(ex("$run.runs.n")).save("count"),
+                // After the third `n`, the run leaves the cycle without asking again.
+                S::tool("n", "echo")
+                    .with(ex("$run.runs.n"))
+                    .save("count")
+                    .cases(vec![(P::Value(json!(3)), to("done")), (P::Any, to("again"))]),
                 S::ask("again", AskSpec::new("Again?"))
-                    .max_runs(2, OM::Goto("done".into()))
                     .cases(vec![(P::Value(json!(true)), to("n")), (P::Any, to("done"))]),
                 S::ret("done", ex("$count")),
             ])

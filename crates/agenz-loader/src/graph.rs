@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
-use agenz_model::{Action, DiagCode, FieldType, Next, OnMax, Span, Step, StepId, Target, ToolDecl, TypeTable, Wait};
+use agenz_model::{Action, DiagCode, FieldType, Next, Span, Step, StepId, Target, ToolDecl, TypeTable, Wait};
 use indexmap::IndexMap;
 
 use crate::diags::{Diags, join};
@@ -21,7 +21,6 @@ enum Edge {
     /// A case of `next:`.
     Case,
     OnError,
-    OnMax,
 }
 
 /// A `next: [a, b]` site: the step, which case (if any, with its key), and the branch
@@ -137,13 +136,6 @@ fn build(steps: &IndexMap<StepId, Step>) -> (Graph, Vec<Fork>) {
         {
             out.push((j, Edge::OnError));
         }
-        if let Some(m) = &s.max_runs {
-            match &m.on_max {
-                OnMax::Goto(t) => out.extend(index.get(t).map(|&j| (j, Edge::OnMax))),
-                OnMax::Stop => out.push((n, Edge::OnMax)),
-                OnMax::Fail => {}
-            }
-        }
     }
     (Graph { n, succ }, forks)
 }
@@ -214,23 +206,6 @@ pub(crate) fn analyze(
                 ),
             );
         }
-    }
-
-    // Cycles: every cycle needs a step with `max_runs`.
-    let bounded: Vec<bool> = steps.values().map(|s| s.max_runs.is_some()).collect();
-    for scc in sccs(&g, &bounded) {
-        let first = *scc.iter().min().expect("non-empty");
-        let mut order: Vec<usize> = scc.into_iter().collect();
-        order.sort();
-        d.push(
-            DiagCode::UnboundedCycle,
-            &path(first),
-            span(first),
-            format!(
-                "steps {} form a cycle with no `max_runs`: add `max_runs:` (and `on_max:`) to one of them so the loop ends",
-                names(&id_refs, order).join(", ")
-            ),
-        );
     }
 
     // Joins and branch regions.
@@ -413,7 +388,7 @@ pub(crate) fn analyze(
     // How runs end.
     let mut ends: Vec<(usize, &'static str)> = vec![];
     for (i, s) in steps.values().enumerate() {
-        let ends_here = g.succ[i].iter().any(|&(y, k)| y == exit && k != Edge::OnMax);
+        let ends_here = g.succ[i].iter().any(|&(y, _)| y == exit);
         if !ends_here || !reachable.contains(&i) {
             continue;
         }
@@ -497,72 +472,4 @@ pub(crate) fn analyze(
             *may_write = mw;
         }
     }
-}
-
-/// Strongly connected parts of the graph without bounded steps that contain a cycle.
-fn sccs(g: &Graph, bounded: &[bool]) -> Vec<BTreeSet<usize>> {
-    // Tarjan, iterative enough for agent-sized graphs (recursion depth = steps).
-    struct T<'a> {
-        g: &'a Graph,
-        bounded: &'a [bool],
-        index: Vec<Option<usize>>,
-        low: Vec<usize>,
-        on: Vec<bool>,
-        stack: Vec<usize>,
-        next: usize,
-        out: Vec<BTreeSet<usize>>,
-    }
-    impl T<'_> {
-        fn succ(&self, v: usize) -> Vec<usize> {
-            self.g.succ[v].iter().map(|(y, _)| *y).filter(|&y| y < self.g.n && !self.bounded[y]).collect()
-        }
-        fn visit(&mut self, v: usize) {
-            self.index[v] = Some(self.next);
-            self.low[v] = self.next;
-            self.next += 1;
-            self.stack.push(v);
-            self.on[v] = true;
-            for w in self.succ(v) {
-                match self.index[w] {
-                    None => {
-                        self.visit(w);
-                        self.low[v] = self.low[v].min(self.low[w]);
-                    }
-                    Some(iw) if self.on[w] => self.low[v] = self.low[v].min(iw),
-                    _ => {}
-                }
-            }
-            if Some(self.low[v]) == self.index[v] {
-                let mut comp = BTreeSet::new();
-                while let Some(w) = self.stack.pop() {
-                    self.on[w] = false;
-                    comp.insert(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                let cyclic = comp.len() > 1 || self.succ(v).contains(&v);
-                if cyclic {
-                    self.out.push(comp);
-                }
-            }
-        }
-    }
-    let n = g.n;
-    let mut t = T {
-        g,
-        bounded,
-        index: vec![None; n],
-        low: vec![0; n],
-        on: vec![false; n],
-        stack: vec![],
-        next: 0,
-        out: vec![],
-    };
-    for v in 0..n {
-        if !t.bounded[v] && t.index[v].is_none() {
-            t.visit(v);
-        }
-    }
-    t.out
 }

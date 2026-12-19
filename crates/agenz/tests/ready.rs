@@ -221,7 +221,6 @@ steps:
     type: extract
     returns: Ref
     ask: customer
-    max_runs: 2
     next: s
 "#;
 

@@ -136,16 +136,15 @@ steps:
       {% if $review %}Fix this: {{ $review.notes }}{% endif %}
     system: Be brief and kind. Answer only what was asked.
     tools: [lookup_invoice]
-    max_runs: 3                    # `review` can send the run back here
-    on_max: log
 
   review:
     prompt: "Is this reply correct and polite? {{ $reply }}"
     returns: Review
-    match: $review.ok
+    match: [$review.ok, $run.runs.reply < 3]
     next:
-      yes: log
-      no: reply                    # the cycle
+      "yes, _": log
+      "no, yes": reply             # the cycle: three replies at most
+      "no, no": log
 
   log:
     run: log_conversation          # app handler, or HTTP in server mode

@@ -15,8 +15,6 @@ steps:
   poll:
     tool: poll_job
     with: { job: $run.input }
-    max_runs: 10
-    on_max: fail
   check:
     match: $poll.done == true
     next:

@@ -19,8 +19,8 @@ pub mod yaml;
 
 use agenz_expr::{Compiled, Compiler, TypeEnv};
 use agenz_model::{
-    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, MaxRuns, ModelDecl,
-    Next, OnError, OnMax, Program, ReadyKind, Requirements, Step, StepId, Target, ToolRunner, Ty, channel_kind,
+    Action, Caps, DiagCode, Diagnostic, FieldType, GatewayDecl, GatewayKind, Level, LoadErrors, ModelDecl, Next,
+    OnError, Program, ReadyKind, Requirements, Step, StepId, Target, ToolRunner, Ty, channel_kind,
 };
 use indexmap::{IndexMap, IndexSet};
 
@@ -418,7 +418,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
 fn join_input(steps: &IndexMap<StepId, Step>, reads: &[Reads], srcs: &[StepSrc], d: &mut Diags) {
     // Where parallel branches meet, a step has no single previous step: it receives
     // nothing. So does every step it hands its input on to (a routing step, `say`,
-    // `classify`, `guard`, `on_error: skip`, `on_error:` and `on_max:` steps): `from[i]`
+    // `classify`, `guard`, `on_error: skip` and `on_error:` steps): `from[i]`
     // names the join step `i` gets its nothing from.
     let mut from: Vec<Option<StepId>> = vec![None; steps.len()];
     let mut work: Vec<usize> = vec![];
@@ -451,9 +451,6 @@ fn join_input(steps: &IndexMap<StepId, Step>, reads: &[Reads], srcs: &[StepSrc],
             }
         }
         if let OnError::Goto(t) = &s.on_error {
-            to.push(t);
-        }
-        if let Some(MaxRuns { on_max: OnMax::Goto(t), .. }) = &s.max_runs {
             to.push(t);
         }
         for t in to {

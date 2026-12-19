@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use agenz_model::checkpoint::CHECKPOINT_SCHEMA_VERSION;
 use agenz_model::{
-    Action, AgentRef, AskRequest, Branch, Checkpoint, ErrorKind, Event, Hook, MAIN_THREAD, OnError, OnLimit, OnMax,
-    Program, ReadyKind, RunError, RunId, RunInput, RunMeta, RunResult, RunStatus, SayHook, SayRequest, Step, StepId,
-    StoreError, Thread, ThreadStatus, Wait, Write,
+    Action, AgentRef, AskRequest, Branch, Checkpoint, ErrorKind, Event, Hook, MAIN_THREAD, OnError, OnLimit, Program,
+    ReadyKind, RunError, RunId, RunInput, RunMeta, RunResult, RunStatus, SayHook, SayRequest, Step, StepId, StoreError,
+    Thread, ThreadStatus, Wait, Write,
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -287,79 +287,52 @@ impl Driver {
     /// Returns whether anything changed.
     fn advance(&mut self, id: u32) -> Flow<bool> {
         let p = self.p();
-        let mut changed = false;
-        for _ in 0..p.steps.len() + 2 {
-            let Some(t) = self.thread(id) else { return Ok(changed) };
-            if self.executing.contains_key(&id) || !matches!(t.status, ThreadStatus::Running | ThreadStatus::Waiting) {
-                return Ok(changed);
+        let Some(t) = self.thread(id) else { return Ok(false) };
+        if self.executing.contains_key(&id) || !matches!(t.status, ThreadStatus::Running | ThreadStatus::Waiting) {
+            return Ok(false);
+        }
+        let Some(at) = t.at.clone() else {
+            if id == MAIN_THREAD {
+                return self.end_main();
             }
-            let Some(at) = t.at.clone() else {
-                if id == MAIN_THREAD {
-                    return self.end_main().map(|c| c || changed);
-                }
-                let e = RunError::new(ErrorKind::Internal, "a branch ended before reaching its join");
-                self.fail_thread(id, e, None)?;
-                return Ok(true);
-            };
-            if t.branch.as_ref().is_some_and(|b| b.join == at) {
-                return self.deliver(id).map(|c| c || changed);
-            }
-            let Some(step) = p.steps.get(&at) else {
-                let e = RunError::new(ErrorKind::Internal, format!("unknown step `{at}`"));
-                self.fail_thread(id, e, None)?;
-                return Ok(true);
-            };
-            if let Some(prog) = Progress::from_value(t.progress.as_ref()) {
-                // Counted already: a step resumed after a pause runs again.
-                self.start(id, step, prog, None);
-                return Ok(true);
-            }
-            // 1. Wait for the branches it reads, then merge what they delivered.
-            let Some(go) = self.check_wait(id, step) else {
-                let c = self.set_status(id, ThreadStatus::Waiting);
-                return Ok(changed || c);
-            };
-            self.merge_delivered(id)?;
-            // 2. Limits.
-            let lim = &p.limits;
-            if self.cp.steps_executed + 1 > lim.max_steps {
-                let msg = format!("the run reached max_steps ({})", lim.max_steps);
-                return Err(self.on_limit("max_steps", ErrorKind::Limit, msg));
-            }
-            if let Some(mr) = &step.max_runs
-                && self.cp.runs.get(at.as_str()).copied().unwrap_or(0) + 1 > mr.max
-            {
-                let stopped_by = format!("max_runs:{at}");
-                match &mr.on_max {
-                    OnMax::Goto(s) => {
-                        let t = self.thread_mut(id);
-                        t.at = Some(s.clone());
-                        t.status = ThreadStatus::Running;
-                        changed = true;
-                        continue;
-                    }
-                    OnMax::Stop => return Err(End::Stopped(stopped_by)),
-                    OnMax::Fail => {
-                        let e = RunError::new(ErrorKind::Limit, format!("step `{at}` reached max_runs ({})", mr.max))
-                            .in_step(&at);
-                        self.fail_thread(id, e, Some(stopped_by))?;
-                        return Ok(true);
-                    }
-                }
-            }
-            if self.sh.clock.elapsed() > lim.timeout.duration() {
-                let msg = format!("the run's working time passed its limit ({})", lim.timeout);
-                return Err(self.on_limit("timeout", ErrorKind::Timeout, msg));
-            }
-            // Count the run, then start it.
-            *self.cp.runs.entry(at.to_string()).or_insert(0) += 1;
-            self.cp.steps_executed += 1;
-            let prog = Progress { seq: self.cp.steps_executed, masked: go.masked, ..Default::default() };
-            self.start(id, step, prog, go.error);
+            let e = RunError::new(ErrorKind::Internal, "a branch ended before reaching its join");
+            self.fail_thread(id, e, None)?;
+            return Ok(true);
+        };
+        if t.branch.as_ref().is_some_and(|b| b.join == at) {
+            return self.deliver(id);
+        }
+        let Some(step) = p.steps.get(&at) else {
+            let e = RunError::new(ErrorKind::Internal, format!("unknown step `{at}`"));
+            self.fail_thread(id, e, None)?;
+            return Ok(true);
+        };
+        if let Some(prog) = Progress::from_value(t.progress.as_ref()) {
+            // Counted already: a step resumed after a pause runs again.
+            self.start(id, step, prog, None);
             return Ok(true);
         }
-        let e = RunError::new(ErrorKind::Limit, "`on_max` targets lead back to steps at their limit");
-        self.fail_thread(id, e, None)?;
+        // 1. Wait for the branches it reads, then merge what they delivered.
+        let Some(go) = self.check_wait(id, step) else {
+            let c = self.set_status(id, ThreadStatus::Waiting);
+            return Ok(c);
+        };
+        self.merge_delivered(id)?;
+        // 2. Limits.
+        let lim = &p.limits;
+        if self.cp.steps_executed + 1 > lim.max_steps {
+            let msg = format!("the run reached max_steps ({})", lim.max_steps);
+            return Err(self.on_limit("max_steps", ErrorKind::Limit, msg));
+        }
+        if self.sh.clock.elapsed() > lim.timeout.duration() {
+            let msg = format!("the run's working time passed its limit ({})", lim.timeout);
+            return Err(self.on_limit("timeout", ErrorKind::Timeout, msg));
+        }
+        // Count the run, then start it.
+        *self.cp.runs.entry(at.to_string()).or_insert(0) += 1;
+        self.cp.steps_executed += 1;
+        let prog = Progress { seq: self.cp.steps_executed, masked: go.masked, ..Default::default() };
+        self.start(id, step, prog, go.error);
         Ok(true)
     }
 

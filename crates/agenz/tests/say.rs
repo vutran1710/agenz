@@ -201,7 +201,7 @@ async fn before_hook_sent_once_across_a_pause() {
 /// In a cycle, each run of a step sends its hooks again, under a new key.
 #[tokio::test]
 async fn hooks_resend_in_a_cycle() {
-    let src = "name: t\nask:\n  oncall:\n    slack: { channel: \"#ops\" }\nsteps:\n  s:\n    say: { oncall: \"round {{ $run.runs.s }}\" }\n    max_runs: 3\n    match: $run.runs.s < 2\n    next:\n      true: s\n      false: end\n";
+    let src = "name: t\nask:\n  oncall:\n    slack: { channel: \"#ops\" }\nsteps:\n  s:\n    say: { oncall: \"round {{ $run.runs.s }}\" }\n    match: $run.runs.s < 2\n    next:\n      true: s\n      false: end\n";
     let slack = Arc::new(Slack::default());
     let (_, r) = events(AgentBuilder::from_source(src.to_string(), None).channel(slack.clone()), "x").await;
     assert_eq!(r.status, RunStatus::Completed, "{r:?}");

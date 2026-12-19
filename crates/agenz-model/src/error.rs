@@ -19,7 +19,7 @@ pub enum ErrorKind {
     Gateway,
     /// A step, tool, ask or run timeout.
     Timeout,
-    /// `max_steps` or `timeout` with `on_limit: fail`, or `max_runs` with `on_max: fail`.
+    /// `max_steps` or `timeout` with `on_limit: fail`.
     Limit,
     /// A `check:` rule failed before the step ran.
     Check,

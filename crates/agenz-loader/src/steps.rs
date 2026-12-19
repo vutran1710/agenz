@@ -8,9 +8,9 @@ use agenz_expr::ask::{AskCall, AskChoices, NAMED_ARGS, extract_asks};
 use agenz_expr::{Compiler, TypeEnv};
 use agenz_model::{
     Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, DEFAULT_MAX_TOOL_ROUNDS, DiagCode, Dur,
-    ExprRef, FieldType, MatchOn, MaxRuns, ModelDecl, Need, Next, OnError, OnMax, Pattern, PersonDecl, Pick,
-    PromptAction, ReadyKind, RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction,
-    ToolDecl, Ty, TypeDef, TypeTable, ValueExpr, Wait,
+    ExprRef, FieldType, MatchOn, ModelDecl, Need, Next, OnError, Pattern, PersonDecl, Pick, PromptAction, ReadyKind,
+    RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction, ToolDecl, Ty, TypeDef,
+    TypeTable, ValueExpr, Wait,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
@@ -50,8 +50,7 @@ pub(crate) enum Act {
 }
 
 const ACTIONS: &[&str] = &["prompt", "tool", "ask", "run", "return"];
-const COMMON: &[&str] =
-    &["next", "match", "save", "wait", "max_runs", "on_max", "check", "timeout", "on_error", "say", "say_before"];
+const COMMON: &[&str] = &["next", "match", "save", "wait", "check", "timeout", "on_error", "say", "say_before"];
 const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "returns"];
 /// The `classify:` action, replaced by `type: classify` in 0.2.0.
 const REMOVED_CLASSIFY: &str = "the `classify:` action was replaced by `type: classify` in 0.2.0: categories are \
@@ -164,6 +163,9 @@ pub(crate) fn shape(s: &StepSrc, dc: &Decls, d: &mut Diags) -> Shape {
         if !all.contains(&k.as_str()) {
             let hint = match k.as_str() {
                 "set" => " (steps change state only through `save:`)".to_string(),
+                "max_runs" | "on_max" => format!(
+                    ": `{k}` is gone; `limits.max_steps` bounds every run, and a cycle that should end sooner routes on `$run.runs.<step>` with `match:`"
+                ),
                 "message" => format!(
                     ": `message:` is gone, the message goes with the person: {}",
                     map_form("say", n.get("say").unwrap_or(&Node { kind: NodeKind::Null, span: *span }))
@@ -1331,7 +1333,6 @@ impl<'a, 's> Pass2<'a, 's> {
         let checks = self.checks(n, path);
 
         let wait = self.wait(n, path);
-        let max_runs = self.max_runs(n, path);
         let mut on_error_say = vec![];
         let on_error = match n.get("on_error") {
             None => OnError::Fail,
@@ -1411,7 +1412,6 @@ impl<'a, 's> Pass2<'a, 's> {
             next,
             match_on,
             wait,
-            max_runs,
             checks,
             timeout,
             on_error,
@@ -1467,34 +1467,6 @@ impl<'a, 's> Pass2<'a, 's> {
                 Wait::All
             }
         }
-    }
-
-    fn max_runs(&mut self, n: &Node, path: &str) -> Option<MaxRuns> {
-        let max = n.get("max_runs");
-        if let (None, Some(o)) = (max, n.get("on_max")) {
-            self.d.at(DiagCode::Parse, &join(path, "on_max"), o, "`on_max` needs `max_runs`");
-        }
-        let m = max?;
-        let count = match m.kind {
-            NodeKind::Int(i) if i >= 1 && i <= u32::MAX as i64 => i as u32,
-            _ => {
-                self.d.at(DiagCode::Parse, &join(path, "max_runs"), m, "`max_runs` must be a whole number, at least 1");
-                return None;
-            }
-        };
-        let on_max = match n.get("on_max") {
-            None => OnMax::Fail,
-            Some(o) => match o.as_str() {
-                Some("stop") => OnMax::Stop,
-                Some("fail") => OnMax::Fail,
-                Some(step) => OnMax::Goto(self.step_ref(step, o, &join(path, "on_max"))?),
-                None => {
-                    self.d.at(DiagCode::Parse, &join(path, "on_max"), o, "`on_max` is a step name, `stop` or `fail`");
-                    return None;
-                }
-            },
-        };
-        Some(MaxRuns { max: count, on_max })
     }
 
     fn checks(&mut self, n: &Node, path: &str) -> Vec<Check> {

@@ -230,8 +230,7 @@ class RunMeta:
     """Working time; waiting for people excluded."""
     usage: Usage
     stopped_by: str | None
-    """`max_steps`, `max_runs:<step>`, `timeout:<step>`, `timeout`, `wait_timeout`,
-    `cancelled`, or None."""
+    """`max_steps`, `timeout:<step>`, `timeout`, `wait_timeout`, `cancelled`, or None."""
 
     @classmethod
     def _from_dict(cls, d: Mapping[str, Any]) -> RunMeta:

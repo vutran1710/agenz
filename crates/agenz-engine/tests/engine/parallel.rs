@@ -140,7 +140,7 @@ fn failed(agent: Agent, kind: ErrorKind) -> Case {
     ErrorKind::Host))]
 #[case::a_fork_in_a_cycle_starts_a_new_group(done(
     Agent::new(vec![
-        S::route("f").next(par(&["a", "b"], "j")).max_runs(3, OM::Fail),
+        S::route("f").next(par(&["a", "b"], "j")),
         leg("a", "echo", json!(1), "n", "j"),
         leg("b", "slow100", json!(10), "n", "j"),
         S::tool("j", "echo").with(ex("$n")).cases(vec![(P::Value(json!(11)), to("f")), (P::Any, T::End)]),

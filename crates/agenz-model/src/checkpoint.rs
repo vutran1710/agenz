@@ -105,8 +105,8 @@ pub struct Thread {
     /// Why a branch failed (status `Failed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<RunError>,
-    /// The limit behind `error`, if any (`timeout:<step>`, `max_runs:<step>`): becomes
-    /// the run's `stopped_by` if the failure ends the run.
+    /// The limit behind `error`, if any (`timeout:<step>`): becomes the run's
+    /// `stopped_by` if the failure ends the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<String>,
     /// Messages of the edge this thread took (`on_error: { to, say }`), told as its

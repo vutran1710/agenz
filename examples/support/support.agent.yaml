@@ -57,18 +57,17 @@ steps:
       {% if $review %}Fix this in your new draft: {{ $review.notes }}{% endif %}
     tools: [lookup_invoice]
     max_tool_rounds: 3
-    max_runs: 3                        # `review` sends the run back here
-    on_max: decide
     next: review
 
   review:
     model: fast
     prompt: "Is this reply accurate, polite and complete? {{ $answer }}"
     returns: Review
-    match: $review.ok
+    match: [$review.ok, $run.runs.answer < 3]
     next:
-      yes: decide
-      no: answer
+      "yes, _": decide
+      "no, yes": answer                # rewrite: three drafts at most
+      "no, no": decide
 
   decide:
     ask:

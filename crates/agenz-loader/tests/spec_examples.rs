@@ -5,8 +5,8 @@ mod common;
 
 use agenz_loader::Loaded;
 use agenz_model::{
-    Action, AskSite, ChoiceSource, DiagCode, FieldType, Need, Next, OnMax, Pick, Ready, StepId, StoreKind, Target,
-    ToolRunner, Ty, ValueExpr, Wait,
+    Action, AskSite, ChoiceSource, DiagCode, FieldType, Need, Next, Pick, Ready, StepId, StoreKind, Target, ToolRunner,
+    Ty, ValueExpr, Wait,
 };
 use rstest::{fixture, rstest};
 use serde_json::json;
@@ -185,10 +185,16 @@ fn support_steps(support: Loaded) {
     assert_eq!(rules, ["text", "number > 0"]);
     assert_eq!(checks[1].cond.as_ref().map(|c| c.src.as_str()), Some("$_ > 0"));
 
-    // Loops: reply is bounded, and moves on to `log` after its third run.
+    // Loops: `review` sends the run back to `reply` while it has run fewer than three
+    // times, then on to `log`.
     let reply = step(&support, "reply");
-    let m = reply.max_runs.as_ref().expect("max_runs");
-    assert_eq!((m.max, &m.on_max), (3, &OnMax::Goto(StepId::new("log"))));
+    let review = step(&support, "review");
+    let targets: Vec<(&str, &Target)> = match &review.next {
+        Next::Cases { cases } => cases.iter().map(|c| (c.label.as_str(), &c.target)).collect(),
+        _ => panic!("review has cases"),
+    };
+    let to = |s: &str| Target::Step { step: StepId::new(s) };
+    assert_eq!(targets, [("yes, _", &to("log")), ("no, yes", &to("reply")), ("no, no", &to("log"))]);
 
     // A step's own `system:` wins; other prompt steps get prompts/_system.md.
     let Action::Prompt(pa) = &reply.action else { panic!("reply is a prompt step") };
@@ -242,7 +248,7 @@ fn research_flow(research: Loaded) {
         Next::Cases { cases } => cases.iter().map(|c| c.label.as_str()).collect(),
         _ => panic!("review has cases"),
     };
-    assert_eq!(labels, ["no, _", "yes, no", "yes, yes"]);
+    assert_eq!(labels, ["yes, yes, _", "no, _, yes", "yes, no, yes", "_, _, no"]);
 
     // The editor's ask, with its timeout and default.
     let editor = &p.asks["editor"];
@@ -252,10 +258,6 @@ fn research_flow(research: Loaded) {
     assert_eq!(p.people["editor"].channel.kind, "slack");
     assert_eq!(p.people["editor"].channel.config["token"], json!("xoxb-test"));
 
-    // Bounded loops.
-    let bounds: Vec<(&str, u32)> =
-        p.steps.values().filter_map(|s| s.max_runs.as_ref().map(|m| (s.id.as_str(), m.max))).collect();
-    assert_eq!(bounds, [("research", 3), ("draft", 4)]);
     assert_eq!(p.requirements.tools, ["publish"]);
 }
 
@@ -264,13 +266,13 @@ fn research_flow(research: Loaded) {
     "s_topic ==>|\"billing · parallel\"| s_invoice",
     "s_topic -. \"joins at\" .-> s_refund",
     "s_refund -->|\"partial\"| s_partial_refund",
-    "s_reply -. \"after 3 runs\" .-> s_log",
+    "s_review -->|\"no, yes\"| s_reply",
     "s_tags --> s_tips",
 ])]
 #[case::research("spec-b/research-report.agent.yaml", &[
     "s_draft ==>|\"parallel\"| s_fact_check",
     "s_draft -. \"joins at\" .-> s_review",
-    "s_review -->|\"no, _\"| s_research",
+    "s_review -->|\"no, _, yes\"| s_research",
     "s_published --> end_((end))",
 ])]
 fn mermaid(#[case] file: &str, #[case] lines: &[&str]) {

@@ -17,8 +17,6 @@ steps:
   note:
     prompt: "Write a one-line note on attempt {{ $run.runs.note }} at: {{ $run.input }}"
     save: notes
-    max_runs: 3
-    on_max: done
   link:
     prompt: "List the links this attempt used."
     returns: list of text
@@ -41,7 +39,8 @@ steps:
     save: worst
   latest:
     prompt: "Sum up this attempt in three words."
-    next: note
+    match: $run.runs.note < 3            # three attempts
+    next: { yes: note, no: done }
   done:
     return:
       notes: $notes

@@ -1,4 +1,4 @@
-# The review never passes: a fourth draft would pass `max_runs`, so the run goes to `decide`.
+# The review never passes: after the third draft, `review` routes on `$run.runs.answer` to `decide`.
 agent: ../support.agent.yaml
 env: { OPENROUTER_API_KEY: test }
 input: Refund please

@@ -57,8 +57,8 @@ export interface RunMeta {
   activeTimeMs: number;
   usage: Usage;
   /**
-   * The limit that stopped (or failed) the run: `max_steps`, `max_runs:<step>`,
-   * `timeout:<step>`, `timeout`, `wait_timeout`, `cancelled`; or null.
+   * The limit that stopped (or failed) the run: `max_steps`, `timeout:<step>`,
+   * `timeout`, `wait_timeout`, `cancelled`; or null.
    */
   stoppedBy: string | null;
 }

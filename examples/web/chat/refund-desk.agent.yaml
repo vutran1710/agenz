@@ -37,15 +37,17 @@ steps:
       never_arrived: order
       damaged: order
       off_topic: refuse
-      unclear: clarify
+      unclear: again
+
+  again:                                 # one clarifying question at most
+    match: $run.runs.clarify < 1
+    next: { yes: clarify, no: refuse }
 
   clarify:
     ask:
       customer: What went wrong with this order?
     choices: Problem
     allow_other: true
-    max_runs: 1
-    on_max: refuse
     next: topic
 
   order:

@@ -68,13 +68,9 @@ steps:
     model: fast
     returns: list of Finding
     save: findings                 # appends this round's answers
-    max_runs: 3                    # review can send the run back here
-    on_max: draft
 
   draft:                           # prompts/draft.md
     model: smart
-    max_runs: 4
-    on_max: editor
     next: [fact_check, style_check]   # two reviews in parallel
 
   fact_check:                      # prompts/fact_check.md
@@ -88,11 +84,12 @@ steps:
     next: review
 
   review:                          # routing step: reads both reviews, so it waits for both
-    match: [$fact_check.ok, $style_check.ok]
+    match: [$fact_check.ok, $style_check.ok, $run.runs.draft < 4]
     next:
-      "no, _": research            # research reads $fact_check.gaps
-      "yes, no": draft
-      "yes, yes": editor
+      "yes, yes, _": editor
+      "no, _, yes": research       # research reads $fact_check.gaps
+      "yes, no, yes": draft
+      "_, _, no": editor           # four drafts at most
 
   editor:
     ask:

@@ -1,5 +1,5 @@
-# The style check never passes. After four drafts a fifth would pass max_runs, so the
-# run goes to on_max (`editor`).
+# The style check never passes. After four drafts, `review` routes on
+# `$run.runs.draft` to `editor`.
 agent: ../agents/48-research-report
 env: { OPENROUTER_API_KEY: test, ANTHROPIC_API_KEY: test, SLACK_BOT_TOKEN: xoxb-test }
 input: Heat pumps in cold climates

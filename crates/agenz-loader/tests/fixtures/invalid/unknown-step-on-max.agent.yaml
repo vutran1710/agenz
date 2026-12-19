@@ -1,8 +1,0 @@
-# expect: UnknownStep @ steps.a.on_max
-name: t
-model: anthropic/claude-haiku-5-5
-steps:
-  a:
-    prompt: hi
-    max_runs: 2
-    on_max: nowhere

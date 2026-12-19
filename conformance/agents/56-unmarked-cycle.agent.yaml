@@ -1,4 +1,5 @@
-# expect: UnboundedCycle @ steps.poll
+# A cycle needs no marked step: `limits.max_steps` (100 by default) bounds every run.
+# A job that never finishes stops the run there, failed by default.
 name: endless-poll
 model: anthropic/claude-haiku-5-5
 tools:

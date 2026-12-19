@@ -141,9 +141,6 @@ pub struct Step {
     pub match_on: Option<MatchOn>,
     /// `wait:` for results of parallel branches still running.
     pub wait: Wait,
-    /// `max_runs` / `on_max`: required on some step of every cycle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_runs: Option<MaxRuns>,
     /// `check:`: validated before the step runs, in the order written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<Check>,
@@ -372,23 +369,6 @@ pub enum Wait {
     First,
     /// Until the results of these steps exist.
     Steps(Vec<StepId>),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MaxRuns {
-    pub max: u32,
-    pub on_max: OnMax,
-}
-
-/// Where a run goes when a step would run more than `max_runs` times.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "to", content = "step", rename_all = "snake_case")]
-pub enum OnMax {
-    Goto(StepId),
-    /// End the run as stopped (`stopped_by: max_runs:<step>`), with the current result
-    /// as `partial`.
-    Stop,
-    Fail,
 }
 
 /// `on_error:` of a step.

@@ -39,7 +39,7 @@ pub enum DiagCode {
     StepKind,
     /// A step's text (or system prompt) is given in one place only: inline, or in `prompts:`.
     PromptsBoth,
-    /// Every `next`, case target, `on_max`, `on_error` and `wait:` names a step (or `end`).
+    /// Every `next`, case target, `on_error` and `wait:` names a step (or `end`).
     UnknownStep,
     /// Every `$` reference, type, model, gateway and handler name is known.
     UnknownName,
@@ -53,8 +53,6 @@ pub enum DiagCode {
     UnknownPerson,
     /// `next:` cases cover every possible value, or include `_`.
     NonExhaustiveMatch,
-    /// Every cycle contains a step with `max_runs`.
-    UnboundedCycle,
     /// A step never waits for a result that cannot arrive.
     UnresolvableRead,
     /// Parallel groups nest at most one level.
@@ -114,7 +112,6 @@ impl DiagCode {
             DiagCode::UnknownTool => "UnknownTool",
             DiagCode::UnknownPerson => "UnknownPerson",
             DiagCode::NonExhaustiveMatch => "NonExhaustiveMatch",
-            DiagCode::UnboundedCycle => "UnboundedCycle",
             DiagCode::UnresolvableRead => "UnresolvableRead",
             DiagCode::NestingTooDeep => "NestingTooDeep",
             DiagCode::ParallelOverwrite => "ParallelOverwrite",
@@ -148,7 +145,6 @@ impl DiagCode {
             UnknownTool,
             UnknownPerson,
             NonExhaustiveMatch,
-            UnboundedCycle,
             UnresolvableRead,
             NestingTooDeep,
             ParallelOverwrite,

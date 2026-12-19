@@ -1,5 +1,5 @@
-# The review never passes: a fourth `reply` would pass max_runs, so the run goes to
-# on_max (`log`).
+# The review never passes: after the third reply, `review` routes on
+# `$run.runs.reply` to `log`.
 agent: ../agents/47-support
 env: { OPENROUTER_API_KEY: test }
 input: hello?
