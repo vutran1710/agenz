@@ -8,6 +8,6 @@ mock:
     topic: off_topic
 expect:
   status: completed
-  ran: [topic, refuse]
-  not_ran: [order, approval, refund]
-  said: [{ to: customer, message: { contains: I can only help with refunds } }]
+  ran: [topic]
+  not_ran: [clarify, order, approval, refund]
+  said: [{ to: customer, hook: edge, message: { contains: I can only help with refunds } }]

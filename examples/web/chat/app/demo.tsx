@@ -3,9 +3,8 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import type { AskRequest, Diagnostic, RunEvent, RunResult } from "agenz";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { graphOf, type Graph } from "./graph";
 import { Trace, type Editing, type Inbox } from "./trace";
 import type { ChatMessage } from "./types";
 
@@ -46,21 +45,23 @@ function Choices({ ask, onAnswer }: { ask: AskRequest; onAnswer?: Answer }) {
   );
 }
 
-/** The agent's side of the chat: working, a question, or how the run ended. */
+/** The agent's side of the chat: what it told the customer, working, a question, or a failure. */
 function Reply({ events, onAnswer }: { events: RunEvent[]; onAnswer?: Answer }) {
   const r = endOf(events);
   const step = events.findLast((e) => e.type === "step_started")?.step;
+  // The desk's replies are what its `say:` hooks told the customer.
+  const told = events.flatMap((e) => (e.type === "said" && e.to === "customer" ? [e.message] : []));
   const ask = r?.status === "paused" ? r.pending[0] : undefined;
   const inChat = ask?.to === "customer"; // anyone else answers in their own tab, beside the trace
   return (
     <div className="chat chat-start">
       <div className="chat-header">{inChat ? `refund-desk asks the ${label(ask.to)}` : "refund-desk"}</div>
       <div className={`chat-bubble ${r?.status === "failed" ? "chat-bubble-error" : ""}`}>
+        {told.map((m, i) => <p key={i}>{m}</p>)}
         {!r && <><span className="loading loading-dots loading-xs align-middle" /> {step}</>}
         {ask && !inChat && <>Waiting for the {label(ask.to)} to decide.</>}
         {inChat && <>{ask.question}<Choices ask={ask} onAnswer={onAnswer} /></>}
         {inChat && ask.allowOther && onAnswer && <p className="mt-2 text-xs opacity-60">Or answer below, in your own words.</p>}
-        {typeof r?.output === "string" && r.output}
         {r?.status === "failed" && r.error?.message}
       </div>
     </div>
@@ -106,27 +107,35 @@ function useKey() {
  * The agent file the chat runs, and your edits to it. Saving checks the edit with the
  * server; a file that loads becomes the one the chat runs, kept in this browser.
  */
-function useAgentFile(shipped: string, running: boolean): Editing & { saved: string; graph: Graph } {
+/** The server's check of an agent file: what is wrong with it, and its graph (an SVG) when it loads. */
+async function checked(yaml: string) {
+  const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ yaml }) });
+  return (await res.json()) as { diagnostics: Diagnostic[]; graph?: string };
+}
+
+function useAgentFile(shipped: string, shippedGraph: string, running: boolean): Editing & { saved: string; graph: string } {
   const [saved, setSaved] = useState(shipped);
   const [draft, setDraft] = useState(shipped);
+  const [graph, setGraph] = useState(shippedGraph);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     const mine = localStorage.getItem("agent-file");
-    if (mine) [mine].forEach((y) => (setSaved(y), setDraft(y)));
+    if (!mine) return;
+    [setSaved, setDraft].forEach((set) => set(mine));
+    void checked(mine).then(({ graph }) => graph && setGraph(graph));
   }, []);
 
-  const graph = useMemo(() => graphOf(saved), [saved]);
   const unsaved = draft !== saved || diagnostics.some((d) => d.level === "error");
   const save = async () => {
     if (running || saving) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ yaml: draft }) });
-      const { diagnostics: found } = (await res.json()) as { diagnostics: Diagnostic[] };
+      const { diagnostics: found, graph } = await checked(draft);
       setDiagnostics(found);
-      if (found.some((d) => d.level === "error")) return;
+      if (found.some((d) => d.level === "error") || !graph) return;
       setSaved(draft);
+      setGraph(graph);
       draft === shipped ? localStorage.removeItem("agent-file") : localStorage.setItem("agent-file", draft);
     } finally {
       setSaving(false);
@@ -134,6 +143,7 @@ function useAgentFile(shipped: string, running: boolean): Editing & { saved: str
   };
   const reset = () => {
     [setSaved, setDraft].forEach((set) => set(shipped));
+    setGraph(shippedGraph);
     setDiagnostics([]);
     localStorage.removeItem("agent-file");
   };
@@ -152,7 +162,7 @@ function useAgentFile(shipped: string, running: boolean): Editing & { saved: str
   return { saved, graph, draft, setDraft, open: !running, unsaved, changed: saved !== shipped, saving, diagnostics, save: () => void save(), reset };
 }
 
-export function Demo({ shipped }: { shipped: string }) {
+export function Demo({ shipped, shippedGraph }: { shipped: string; shippedGraph: string }) {
   const { key, setKey, state: keyState, reason: keyReason } = useKey();
   const [orderId, setOrderId] = useState(ORDERS[0]);
   const [input, setInput] = useState("");
@@ -170,7 +180,7 @@ export function Demo({ shipped }: { shipped: string }) {
   const run = all.filter((e) => e.runId === runId);
   const waiting = endOf(run)?.status === "paused" ? endOf(run)!.pending[0] : undefined;
   // A run going (streaming, or paused on a question) locks the file it runs.
-  const file = useAgentFile(shipped, busy || !!waiting);
+  const file = useAgentFile(shipped, shippedGraph, busy || !!waiting);
   // A new message needs the file you see to be the file that runs.
   const canStart = ready && !file.unsaved;
 

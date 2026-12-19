@@ -1,13 +1,12 @@
 # The agent behind the chat. app/desk.ts loads it, provides lookup_order,
-# and streams each run's events to the page.
+# and streams each run's events to the page. Five steps; the customer is told
+# every outcome by `say:` hooks on the steps and edges that reach it.
 name: refund-desk
 description: Refunds an order once the bill leader approves; refuses anything that isn't a refund request.
 
 model: anthropic/claude-haiku-5.5
 
 types:
-  Problem:
-    one of: [charged_twice, never_arrived, damaged]
   OrderLookup: { order_id: text }
   RefundRequest: { order_id: text, amount: number }
   Decision:
@@ -31,24 +30,25 @@ ask:
 steps:
   topic:
     type: classify
-    min_confidence: 0.5                  # a tapped problem's bare name scores 0.5 to 0.8
+    min_confidence: 0.6
     next:
       charged_twice: order
       never_arrived: order
       damaged: order
-      off_topic: refuse
-      unclear: again
+      off_topic: { to: end, say: { customer: "I can only help with refunds for this order: charged twice, never arrived, or damaged." } }
+      unclear: clarify                   # last: an unsure answer comes here
 
-  again:                                 # one clarifying question at most
-    match: $run.runs.clarify < 1
-    next: { yes: clarify, no: refuse }
-
-  clarify:
-    ask:
-      customer: What went wrong with this order?
-    choices: Problem
-    allow_other: true
-    next: topic
+  clarify:                               # the model asks the customer, then sums up
+    prompt: |
+      A customer wants a refund for an order, but it is not clear what went wrong.
+      They wrote: {{ $input }}
+      Ask them what happened, offering these choices: charged twice, never arrived,
+      damaged. Then reply with their problem in one sentence.
+    tools: [ask.customer]
+    match: $run.runs.clarify < 4         # the topic-clarify loop: 4 turns at most
+    next:
+      true: topic
+      false: { to: end, say: { customer: "I can only help with refunds for this order: charged twice, never arrived, or damaged." } }
 
   order:
     tool: lookup_order
@@ -61,20 +61,9 @@ steps:
     choices: Decision
     next:
       approve: refund
-      reject: declined
+      reject: { to: end, say: { customer: "No refund: {{ $approval.reject.reason }}" } }
 
   refund:
     tool: issue_refund
     with: { order_id: $context.order_id, amount: $order.amount }
-    next: paid
-
-  paid:
     say: { customer: "Refunded {{ $refund.amount }} USD. Reference {{ $refund.refund_id }}." }
-    next: end
-
-  declined:
-    say: { customer: "No refund: {{ $approval.reject.reason }}" }
-    next: end
-
-  refuse:
-    say: { customer: "I can only help with refunds for this order. Tell me what went wrong with it: charged twice, never arrived, or damaged." }

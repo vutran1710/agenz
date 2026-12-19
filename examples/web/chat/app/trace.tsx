@@ -8,8 +8,6 @@ import CodeMirror, { Decoration, EditorView, StateEffect, StateField, type Range
 import type { Diagnostic, RunEvent } from "agenz";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { DOT, type Graph } from "./graph";
-
 const short = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
 /** Where a run has been, from its events: each step's state, the edges taken, the edge being taken. */
@@ -26,9 +24,7 @@ function progress(events: RunEvent[]) {
     if (e.type === "step_ended") state[e.step] = "done";
     if (e.type === "ask_pending") state[e.request.step] = "waiting";
     if (e.type === "run_ended") {
-      const { status, meta } = e.result;
-      // A cycle's bound (`max_runs:<step>`) ends the run from that step, by its `on_max` edge.
-      if (status === "stopped" && meta.stoppedBy?.startsWith("max_runs:")) last = meta.stoppedBy.slice(9);
+      const { status } = e.result;
       if (status === "completed" || status === "stopped") {
         state.end = "done";
         taken.add(`${last}>end`);
@@ -40,50 +36,34 @@ function progress(events: RunEvent[]) {
   return { state, taken, flowing };
 }
 
-/** The agent's graph, with the step the run is on lit up. */
-function Flow({ graph, run }: { graph: Graph; run: ReturnType<typeof progress> }) {
-  return (
-    <div className="rounded-box bg-neutral px-2 py-3">
-    <svg viewBox={`0 0 ${graph.width} ${graph.height}`} className="flow mx-auto max-h-[48vh] w-full" role="img" aria-label="The agent's steps">
-      <defs>
-        {["idle", "taken", "flowing"].map((m) => (
-          <marker key={m} id={`arrow-${m}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" className={`arrow ${m}`} />
-          </marker>
-        ))}
-      </defs>
-      {graph.edges.map((e) => {
-        const id = `${e.from}>${e.to}`;
-        const cls = id === run.flowing ? "flowing" : run.taken.has(id) ? "taken" : "idle";
-        return (
-          <g key={id + e.label} className={`edge ${cls} ${e.dashed ? "dashed" : ""}`}>
-            <path d={e.d} markerEnd={`url(#arrow-${cls})`} />
-            {e.label && (
-              <text x={e.lx} y={e.ly} textAnchor="middle" dominantBaseline="middle">
-                {e.label.split("\n").map((line, i, all) => (
-                  <tspan key={line} x={e.lx} dy={i === 0 ? `${-(all.length - 1) * 0.6}em` : "1.2em"}>{line}</tspan>
-                ))}
-              </text>
-            )}
-          </g>
-        );
-      })}
-      {graph.nodes.map((n) => {
-        const state = run.state[n.id] ?? "";
-        return (
-          <g key={n.id} className={`node ${state} ${n.id === "end" ? "end" : ""}`} transform={`translate(${n.x},${n.y})`}>
-            {(state === "active" || state === "waiting") && <circle r={DOT} className="pulse" />}
-            <circle r={DOT} className="dot" />
-            <text y={DOT + 15} textAnchor="middle" dominantBaseline="middle" className="name">{n.id}</text>
-            {n.kind.split("\n").map((line, i) => (
-              <text key={i} y={DOT + 30 + i * 13} textAnchor="middle" dominantBaseline="middle" className="kind">{line}</text>
-            ))}
-          </g>
-        );
-      })}
-    </svg>
-    </div>
-  );
+/** Mermaid's name for a step, as `agent.graph()` writes it: `s_<step>`, and `end_`. */
+const nodeId = (step: string) => (step === "end" ? "end_" : step === "start" ? "start" : `s_${step}`);
+
+/**
+ * The agent's graph (Mermaid's SVG of `agent.graph()`), with the run on it: each step's
+ * node gets its state as a class (active, waiting, done, failed) and each edge taken
+ * `taken`, the one just taken `flowing`.
+ */
+function Flow({ svg, run }: { svg: string; run: ReturnType<typeof progress> }) {
+  const box = useRef<HTMLDivElement>(null);
+  const marks = JSON.stringify([run.state, [...run.taken], run.flowing]);
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    for (const g of root.querySelectorAll<SVGGElement>("g.node[data-id]")) {
+      const step = g.dataset.id === "end_" ? "end" : g.dataset.id!.replace(/^s_/, "");
+      g.classList.remove("active", "waiting", "done", "failed");
+      if (run.state[step]) g.classList.add(run.state[step]);
+    }
+    const edges = new Map([...run.taken].map((t) => [t.split(">").map(nodeId).join(">"), t === run.flowing ? "flowing" : "taken"]));
+    for (const g of root.querySelectorAll<SVGGElement>("g.edge[data-ast]")) {
+      const id = g.dataset.ast!.replace(/^e:/, "").replace(/#\d+$/, "");
+      g.classList.remove("taken", "flowing");
+      const mark = edges.get(id);
+      if (mark) g.classList.add(mark);
+    }
+  }, [svg, marks]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div ref={box} className="flow rounded-box bg-neutral px-3 py-4" role="img" aria-label="The agent's steps" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
 /** Which step each line of the agent file belongs to: the `  name:` blocks under `steps:`. */
@@ -237,7 +217,7 @@ function SaveBar({ edit }: { edit: Editing }) {
   );
 }
 
-export function Trace({ edit, graph, events, inbox }: { edit: Editing; graph: Graph; events: RunEvent[]; inbox: Inbox }) {
+export function Trace({ edit, graph, events, inbox }: { edit: Editing; graph: string; events: RunEvent[]; inbox: Inbox }) {
   const yaml = edit.draft;
   const [view, setView] = useState<"yaml" | "events" | "inbox">("yaml");
   const run = progress(events);
@@ -257,7 +237,7 @@ export function Trace({ edit, graph, events, inbox }: { edit: Editing; graph: Gr
 
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3 bg-base-200 p-6">
-      <Flow graph={graph} run={run} />
+      <Flow svg={graph} run={run} />
       <div role="tablist" className="tabs tabs-box tabs-sm w-full flex-nowrap bg-base-300">
         {tabs.map(([v, text]) => (
           <button key={v} role="tab" className={`tab flex-auto whitespace-nowrap font-mono ${view === v ? "tab-active" : ""}`} onClick={() => setView(v)}>

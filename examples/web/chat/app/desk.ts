@@ -6,6 +6,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { agent, LoadError, type Agent, type Diagnostic } from "agenz";
+import { initialize, render } from "mermaid";
 import { parse, YAMLParseError } from "yaml";
 
 const ORDERS: Record<string, { status: string; amount: number }> = {
@@ -99,12 +100,47 @@ export function refundDesk(yaml: string, key: string): Promise<Agent> {
   return desks.get(id)!;
 }
 
-/** What is wrong with an agent file: none when it loads. */
-export async function check(yaml: string): Promise<Diagnostic[]> {
+// Large text, tight spacing: the graph is scaled down to fit the column.
+initialize({ themeVariables: { fontSize: "20px" }, flowchart: { nodeSpacing: 14, rankSpacing: 24, padding: 4, diagramPadding: 4 } });
+
+/**
+ * `agent.graph()` (the Mermaid flowchart `agenz graph` prints), made compact for the
+ * column: left to right, no start pill, one edge per pair of steps (cases joined), and
+ * "tells …" on its own line.
+ */
+export function compact(text: string): string {
+  const out: string[] = [];
+  const seen = new Map<string, number>();
+  for (const line of text.replace(/^flowchart TD/, "flowchart LR").split("\n")) {
+    if (/^\s*start\b/.test(line)) continue;
+    const edge = line.match(/^\s*(\S+) -->\|"(.*)"\| (\S+)$/);
+    const at = edge ? seen.get(`${edge[1]}>${edge[3]}`) : undefined;
+    if (edge && at !== undefined) {
+      out[at] = out[at].replace(/\|"(.*)"\|/, (_: string, cases: string) => `|"${cases}<br/>${edge[2]}"|`);
+      continue;
+    }
+    if (edge) seen.set(`${edge[1]}>${edge[3]}`, out.length);
+    out.push(line);
+  }
+  return out.join("\n").replace(/ \(tells (\w+)\)"/g, '<br/>tells $1"');
+}
+
+/**
+ * The agent's graph as an SVG. Each step is a node `data-id="s_<step>"`, each edge
+ * `data-ast="e:s_<from>>s_<to>"`; the page marks them as the run goes.
+ */
+let drawn = 0;
+async function draw(desk: Agent): Promise<string> {
+  return (await render(`graph-${++drawn}`, compact(desk.graph()))).svg;
+}
+
+/** What is wrong with an agent file (none when it loads), and its graph when it does. */
+export async function check(yaml: string): Promise<{ diagnostics: Diagnostic[]; graph?: string }> {
   try {
-    return (await load(yaml, "check")).warnings;
+    const desk = await load(yaml, "check");
+    return { diagnostics: desk.warnings, graph: await draw(desk) };
   } catch (e) {
-    if (e instanceof LoadError) return e.diagnostics;
+    if (e instanceof LoadError) return { diagnostics: e.diagnostics };
     throw e;
   }
 }

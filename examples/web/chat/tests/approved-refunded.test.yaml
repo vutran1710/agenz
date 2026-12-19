@@ -19,5 +19,5 @@ then:
       approval: approve
     expect:
       status: completed
-      ran: [topic, order, approval, refund, paid]
-      said: [{ to: customer, message: Refunded 42 USD. Reference RF-1. }]
+      ran: [topic, order, approval, refund]
+      said: [{ to: customer, hook: after, message: Refunded 42 USD. Reference RF-1. }]

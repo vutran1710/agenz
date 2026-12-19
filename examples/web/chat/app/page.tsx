@@ -1,6 +1,9 @@
 import { Demo } from "./demo";
-import { SHIPPED } from "./desk";
+import { check, SHIPPED } from "./desk";
 
-export default function Page() {
-  return <Demo shipped={SHIPPED} />;
+export const dynamic = "force-dynamic";
+
+export default async function Page() {
+  const { graph } = await check(SHIPPED);
+  return <Demo shipped={SHIPPED} shippedGraph={graph ?? ""} />;
 }

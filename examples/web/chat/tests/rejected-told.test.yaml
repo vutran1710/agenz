@@ -12,6 +12,6 @@ mock:
     approval: { reject: { reason: only one charge went through } }
 expect:
   status: completed
-  ran: [topic, order, approval, declined]
-  not_ran: [refund, paid]
-  said: [{ to: customer, message: "No refund: only one charge went through" }]
+  ran: [topic, order, approval]
+  not_ran: [refund]
+  said: [{ to: customer, hook: edge, message: "No refund: only one charge went through" }]
