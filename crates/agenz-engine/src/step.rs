@@ -1202,7 +1202,7 @@ fn ask_call(p: &agenz_model::Program, tool: &PersonTool, args: &Value) -> Result
         }
         Some(_) => return Err("`choices` is a list of text".into()),
     };
-    let pick = match args.get("pick").and_then(|v| if v.is_null() { None } else { Some(v) }) {
+    let pick = match args.get("pick").filter(|v| !v.is_null()) {
         None => Pick::One,
         Some(v) => match v.as_str() {
             Some("one") => Pick::One,
