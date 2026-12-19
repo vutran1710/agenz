@@ -33,10 +33,11 @@ while testing one in `{% if %}` is false; an unset field prints as empty text.
 **What a step receives (D-72).** Each thread carries `input`, the value its next step
 receives (`Thread.input`, kept in checkpoints, so a resumed step receives the same
 value). The main thread starts with the run's text. When a step completes, the thread's
-`input` becomes what that step passes on: its input for a routing step, `classify`,
-`guard` and `say`; the text for an own-words answer (`{"other": "..."}`) to an `ask`
+`input` becomes what that step passes on, whole, once the step has ended (streamed
+tokens are only events): its input for a routing step, a step with only hooks, `classify`
+and `guard`; the text for an own-words answer (`{"other": "..."}`) to an `ask`
 with `allow_other`; its result for every other step. `on_error: skip` and an
-`on_error:`/`on_max:` target keep the step's input. A fork hands its output to every
+`on_error:` target keep the step's input. A fork hands its output to every
 branch; a join receives `null`, so neither it nor a step it passes that on to reads
 `$input` (`JoinInput`, checked at load). The main thread starts with the run's text; a
 thread saved before 0.3.0 has no `input` and reads the run's text. The loader types
@@ -121,19 +122,27 @@ For thread T at step S:
 
 1. **Wait** for children (above). Then merge delivered children.
 2. **Limits.** `steps_executed + 1 > max_steps` → `on_limit` (`stopped_by: max_steps`).
-   `runs[S] + 1 > max_runs` → `on_max`: a step (go there instead; S does not run),
-   `stop` (`stopped_by: max_runs:S`), `fail`. Working time past `limits.timeout` →
+   Working time past `limits.timeout` →
    `on_limit` (`stopped_by: timeout`). Then count the run: `runs[S] += 1`,
    `steps_executed += 1`, emit `step_started`.
+   Then deliver what the thread carries (`Thread.carry`): the `say:` of the
+   `on_error:` edge that brought it here, each message once (`Progress.said`).
 3. **Checks.** Each `check:` in order: the value must have the type, and `cond` (with
    `$_` bound) must be true. A failure is a step error of kind `Check`.
 4. **Action**, bounded by S's `timeout` or `limits.step_timeout` (asks' waiting time
-   excluded). There is no per-item step: a step runs its action once.
+   excluded). There is no per-item step: a step runs its action once. First, the
+   `say_before:` messages go, in the order written, keyed `<step>#<n>.before.<person>`.
    - `prompt`: system (`PromptAction.system`), user message (rendered prompt), model
      (`models[model]` with retries, timeout per attempt and `fallback`), tools the
      model may call (each call goes through the tool's `confirm:` first), up to
-     `max_tool_rounds` rounds. With `returns:` the reply is structured output checked
-     against the type; without, text.
+     `max_tool_rounds` rounds. The people tools (`ask.<p>`, `say.<p>`, bare `ask`/`say`)
+     are tools too: an ask call pauses the step under `<step>.ask.<n>` and its answer is
+     the call's result; a say call tells the person (hook `tool`) and gives
+     `delivered`. A call with bad input gives an error result. With `returns:` the
+     reply is structured output checked against the type; without, text. A final
+     answer that does not fit goes back to the model with the problem (`llm::REPAIRS`,
+     2 times at most), then fails the step (`InvalidOutput`). The ready-made steps'
+     structured answers are checked and repaired the same way.
    - `tool`: render `with:` (`{}` when absent), check it against the tool's `input:`
      (file first, else the app's registration), ask the tool's `confirm:` person,
      call it with the tool's `timeout` and `retries`. The result is saved as returned.
@@ -151,15 +160,19 @@ For thread T at step S:
 5. **Errors.** A failed action (error or timeout) goes to `on_error`: `fail` fails the
    thread (main: the run, with `stopped_by: timeout:S` for a timeout); `skip` gives an
    empty (null) result: nothing is saved and `next` is followed as usual; a step name
-   goes there.
+   goes there. Written `{ to, say }`, its messages ride on the thread (`carry`) and go
+   as that step starts. A failed step sends no `say:`.
 6. **Save.** Steps are the only thing that changes state: the result is written to
    `save` through its reducer (append for `list of`, union for `unique list of`, and
    so on; saving a list into a list field adds each item). Writes on a branch thread
    go to its `state` and `writes`. T's `last` becomes the result (steps without a
-   result leave it).
+   result leave it). Then the `say:` messages go (keyed `<step>#<n>.after.<person>`);
+   they can read the result. A failed delivery is a step error: the action is not run
+   again, and `on_error` decides.
 7. **Next.** `Default` → the next step written, or the end. `To` → its target. `Cases`
    → evaluate `match_on` (or the result), take the first case whose pattern matches,
-   go to its target. No case matching at run time (an
+   go to its target; a case written `{ to, say }` first tells its people (keyed
+   `<step>#<n>.edge.<person>`). No case matching at run time (an
    untyped value) is a step error. `end` on the main thread ends the run.
 
 Every write emits `state_updated`; every step ends with `step_ended`.
@@ -174,7 +187,8 @@ Every ask has a **key**, which `resume` answers by:
 | inline `ask.<person>(...)` | the step name plus the value's path: `send.with.body` |
 | a tool step's `confirm:` | `full_refund.confirm` |
 | the n-th confirmed call a prompt step's model makes (1-based) | `reply.confirm.2` |
-| one person of several (`ask: [a, b]`) | the key plus `@person`: `refund@admin` |
+| the n-th ask call a prompt step's model makes (`tools: [ask.<p>]`, 1-based) | `clarify.ask.1` |
+| one person of several (`ask: { a: …, b: … }`) | the key plus `@person`: `refund@admin` |
 
 To ask: render the question; build the `AskRequest` (choices, JSON Schema of a valid
 answer, deadline from the ask's `timeout`); **save a checkpoint**; then deliver it
@@ -209,7 +223,6 @@ means another worker owns the run (`resume` reports `NotPaused`).
 | Limit | On exceeding | `stopped_by` |
 | --- | --- | --- |
 | `max_steps` | `on_limit` (`fail` / `stop`) | `max_steps` |
-| `max_runs` on S | `on_max` | `max_runs:S` (stop or fail) |
 | step timeout | `on_error` | `timeout:S` when it fails the run |
 | `limits.timeout` (working time) | `on_limit` | `timeout` |
 | `limits.wait_timeout` (since start) | `on_limit`, checked when a run resumes or is read | `wait_timeout` |

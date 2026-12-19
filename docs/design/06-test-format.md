@@ -44,7 +44,7 @@ expect:
   not_ran: [full_refund]
   runs: { reply: 3 }                     # runs per step
   steps: 7                               # all step runs (meta.steps)
-  stopped_by: null                       # exact: max_steps, max_runs:<step>, timeout:<step>, timeout, wait_timeout, cancelled
+  stopped_by: null                       # exact: max_steps, timeout:<step>, timeout, wait_timeout, cancelled
   output: { reply: { contains: "sorry" } }
   partial: { any: true }
   state: { tags: [refund] }              # the fields listed
@@ -53,6 +53,8 @@ expect:
                                          # request: { key: topic, question: { contains: "fits" } }
   error: { kind: check, step: full_refund }   # fields of RunError listed
   events: [run_started, step_started, ask_pending, run_ended]   # in order, not necessarily adjacent
+  said:                                  # every message told in this phase, in order, each
+    - { to: customer, hook: after, message: { contains: "Refunded" } }   # matched partially
 
 then:                                    # optional resume phases, in order
   - people: { refund: approve }
@@ -73,6 +75,10 @@ then:                                    # optional resume phases, in order
   English). Extract ask keys: `<step>.<field>`, then `<step>.<field>.2`.
 * `calls` makes the mocked model ask for those tool calls in its first round; the
   calls go through the tool's `confirm:` and its mock; then `steps` is the final answer.
+  A call may name a people tool (`{ tool: ask_customer, input: { question, choices } }`,
+  `say_customer`): an ask call is answered from `mock.people` by `<step>.ask.<n>`.
+* A mocked answer that does not fit `returns:` (or a classify category) fails the step
+  at once: the engine's repair turns are for real models only.
 * Every ask is answered from `mock.people` by its key (see `07-execution.md`): an answer
   there is used at once, otherwise the ask pauses the run. Channels are never called.
   `then[*].people` answers through `resume`.

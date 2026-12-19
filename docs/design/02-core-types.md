@@ -88,29 +88,34 @@ pub struct Step {
     pub id: StepId, pub action: Action,
     pub save: Option<String>,                    // default the step name; None for routing and return
     pub next: Next, pub match_on: Option<MatchOn>, pub wait: Wait,
-    pub max_runs: Option<MaxRuns>, pub checks: Vec<Check>,
+    pub checks: Vec<Check>,
     pub timeout: Option<Dur>, pub on_error: OnError,
+    pub say_before: Vec<SayHook>, pub say: Vec<SayHook>,   // hooks: before the action, after the step
+    pub on_error_say: Vec<SayHook>,              // `on_error: { to, say }`: told as the target starts
     pub reads: Vec<String>,                      // fields read anywhere in the step (parallel waits)
     pub result_ty: Ty, pub span: Span,
 }
 pub enum Action {
-    Prompt(PromptAction),                        // prompt, system, model, tools, max_tool_rounds, returns
+    Prompt(PromptAction),                        // prompt, system, model, tools, asks, says (people tools),
+                                                 // max_tool_rounds, returns
     Tool(ToolAction),                            // tool, with
     Ready(ReadyAction),                          // `type:`: kind (classify, extract, guard, reply, summarize), from, model
     Ask(AskAction),                              // the AskDecl id
     Run(RunAction),                              // handler, with
     Return { value: ValueExpr },
-    Route,                                       // only match: + next:
+    Route,                                       // only match: + next:, or only hooks
 }
 pub enum Next { Default { to: Option<StepId> }, To { target: Target }, Cases { cases: Vec<Case> } }
 pub enum Target { Step { step: StepId }, End,
     Parallel { branches: Vec<StepId>, join: StepId, may_write: Vec<Vec<String>> } }
-pub struct Case { pub pattern: Pattern, pub label: String, pub target: Target, pub description: Option<String> }
+pub struct Case { pub pattern: Pattern, pub label: String, pub target: Target, pub description: Option<String>,
+    pub say: Vec<SayHook> }                      // `{ to, say }`: told when the run takes the case
 pub enum Pattern { Any, Choice(String), Other, Value(Value), Tuple(Vec<Pattern>) }
 pub enum MatchOn { One(ValueExpr), Tuple(Vec<ValueExpr>) }
 pub enum Wait { All, First, Steps(Vec<StepId>) }
-pub struct MaxRuns { pub max: u32, pub on_max: OnMax }   // OnMax: Goto(step) | Stop | Fail
 pub enum OnError { Fail, Skip, Goto(StepId) }
+pub struct SayHook { pub to: String, pub message: TemplateRef, pub metadata: Option<ValueExpr> }
+pub struct PersonTool { pub who: Option<String> }   // `ask.<person>` / `say.<person>`; None: the model names who
 pub struct Check { pub value: ExprRef, pub ty: Ty, pub cond: Option<ExprRef>, pub rule: String }
 
 /// A value position: literal JSON, a CEL expression, a template, or a structure of them.
@@ -126,9 +131,11 @@ pub struct Channel {                             // ask.<name>: {} | pause | cli
     #[serde(skip)] pub config: Value,            // $env resolved
 }
 pub struct AskDecl {
-    pub id: AskId, pub site: AskSite,            // Step | Inline | Confirm { tool }
+    pub id: AskId, pub site: AskSite,            // Step | Inline | Confirm { tool } | Ready | Tool (`<step>.ask`)
     pub people: Vec<String>, pub need: Need,     // several people: Any | All answers needed
-    pub question: TemplateRef, pub choices: ChoiceSource,   // Type { name } | YesNo | Expr { expr }
+    pub question: TemplateRef,                   // a person missing from `questions` gets this one
+    pub questions: IndexMap<String, TemplateRef>,   // `ask: { person: question }`, in file order
+    pub choices: ChoiceSource,                   // Type { name } | YesNo | Expr { expr } | Text
     pub pick: Pick, pub min: u32, pub max: Option<u32>, pub allow_other: bool,
     pub timeout: Option<Dur>, pub default: Option<Value>,
     pub choice_ty: Ty, pub answer_ty: Ty, pub result_ty: Ty,
@@ -209,8 +216,8 @@ pub struct Usage { pub input_tokens: u64, pub output_tokens: u64, pub cost_usd: 
 pub struct AskRequest {
     pub ask_id: AskId,
     pub key: String,                              // what resume answers it by: the step name, the inline
-                                                  // ask's path, "<step>.confirm"; "<key>@<person>" when
-                                                  // several people are asked
+                                                  // ask's path, "<step>.confirm", "<step>.ask.<n>" (an ask
+                                                  // tool's call); "<key>@<person>" when several are asked
     pub run_id: RunId, pub step: StepId, pub to: String /* a person, or "user" */,
     pub kind: AskKind,                            // Ask | Confirm { tool, input }
     pub question: String, pub choices: Vec<Choice>, pub pick: Pick,

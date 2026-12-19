@@ -3,6 +3,46 @@
 All notable changes to Agenz. Versions follow [Semantic Versioning](https://semver.org);
 the Python package, the npm packages and the Rust crates share one version.
 
+## 0.4.0 (unreleased)
+
+Breaking: `say` is a hook, asks name each person with their question, and `max_runs` /
+`on_max` are gone. Read the upgrade notes below.
+
+- **`say` is a hook, not a step.** Any step can tell people something: `say_before:` once
+  the step has its input, `say:` after it succeeds (its messages can read the step's
+  result). A `next:` case or an `on_error:` target written `{ to: step, say: { … } }`
+  tells as the run takes that edge. The value is `{ person: message }`, or
+  `{ person: { message, metadata } }` to send data along. The `said` event, the `http`
+  POST and a plugin's `say` carry `hook` (`before`, `after`, `edge`, `tool`) and
+  `metadata`; the message key is `<step>#<n>.<hook>.<person>`.
+  - **Upgrading:** a `say: person` step with `message:` becomes a `say:` hook on the step
+    before it, or a `say:` on the edge that led to it (`reject: { to: end, say: { customer:
+    "…" } }`). A step with only hooks still works, for a message tied to no work.
+- **Asks name each person with their question**: `ask: { bill_leader: "Refund?" }`.
+  Several people: `ask: { admin: "…", mod: "…" }`, each with their own words.
+  - **Upgrading:** `ask: person` + `question: "…"` becomes `ask: { person: "…" }`; `ask:
+    [a, b]` + `question:` becomes a map. `confirm: { admin: "…" }` on a tool works as
+    before. `extract`'s `ask: customer` stays a name.
+- **A prompt's model can ask and tell people**: `tools: [ask.customer]` (or `[ask]`, the
+  model naming who) gives it `ask(question, choices?, pick?, allow_other?)`; the run
+  pauses for the answer (key `<step>.ask.<n>`), which becomes the call's result. `tools:
+  [say.customer]` (or `[say]`) gives it `say(message, metadata?)`. A clarifying question is
+  now a prompt step whose reply goes on to the next step.
+- **`max_runs` and `on_max` are removed.** A cycle needs no marked step: `limits.max_steps`
+  bounds every run. To leave a cycle sooner, route on `$run.runs.<step>`: `match:
+  [$review.ok, $run.runs.reply < 3]`. `UnboundedCycle` is gone, and `stopped_by` is never
+  `max_runs:<step>`.
+  - **Upgrading:** delete `max_runs:` and `on_max:`, and add the count to the `match:` of
+    the step that loops back (`agenz validate` names both keys).
+- **Typed answers are checked by the engine.** When a model's answer does not fit
+  `returns:` (or a `classify`, `extract` or `guard` answer is malformed), it is shown the
+  problem and asked again, twice at most, before the step fails with `InvalidOutput`.
+  There is no setting; mocked answers are never asked again.
+- A step's output reaches the next step whole, once the step has ended; streamed tokens
+  are events only.
+- `Agent.graph()` (Python, TypeScript, Rust) returns the agent's Mermaid flowchart, as
+  `agenz graph` prints it.
+
 ## 0.3.0
 
 Breaking: `$input` after the first step is now what the step before passed on.

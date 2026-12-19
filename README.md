@@ -5,13 +5,16 @@ lines and grows only as far as the agent needs:
 - one piece of text in (plus facts your app passes as `$context`), the last step's result
   out; in between, each step receives what the step before it passed on, as `$input`
   (`$run.input` is the text anywhere);
-- named steps run in the order written: `prompt`, `tool`, `ask`, `say`, `run`, `return`, and
+- named steps run in the order written: `prompt`, `tool`, `ask`, `run`, `return`, and
   ready-made steps with fixed prompts (`type: classify`, `extract`, `guard`, `reply`,
   `summarize`), with cases under `next:` and parallel `next: [a, b]`;
 - plain type words (`text`, `yes/no`, `list of text`, `one of [a, b]`), shapes named under
   `types:`, and state that combines writes by word (`list of`, `unique list of`, `total`,
   `highest`);
-- every loop bounded by `max_runs`, every step and run by limits and timeouts;
+- telling people as a hook on any step or edge (`say: { customer: "Refunded." }`), and a
+  model that can ask or tell people itself (`tools: [ask.customer]`);
+- typed answers checked by the engine, not trusted to the prompt;
+- cycles bounded by the run's step limit, every step and run by limits and timeouts;
 - every tool the agent may call (`command`, `http`, `mcp`, or your app) and every person
   it may ask (`http`, `pause`, the terminal, your app, or a plugin such as Slack written
   in Python, TypeScript or Rust);

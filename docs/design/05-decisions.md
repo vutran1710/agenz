@@ -484,7 +484,7 @@ folder and a map, a step whose text (or system prompt) is given inline and in
 `prompts:` is `PromptsBoth`. `UnusedPromptFile` stays as a warning (an addition).
 
 **D-66. `stopped_by` on failed runs.** `stopped_by` names the limit whether the run
-stopped (`on_limit: stop`, `on_max: stop`) or failed because of it, so a failed run says
+stopped (`on_limit: stop`) or failed because of it, so a failed run says
 which timeout or bound ended it. A step timeout that fails the run is `timeout:<step>`.
 
 **D-67. No `for_each`, no `set:`, no inline types.** The user removed them from the spec
@@ -544,4 +544,24 @@ on its input. Delivery is the person's channel (`http` POST, a plugin's optional
 `say`), then a `said` event once delivered; `pause`, `{}`, `cli` and `user` get the event only; mocked runs
 reach no channel. AG-UI gets a `CUSTOM` event, not assistant text, because the person told
 may not be the one watching. The owner asked for telling a specific role, not a question,
-and left the name to us (2026-12-19).
+and left the name to us (2026-12-19). The `say` step is replaced by hooks in 0.4.0 (D-74).
+
+**D-74. `say` is a hook; ask and say are calls; no `max_runs` (0.4.0).** Every step should
+do real work, so telling someone is a hook, not a step: `say_before:` (once the step has
+its input), `say:` (after it succeeds), and `say:` on a case or `on_error:` edge written
+`{ to, say }`. The value is `{ person: message }` or `{ person: { message, metadata } }`.
+An ask is `ask(who, question, choices?)` and a say is `say(who, message, metadata?)`:
+an `ask:` step writes `ask: { person: question }` (`question:` and the list form are
+gone), and a prompt step may give its model `tools: [ask.customer]` / `[ask]` and
+`[say.customer]` / `[say]`, so a clarifying question is a prompt whose model asks and
+whose reply goes on to the next step. `max_runs` and `on_max` are removed: `limits.max_steps`
+bounds every run, and a cycle that should end sooner routes on `$run.runs.<step>`; so
+`UnboundedCycle` goes. A step's output reaches the next step whole, once it has ended.
+Typed output (`returns:` and the ready-made steps' answers) is checked by the engine; an
+answer that does not fit goes back to the model with what is wrong, twice at most, with
+no setting. Considered and dropped: the call form `say: customer("…")` (YAML breaks on
+`: `), `before:`/`after:` blocks, ask hooks (an ask blocks, so it is a step or a tool),
+edge inputs (`clarify($in)`) and an engine-kept conversation. The owner decided
+(2026-12-19: "say can be trigger in a step that do stuff", "ask is a tool, question is
+how model write it", "remove max-run and on max", "input->output must be whole &
+complete", "typed output must be validated by schema engine").

@@ -64,7 +64,7 @@ Users meet features only when they need them. Docs and `agenz init` follow this 
 | 1. Prompt | `model`, one prompt step | A summarizer |
 | 2. Steps and tools | several named steps, `tools`, `$` references, `type: reply` and `type: summarize` | Look up an invoice, then reply |
 | 3. Decisions | `type: classify`, `type: guard`, `type: extract`, `ask`, matching in `next:` | Route a ticket, get approval |
-| 4. Advanced | parallel `next: [a, b]`, `wait`, cycles with `max_runs`, `state`, `types`, custom gateways | A research pipeline |
+| 4. Advanced | parallel `next: [a, b]`, `wait`, cycles, `state`, `types`, custom gateways | A research pipeline |
 ### Simplicity budget
 A new feature may not change the Level 1 example or add a required field anywhere. A proposal that breaks this rule needs an explicit decision to break it.
 ### agenz init
@@ -183,36 +183,35 @@ steps:
 | `prompt` | Calls the model with this instruction | `system`, `model`, `tools`, `max_tool_rounds`, `returns` |
 | none | Calls the model with the step’s text from `prompts:` | as `prompt` |
 | `tool` | Calls a declared tool | `with` |
-| `ask` | Asks a declared person or group | `question`, `choices`, `pick`, `allow_other`, `timeout`, `default` |
-| `say` | Tells a declared person something, without waiting | `message` |
+| `ask` | Asks declared people, each with their question: `ask: { billing_lead: "Refund?" }` | `choices`, `pick`, `allow_other`, `timeout`, `default` |
 | `run` | Calls a handler in the app, or an HTTP endpoint in server mode | `with` |
 | `return` | Ends the run with this value as output | a value or record |
-A step with `type:` is a ready-made step instead: see Ready-made steps. A step with no action and a `match:` is a routing step: it only decides where to go. A step with no action, no `match:` and no prompt found is a load error.
+A step with `type:` is a ready-made step instead: see Ready-made steps. A step with no action and a `match:` is a routing step: it only decides where to go. A step with no action but `say:` hooks only tells people something and passes on what it received (Telling people). A step with no action, no `match:`, no hooks and no prompt found is a load error.
 ### What each step receives
 Steps form a pipeline: each step receives one value, `$input`, and passes one value on to the step after it.
+- A step's output is passed on whole, once the step has ended; streamed tokens are events for watchers, never a step's input.
 - The first step receives what the user typed. What the user typed stays readable anywhere as `$run.input`.
 - A step that only decides passes on what it received: a routing step (`match:` alone), `type: classify` and `type: guard`. Their decision is their result (`$topic`, `$screen`) and picks the edge, but the step after a guard sorts the message, not the verdict.
-- A `say` step passes on what it received.
+- A step with only `say:` hooks passes on what it received. Hooks never change what a step passes on.
 - An `ask` step passes on the answer; an answer in the person's own words (`allow_other`) is passed on as the text itself, while `$<step>` keeps `{other: …}`.
 - Every other step passes on its result.
-- A step skipped by `on_error: skip` passes on what it received; an `on_error:` or `on_max:` step receives what the failing step received.
-- Each branch of `next: [a, b]` receives what the forking step passed on. A join has no single previous step, so it receives nothing, and so does every step it passes that on to (a routing step, `say`, `classify`, `guard`, `on_error: skip`, an `on_error:` or `on_max:` step). Reading `$input` in any of them is a load error (`JoinInput`): read the branches by name (`$a`, `$b`).
+- A step skipped by `on_error: skip` passes on what it received; an `on_error:` step receives what the failing step received.
+- Each branch of `next: [a, b]` receives what the forking step passed on. A join has no single previous step, so it receives nothing, and so does every step it passes that on to (a routing step, a step with only hooks, `classify`, `guard`, `on_error: skip`, an `on_error:` step). Reading `$input` in any of them is a load error (`JoinInput`): read the branches by name (`$a`, `$b`).
 - Defaults use it: a ready-made step works on `$input` unless `from:` says otherwise, and a `tool` step with no `with:` sends `$input` when the tool's `input:` has a required field. A tool whose input has no required field is sent `{}`.
 - `$input` is typed: after `type: extract` it is the record, so `$input.order_id` is checked at load. When the steps that lead into a step pass on different types, `$input` there is untyped.
 ```yaml
 steps:
   screen:
     type: guard                       # receives the message, passes it on
-    next: { safe: order, unsafe: refuse }
+    next:
+      safe: order
+      unsafe: { to: end, say: { user: "I can't help with that." } }
   order:
     type: extract                     # fills Order from the message
     returns: Order
+    next: lookup
   lookup:
     tool: find_order                  # no `with:`: sent the Order
-    next: end
-  refuse:
-    say: user
-    message: I can't help with that.
 ```
 ### Fields any step may have
 | Field | Default | Purpose |
@@ -220,10 +219,10 @@ steps:
 | `match` | the step’s own result | The value `next:` cases are matched against |
 | `save` | the step name | Field that receives the result |
 | `wait` | `all` | For results from parallel branches: `all`, `first`, or a list of step names to wait for |
-| `max_runs`, `on_max` | none | Required on steps in a cycle; `on_max` is a step, `stop` or `fail` |
 | `check` | none | Validates values before the step runs, e.g. `$invoice.amount: number > 0` |
 | `timeout` | `limits.step_timeout` | Time limit, retries included |
-| `on_error` | `fail` | `fail`, `skip` (continue to `next` with an empty result), or a step name |
+| `on_error` | `fail` | `fail`, `skip` (continue to `next` with an empty result), a step name, or `{ to: step, say: { … } }` |
+| `say_before`, `say` | none | Tell people something once the step has its input, or after it succeeds: `{ person: message }` (Telling people) |
 ### Prompt steps
 ```yaml
 review:
@@ -233,6 +232,8 @@ review:
   tools: [lookup_invoice]         # the model may call these itself
   returns: Review                 # a type name; structured output, validated; default text
 ```
+- `tools:` may also give the model people to ask or tell: `ask.customer` (or `ask`, the model naming who) and `say.customer` (or `say`). See The ask and say tools.
+- With `returns:`, the engine checks the model's final answer against the type, not the prompt. An answer that does not fit is shown back to the model with what is wrong, and it is asked again, twice at most; then the step fails (`InvalidOutput`). The same holds for the answers of `classify`, `extract` and `guard`. There is no setting for it, and mocked answers are never asked again.
 Tool results are untyped. They are saved as returned. Data is validated where it is used: by the next tool’s declared `input`, by `check:`, or by `returns:`. Reading a missing path is a step error with a clear message.
 ### Output
 The run’s output is the result of the last step that ran. A `return` step ends the run with exactly its value. `validate` warns when different ends produce results of different shapes, and when a run can end right after a tool with `confirm:`.
@@ -253,7 +254,7 @@ steps:
 ```
 - `type:` is one of `classify`, `extract`, `guard`, `reply`, `summarize`. An unknown type is a load error with a “did you mean”.
 - A ready-made step has no action key: `prompt`, `system`, `tool`, `run`, `return` or `classify` on it is a load error. On a ready-made step, `ask:` is the setting below, not the `ask` action.
-- Fields any step may have (`next`, `match`, `save`, `wait`, `max_runs`, `on_max`, `check`, `timeout`, `on_error`) work as on any step; a `classify` step has no `match:`, since its cases are its categories.
+- Fields any step may have (`next`, `match`, `save`, `wait`, `check`, `timeout`, `on_error`, `say_before`, `say`) work as on any step; a `classify` step has no `match:`, since its cases are its categories.
 ### Settings
 | Setting | Types | Meaning | Default |
 | `from:` | all | The one value the step works on: a single `$` reference, no template. Non-text values reach the model as compact JSON; a missing one as empty text, except on `guard`, where a missing path fails the step | `$input`, what the step received |
@@ -300,7 +301,7 @@ After a step, the run follows its `next:`. Without `next:`, it goes to the next 
 ### Matching
 ```yaml
 editor:
-  ask: editor
+  ask: { editor: "Publish this report?" }
   choices: EditorDecision        # defined under types:
   next:                         # matches the step's own result
     approve: publish
@@ -323,7 +324,7 @@ review:                         # routing step: no action
 | `"a, b"` | Several values at once, when `match:` is a list |
 - Cases are tried top to bottom; the first match wins.
 - Matching must be exhaustive: every possible value is covered, or there is a `_`. A missing case fails `validate` and names it.
-- A case’s target is a step, `end`, or a parallel list `[a, b]`. On a `type: classify` step the cases are the categories, and a case may be written `{ to: step }`.
+- A case’s target is a step, `end`, or a parallel list `[a, b]`; written `{ to: step, say: { … } }`, it also tells people something when the run takes it (Telling people). On a `type: classify` step the cases are the categories.
 - `match:` defaults to the step’s own result. Set it to match anything else: `match: $review.ok`, `match: has($context.email)`.
 - YAML 1.1 parsers read `yes:` and `no:` keys as booleans. The engine uses a YAML 1.2 parser, and accepts either form.
 ### Parallel branches
@@ -352,9 +353,19 @@ reply:
   return: { answer: first_of($fast_answer, $smart_answer) }
 ```
 ### Cycles
-Any edge back to an earlier step makes a cycle. Every cycle must contain at least one step with `max_runs`; when that step would run once more, the run goes to its `on_max` instead (a step, `stop`, or `fail`). A cycle without `max_runs` fails to load. `$run.runs.<step>` is how many times a step has run, and `limits.max_steps` caps all step runs as a backstop.
+Any edge back to an earlier step makes a cycle. A cycle needs no marked step: `limits.max_steps` bounds every run, loops included, and `limits.on_limit` decides whether reaching it fails or stops the run. To leave a cycle sooner, route on `$run.runs.<step>`, how many times a step has run so far:
+```yaml
+review:
+  prompt: "Is this reply correct and polite? {{ $reply }}"
+  returns: Review
+  match: [$review.ok, $run.runs.reply < 3]
+  next:
+    "yes, _": send
+    "no, yes": reply            # rewrite: three replies at most
+    "no, no": send
+```
 ### What agenz graph shows
-The file already is the graph. `agenz graph` draws it as a Mermaid flowchart: the default edges, case labels, parallel groups and joins, and the `max_runs` bound on each cycle.
+The file already is the graph. `agenz graph` draws it as a Mermaid flowchart: the default edges, case labels, parallel groups and joins, and whom each step and edge tells. Agents give the same text from code: `agent.graph()`.
 ## Asking people
 People are declared like tools: a top-level `ask:` block names each person or group and how to reach them, and steps can only ask someone listed there.
 ### Declaring who can be asked
@@ -448,8 +459,9 @@ refund:
     reject: reply
     other: reply                # required when allow_other is true
 ```
+- `ask:` maps each person to their question, a template. `question:` is gone: it is a load error that shows this form.
 - Answer shape: `pick: one` gives one choice, or `{ other: text }` when `allow_other` is set. `pick: many` gives `{ picked: […], other: text? }`.
-- Several people: `ask: [admin, mod]` with `need: any` (first answer wins, default) or `need: all` (every one must answer; the result is a record keyed by person).
+- Several people: `ask: { admin: "…", mod: "…" }`, each with their own words, and `need: any` (first answer wins, default) or `need: all` (every one must answer; the result is a record keyed by person).
 - Short form inside any value: `with: { body: ask.customer("Which draft?", $drafts) }`.
 - Timeout without default: the step fails, and `on_error` decides.
 ### Confirming tool calls
@@ -460,30 +472,57 @@ tools:
     # confirm: { admin: "Refund {{ $amount }}?" }
 ```
 The person is asked before every call. A “no” skips the call, and the step’s result says it was declined.
+### The ask and say tools
+An ask is `ask(who, question, choices?)`. An `ask:` step writes all three in the file. A prompt step can instead let its model write the question, as a tool:
+```yaml
+clarify:
+  prompt: |
+    You can't tell what went wrong with the order. Ask the customer for details,
+    then reply with their problem in one sentence.
+  tools: [ask.customer]           # or [ask]: the model also picks who
+  next: topic
+```
+- `ask.customer` gives the model a tool `ask_customer` with input `{ question, choices?, pick?, allow_other? }`; bare `ask` gives `ask` with a `who` among the declared people. `choices` are the answers to pick from (none: a free-text answer), `pick` is `one` (default) or `many`, and `allow_other` lets the person answer in their own words besides the choices (default no).
+- A call pauses the step as a tool's `confirm:` does: the request is keyed `<step>.ask.<n>` (the step's n-th ask call; its ask id is `<step>.ask`), goes to the person's channel, and the answer is checked as an `ask:` step's is. The answer is the call's result, and the model goes on from there. Its final reply is the step's result, and the next step's `$input`.
+- A call with a missing question, an unknown person or a bad option goes back to the model as an error result.
+- `say.customer` gives `say_customer` with input `{ message, metadata? }` (bare `say` adds `who`). The person is told as a `say:` hook tells them (`hook` is `tool`); the call's result is `delivered`, and the run does not pause.
+- Mocked runs answer a tool's ask from `mock.people` by its key (`clarify.ask.1`) or its ask id (`clarify.ask`).
 ### What the engine does
-- Each ask is identified by its step name, used for checkpoints, tracing and `resume`.
+- Each ask is identified by its step name (an ask tool's call by `<step>.ask.<n>`), used for checkpoints, tracing and `resume`.
 - The engine renders the question, builds a request with the choices and a JSON Schema of valid answers, and hands it to the channel.
 - If the answer is not immediate, the run is checkpointed and returns `paused` with the pending request.
 - `resume` checks the answer against the schema: picks must come from the offered choices, counts must respect `min` and `max`, fields must match, and free text needs `allow_other`.
 - Waiting time counts toward `limits.wait_timeout` and the ask’s own `timeout`, not toward working time.
 - An ask inside a parallel branch pauses only that branch; steps that read that branch’s results wait for it.
 ### Telling people
-A `say` step tells a person declared under `ask:` (or `user`) something and goes on at once; nothing is answered.
+`say` tells people declared under `ask:` (or `user`) something and goes on at once; nothing is answered. It is a hook: it rides on a step that does work, or on an edge, never a step of its own.
 ```yaml
 steps:
+  approval:
+    ask: { bill_leader: "Refund {{ $order.amount }} USD for order {{ $context.order_id }}?" }
+    choices: Decision
+    next:
+      approve: refund
+      reject: { to: end, say: { customer: "No refund: {{ $approval.reject.reason }}" } }
   refund:
     tool: issue_refund
-  notify:
-    say: bill_leader
-    message: "Refunded {{ $refund.amount }} USD for order {{ $context.order_id }}."
+    with: { order_id: $context.order_id, amount: $order.amount }
+    say_before: { customer: "Refunding {{ $order.amount }} USD now." }
+    say:
+      customer: "Refunded {{ $refund.amount }} USD. Reference {{ $refund.refund_id }}."
+      bill_leader: { message: "Refunded order {{ $context.order_id }}.", metadata: { refund_id: $refund.refund_id } }
 ```
-- `message` is required: a template, rendered when the step runs.
-- The result is the message, so a run that ends on a `say` step has the message as its output. A run may end on one or not. The step passes on what it received.
-- Delivery: the person's channel, then a `said` event in the run's stream once the message is delivered. `http` POSTs `{ "type": "say", "key", "run_id", "step", "to", "message" }` with the channel's extras and retries (`Idempotency-Key: <run_id>/<key>`), and a status that is not 2xx fails the step; a channel plugin's optional `say(person, request)` gets the person and the request, and an error fails the step. A step that fails to deliver emits no `said` event. For `pause`, `{}`, `cli` and the implicit `user` the event is the delivery: `agenz run` prints it, and an app shows it from the stream.
-- `key` is `<step>#<n>` (`<step>#<n>.<branch>` in a branch): the same on every retry of one message, different for the next message of a cycle.
-- Mocked runs (`agenz test`) reach no channel; the `said` event is still emitted.
+- The value maps each person to a message, a template; or to `{ message, metadata }`, where `metadata` is any value (it may read results) sent with the message. Every person must be declared: `UnknownPerson`.
+- `say_before:` goes once the step has its input, before its action (for an `ask:` step, before the question goes out). `say:` goes after the step succeeds, and its messages can read the step's own result (`$refund`). A case target or an `on_error:` target written `{ to: step, say: { … } }` tells as the run takes that edge, after the step's own `say:`; an `on_error:` edge's messages go as the target step starts.
+- Order within a step: `say_before:`, the action, `say:`, the edge's `say:`, then the next step. Within one map, people in the order written.
+- A step whose action fails sends no `say:`; with `on_error: skip` neither, but the edge it then takes still tells. Hooks never change a step's result or what it passes on.
+- A step with only hooks (no action) passes on what it received, for the rare message tied to no work. `say: x` with `message:` is gone: it is a load error that shows the hook form.
+- Delivery: the person's channel, then a `said` event in the run's stream once the message is delivered. `http` POSTs `{ "type": "say", "key", "run_id", "step", "to", "message", "metadata", "hook" }` with the channel's extras and retries (`Idempotency-Key: <run_id>/<key>`), and a status that is not 2xx fails the step; a channel plugin's optional `say(person, request)` gets the person and the request, and an error fails the step. For `say:` and an edge's `say:` the action has already run and is not undone. A message that fails to deliver emits no `said` event. For `pause`, `{}`, `cli` and the implicit `user` the event is the delivery: `agenz run` prints it, and an app shows it from the stream.
+- `hook` is `before`, `after`, `edge` or `tool`. `key` is `<step>#<n>.<hook>.<person>` (`<step>#<n>.<branch>.<hook>.<person>` in a branch; a say tool's is `<step>#<n>.tool.<k>.<person>`): the same on every retry of one message, different for the next message of a cycle.
+- `agenz explain <file> <step>` lists a step's hooks and its edges' hooks.
+- Mocked runs (`agenz test`) reach no channel; the `said` event is still emitted, and a test can expect it with `said:`.
 ## Limits and timeouts
-Every run, step and model call has a time limit, and every loop has a run limit, so nothing can hang or loop forever. All values have defaults.
+Every run, step and model call has a time limit, and every run has a step limit that covers its loops, so nothing can hang or loop forever. All values have defaults.
 ```yaml
 limits:
   max_steps: 100        # step runs per run, all loops included
@@ -499,16 +538,14 @@ limits:
 | Step | All attempts and tool calls of one step | the step’s `timeout`, else `limits.step_timeout` |
 | Parallel group | Parallel branches, from the split until their results are read | that step’s `timeout` |
 | Waiting for a person | One ask | the ask’s `timeout` |
-| Loop | Runs of one step in a cycle | `max_runs` on a step in the cycle |
 | Run, working | All execution time | `limits.timeout` |
 | Run, total | Start to finish, waits included | `limits.wait_timeout` |
 | Run, steps | All step runs | `limits.max_steps` |
 ### On a limit
 - A step timeout is a step error: the step’s `on_error` decides (`fail`, `skip`, or a step name).
-- A loop limit goes to `on_max`.
 - A run limit follows `limits.on_limit`: `fail` ends the run as failed; `stop` ends it as stopped and returns the current result as `partial`.
 - On any timeout the engine cancels the work in progress. App callbacks get a cancellation signal; one still running 5 seconds later is abandoned and its result ignored.
-`result.meta.stopped_by` is one of `max_steps`, `max_runs:<id>`, `timeout:<id>`, `timeout`, `wait_timeout`, `cancelled`, or empty.
+`result.meta.stopped_by` is one of `max_steps`, `timeout:<id>`, `timeout`, `wait_timeout`, `cancelled`, or empty.
 Durations are written `500ms`, `30s`, `5m`, `2h`, `7d`.
 ## Models and gateways
 Most agents need one line: `model:`. Named models and gateways are there for agents that use several models or route calls through a gateway; switching providers is a YAML change either way.
@@ -701,7 +738,7 @@ Events are a stable, versioned JSON schema shared by all bindings.
 | `tool_called` | `step`, `tool` |
 | `state_updated` | `field` |
 | `ask_pending` | `request` |
-| `said` | `step`, `branch?`, `to`, `message` |
+| `said` | `step`, `branch?`, `to`, `message`, `metadata?`, `hook` (`before`, `after`, `edge` or `tool`) |
 | `step_ended` | `step`, `duration_ms` |
 | `run_ended` | `result` |
 ### Tracing
@@ -767,7 +804,7 @@ Each event is one SSE message: `id` is a per-run sequence number, `event` is the
 | `tool_called` | `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END`, then the tool result |
 | `state_updated` | `STATE_DELTA` (JSON Patch of the changed field) |
 | `ask_pending` | AG-UI interrupt carrying the `AskRequest`; the client answers on the next run input |
-| `said` | `CUSTOM` named `agenz.said` with `{ step, to, message }`: the message is for `to`, who may not be the one watching, so the app decides whether to show it |
+| `said` | `CUSTOM` named `agenz.said` with `{ step, to, message, hook, metadata? }`: the message is for `to`, who may not be the one watching, so the app decides whether to show it |
 | `run_ended` | `RUN_FINISHED` with the output, or `RUN_ERROR` |
 Exact AG-UI event and interrupt payloads are pinned to a specific AG-UI release during implementation.
 ### A2A
@@ -799,13 +836,12 @@ Loading runs every check below and reports all failures at once. Each message is
 | `StepKind` | error | Each step has at most one action, or a `type:`; a step without one has a `match:` or a prompt in `prompts:` |
 | `InvalidName` | error | Declared names are `snake_case` (type names PascalCase), at most 3 words and 24 characters |
 | `PromptsBoth` | error | `prompts:` is a folder or a map, not both; a step’s text (or system prompt) comes from one place, its own field or `prompts:` |
-| `UnknownStep` | error | Every `next`, case target, `on_max` and `on_error` names a step (or `end`) |
+| `UnknownStep` | error | Every `next`, case target and `on_error` names a step (or `end`) |
 | `UnknownName` | error | Every `$` reference is a step result, saved or declared field, or `input`, `context`, `run`, `env` |
 | `ReservedName` | error | No step or field named `input`, `context`, `run`, `env`, `result` or `end` |
 | `UnknownTool` | error | Steps and prompt `tools:` use only tools in `tools:` |
-| `UnknownPerson` | error | `ask:`, `say:` and `confirm:` use only people in `ask:` (or the implicit `user`) |
+| `UnknownPerson` | error | `ask:`, `say:`, `say_before:`, `confirm:` and the `ask.<person>` / `say.<person>` tools use only people in `ask:` (or the implicit `user`) |
 | `NonExhaustiveMatch` | error | `next:` cases cover every possible value, or include `_`; names the missing case |
-| `UnboundedCycle` | error | Every cycle contains a step with `max_runs` |
 | `UnresolvableRead` | error | Every value a step reads is written on every path that reaches it, so a step never waits for a result that cannot arrive |
 | `NestingTooDeep` | error | Parallel groups nest at most one level |
 | `ParallelOverwrite` | error | Branches never both write a field that keeps only the latest value |
@@ -915,7 +951,7 @@ The existing type sketch has one cycle: `host` and `adapters` import `Cx` from `
 Build in seven milestones, each ending with the conformance tests for what it adds passing. The spec and the conformance suite come first, so every later piece is built against tests.
 1. Spec and suite: JSON Schema for the agent file; the reference file; 30 or more conformance agents with test files; `agenz schema` and `agenz init`.
 2. Loader and validator: order-preserving YAML 1.2 parsing with duplicate-key errors; named steps to the internal graph (default edges, cases, parallel groups, joins, cycles); plain type words to internal types; prompt resolution by step name; CEL with `$` and `not`/`and`/`or`; match patterns; every validation rule with plain messages; `agenz validate` and `agenz graph`.
-3. Sequential engine: `prompt`, `tool`, `classify`, `run`, `return`; matching `next:`; cycles with `max_runs`; limits and timeouts; reducers; `memory` store; `agenz test` with mocks.
+3. Sequential engine: `prompt`, `tool`, `classify`, `run`, `return`; matching `next:`; cycles; limits and timeouts; reducers; `memory` store; `agenz test` with mocks.
 4. Gateways: `openrouter`, `anthropic`, `openai`, `cloudflare`; retry and fallback; streaming; usage.
 5. Tools and people: `command`, `http`, `mcp` tools; `confirm`; `ask` with `http`, `pause`, `cli`; pause and resume; `sqlite` store; digest checks.
 6. Concurrency: parallel branches as Tokio tasks; consumer-side `wait`; buffered writes and ordered merge; one level of nesting; per-branch pause.
@@ -1071,16 +1107,15 @@ steps:
       {% if $review %}Fix this: {{ $review.notes }}{% endif %}
     system: Be brief and kind. Answer only what was asked.
     tools: [lookup_invoice]
-    max_runs: 3                    # `review` can send the run back here
-    on_max: log
 
   review:
     prompt: "Is this reply correct and polite? {{ $reply }}"
     returns: Review
-    match: $review.ok
+    match: [$review.ok, $run.runs.reply < 3]
     next:
-      yes: log
-      no: reply                    # the cycle
+      "yes, _": log
+      "no, yes": reply             # the cycle: three replies at most
+      "no, no": log
 
   log:
     run: log_conversation          # app handler, or HTTP in server mode
@@ -1168,13 +1203,9 @@ steps:
     model: fast
     returns: list of Finding
     save: findings                 # appends this round's answers
-    max_runs: 3                    # review can send the run back here
-    on_max: draft
 
   draft:                           # prompts/draft.md
     model: smart
-    max_runs: 4
-    on_max: editor
     next: [fact_check, style_check]   # two reviews in parallel
 
   fact_check:                      # prompts/fact_check.md
@@ -1188,11 +1219,12 @@ steps:
     next: review
 
   review:                          # routing step: reads both reviews, so it waits for both
-    match: [$fact_check.ok, $style_check.ok]
+    match: [$fact_check.ok, $style_check.ok, $run.runs.draft < 4]
     next:
-      "no, _": research            # research reads $fact_check.gaps
-      "yes, no": draft
-      "yes, yes": editor
+      "yes, yes, _": editor
+      "no, _, yes": research       # research reads $fact_check.gaps
+      "yes, no, yes": draft
+      "_, _, no": editor           # four drafts at most
 
   editor:
     ask:
