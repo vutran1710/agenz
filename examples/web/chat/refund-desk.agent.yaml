@@ -1,4 +1,4 @@
-# The agent behind the chat. app/api/chat/route.ts loads it, provides lookup_order,
+# The agent behind the chat. app/desk.ts loads it, provides lookup_order,
 # and streams each run's events to the page.
 name: refund-desk
 description: Refunds an order once the bill leader approves; refuses anything that isn't a refund request.

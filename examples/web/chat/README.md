@@ -13,7 +13,7 @@ passed on. Two are ready-made (`type:`): their prompts are fixed inside Agenz, a
 | `screen` | `type: guard`: checks the free-text message is safe to act on; an attempt to change the agent's rules goes to `refuse` |
 | `topic` | `type: classify`: the model sorts the message into charged twice, never arrived, damaged, off topic, or unclear. It never asks: when unsure, the result is unclear, the last case, which goes to `clarify` |
 | `clarify` | Asks the **customer** what went wrong: a button per problem, or their own words. The answer goes back to `topic`, which sorts it. It runs once (`max_runs: 1`): still unclear goes to `refuse` |
-| `order` | `lookup_order`, a tool provided in code by `app/api/chat/route.ts` |
+| `order` | `lookup_order`, a tool provided in code by `app/desk.ts` |
 | `approval` | Asks the **bill_leader** to approve or reject the refund, with a reason |
 | `refund` | `issue_refund`, a tool the agent file runs itself (an inline `node -e` command) |
 | `paid`, `declined` | `say: customer`: tells the customer the refund went out, or why it didn't |
@@ -29,6 +29,13 @@ a step done is white, the step running is blue and pulses, and the edges the run
 turn white with their cases. Below it are the file itself (folding, with the same step
 lit) and the run's raw events.
 
+You can edit the file in the page. Saving (⌘S or Save) checks it with the server: errors
+are underlined where they are, and a file that loads becomes the one the chat runs, with
+its graph redrawn. Your version stays in your browser; Reset goes back to the shipped
+file. The file is locked while a run is going, and the chat waits while it has unsaved
+changes, so the file you see is always the one that runs. One limit: the server runs no
+`command:` but the one `issue_refund` ships with.
+
 ```sh
 npm install
 npm run build && npm start      # http://localhost:3000
@@ -42,7 +49,9 @@ request.
 | File | What it does |
 | --- | --- |
 | `refund-desk.agent.yaml` | The agent: steps, tools, people, model |
-| `app/api/chat/route.ts` | Loads the agent, provides `lookup_order`, streams each run's events to the chat |
+| `app/desk.ts` | Loads the agent from the file as saved in the page, provides `lookup_order` |
+| `app/api/chat/route.ts` | Runs the saved file and streams each run's events to the chat |
+| `app/api/check/route.ts` | Checks a file when you save it |
 | `app/demo.tsx` | The chat: messages, questions and their answers |
 | `app/graph.ts` | The agent file read as steps and edges, laid out left to right |
-| `app/trace.tsx` | The graph (SVG) and the file (CodeMirror), lit from the run's events |
+| `app/trace.tsx` | The graph (SVG) and the file (CodeMirror, editable), lit from the run's events |

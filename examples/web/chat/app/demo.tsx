@@ -2,11 +2,11 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import type { AskRequest, RunEvent, RunResult } from "agenz";
-import { useEffect, useRef, useState } from "react";
+import type { AskRequest, Diagnostic, RunEvent, RunResult } from "agenz";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Graph } from "./graph";
-import { Trace, type Inbox } from "./trace";
+import { graphOf, type Graph } from "./graph";
+import { Trace, type Editing, type Inbox } from "./trace";
 import type { ChatMessage } from "./types";
 
 const ORDERS = ["A-1", "A-2", "A-3"];
@@ -102,14 +102,66 @@ function useKey() {
   return { key, setKey, state, reason };
 }
 
-export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
+/**
+ * The agent file the chat runs, and your edits to it. Saving checks the edit with the
+ * server; a file that loads becomes the one the chat runs, kept in this browser.
+ */
+function useAgentFile(shipped: string, running: boolean): Editing & { saved: string; graph: Graph } {
+  const [saved, setSaved] = useState(shipped);
+  const [draft, setDraft] = useState(shipped);
+  const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const mine = localStorage.getItem("agent-file");
+    if (mine) [mine].forEach((y) => (setSaved(y), setDraft(y)));
+  }, []);
+
+  const graph = useMemo(() => graphOf(saved), [saved]);
+  const unsaved = draft !== saved || diagnostics.some((d) => d.level === "error");
+  const save = async () => {
+    if (running || saving) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ yaml: draft }) });
+      const { diagnostics: found } = (await res.json()) as { diagnostics: Diagnostic[] };
+      setDiagnostics(found);
+      if (found.some((d) => d.level === "error")) return;
+      setSaved(draft);
+      draft === shipped ? localStorage.removeItem("agent-file") : localStorage.setItem("agent-file", draft);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const reset = () => {
+    [setSaved, setDraft].forEach((set) => set(shipped));
+    setDiagnostics([]);
+    localStorage.removeItem("agent-file");
+  };
+
+  // ⌘S / Ctrl+S saves, in the editor or anywhere on the page.
+  const onKey = useRef<(e: KeyboardEvent) => void>(null);
+  onKey.current = (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "s") (e.preventDefault(), void save());
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => onKey.current?.(e);
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  return { saved, graph, draft, setDraft, open: !running, unsaved, changed: saved !== shipped, saving, diagnostics, save: () => void save(), reset };
+}
+
+export function Demo({ shipped }: { shipped: string }) {
   const { key, setKey, state: keyState, reason: keyReason } = useKey();
   const [orderId, setOrderId] = useState(ORDERS[0]);
   const [input, setInput] = useState("");
   const { messages, sendMessage, status, error } = useChat<ChatMessage>({ transport: new DefaultChatTransport({ api: "/api/chat" }) });
 
-  const ready = keyState === "valid" && status !== "submitted" && status !== "streaming";
-  const send = (text: string, as = "customer", answer?: object) => sendMessage({ text, metadata: { as } }, { body: { key, orderId, answer } });
+  const busy = status === "submitted" || status === "streaming";
+  const ready = keyState === "valid" && !busy;
+  // The chat runs the file as saved: answers resume a run on the file it started with.
+  const send = (text: string, as = "customer", answer?: object) => sendMessage({ text, metadata: { as } }, { body: { key, orderId, answer, yaml: file.saved } });
   const answer: Answer = (ask, value, text) => void send(text, ask.to, { runId: ask.runId, key: ask.key, value });
 
   // The run the chat is on: the trace follows it across the messages that started and resumed it.
@@ -117,6 +169,10 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
   const runId = all.findLast((e) => e.type === "run_started")?.runId;
   const run = all.filter((e) => e.runId === runId);
   const waiting = endOf(run)?.status === "paused" ? endOf(run)!.pending[0] : undefined;
+  // A run going (streaming, or paused on a question) locks the file it runs.
+  const file = useAgentFile(shipped, busy || !!waiting);
+  // A new message needs the file you see to be the file that runs.
+  const canStart = ready && !file.unsaved;
 
   // The bill leader answers in their own tab beside the trace, not in the customer's chat.
   const decide = waiting && waiting.to !== "customer" ? waiting : undefined;
@@ -140,7 +196,7 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
   }, [messages]);
 
   const submit = (text: string) => {
-    if (!text.trim() || !ready) return;
+    if (!text.trim() || !ready || (!waiting && !canStart)) return;
     // While the customer is asked something, the chat box answers it in free text.
     if (waiting?.to === "customer") answer(waiting, { other: text.trim() }, text.trim());
     else void send(text.trim());
@@ -166,7 +222,7 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
             <div className="flex h-full flex-col items-start justify-end gap-2 pb-2">
               <p className="opacity-70">Write as the customer of the order picked below. Try:</p>
               {TRY.map((t) => (
-                <button key={t} className="btn btn-sm btn-ghost bg-base-200" disabled={!ready} onClick={() => setInput(t)}>{t}</button>
+                <button key={t} className="btn btn-sm btn-ghost bg-base-200" disabled={!canStart} onClick={() => setInput(t)}>{t}</button>
               ))}
             </div>
           )}
@@ -192,9 +248,10 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
           </select>
           <input
             className="input join-item flex-1 bg-base-200"
-            disabled={!ready || waiting?.to === "bill_leader"}
+            disabled={!ready || waiting?.to === "bill_leader" || (!waiting && !canStart)}
             placeholder={
               keyState !== "valid" ? "Add a valid OpenRouter key to start"
+              : !waiting && file.unsaved ? "Save the agent file to chat with it"
               : waiting?.to === "bill_leader" ? "Waiting for the bill leader"
               : waiting ? "Answer the question above"
               : "Write as the customer"
@@ -202,11 +259,11 @@ export function Demo({ yaml, graph }: { yaml: string; graph: Graph }) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
-          <button className="btn btn-primary join-item" disabled={!ready || !input.trim() || waiting?.to === "bill_leader"}>Send</button>
+          <button className="btn btn-primary join-item" disabled={!ready || !input.trim() || waiting?.to === "bill_leader" || (!waiting && !canStart)}>Send</button>
         </form>
       </section>
 
-      <Trace yaml={yaml} graph={graph} events={run} inbox={inbox} />
+      <Trace edit={file} graph={file.graph} events={run} inbox={inbox} />
     </main>
   );
 }

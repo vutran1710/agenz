@@ -2,9 +2,10 @@
 
 import { yaml as yamlLanguage } from "@codemirror/lang-yaml";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
 import CodeMirror, { Decoration, EditorView, StateEffect, StateField, type Range, type ReactCodeMirrorRef } from "@uiw/react-codemirror";
-import type { RunEvent } from "agenz";
+import type { Diagnostic, RunEvent } from "agenz";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DOT, type Graph } from "./graph";
@@ -118,11 +119,47 @@ const stepStates = StateField.define({
   update: (lines, tr) => tr.effects.reduce((d, e) => (e.is(setStates) ? Decoration.set(e.value, true) : d), lines.map(tr.changes)),
   provide: (f) => EditorView.decorations.from(f),
 });
-const extensions = [yamlLanguage(), syntaxHighlighting(colours), stepStates, look, EditorView.lineWrapping];
+const extensions = [yamlLanguage(), syntaxHighlighting(colours), stepStates, look, EditorView.lineWrapping, lintGutter()];
 
-/** The agent file, read-only: YAML colours, folding, each step's lines in its state. */
-function AgentFile({ yaml, owners, state, current }: { yaml: string; owners: (string | undefined)[]; state: Record<string, string>; current?: string }) {
+/** The agent file as you edit it, and what saving it does. */
+export type Editing = {
+  draft: string;
+  setDraft: (yaml: string) => void;
+  /** No run going: the file can change. */
+  open: boolean;
+  /** The draft differs from the file the chat runs. */
+  unsaved: boolean;
+  /** The file the chat runs differs from the one the demo ships. */
+  changed: boolean;
+  saving: boolean;
+  /** What the last save found wrong with the draft. */
+  diagnostics: Diagnostic[];
+  save: () => void;
+  reset: () => void;
+};
+
+/** Where in the file a diagnostic points: its span, else the line its path starts on. */
+function placed(doc: EditorView["state"]["doc"], d: Diagnostic) {
+  const lineOf = (n: number) => doc.line(Math.min(Math.max(n, 1), doc.lines));
+  if (d.span) {
+    const from = lineOf(d.span.line).from + d.span.col - 1;
+    return { from, to: Math.min(from + Math.max(d.span.len, 1), doc.length) };
+  }
+  const top = d.path.split(".")[0];
+  const at = doc.toString().split("\n").findIndex((l) => l.startsWith(`${top}:`));
+  const line = lineOf(at + 1);
+  return { from: line.from, to: line.to };
+}
+
+/** The agent file: YAML colours, folding, each step's lines in its state, what saving found. */
+function AgentFile({ edit, owners, state, current }: { edit: Editing; owners: (string | undefined)[]; state: Record<string, string>; current?: string }) {
   const editor = useRef<ReactCodeMirrorRef>(null);
+  useEffect(() => {
+    const view = editor.current?.view;
+    if (!view) return;
+    const found = edit.diagnostics.map((d) => ({ ...placed(view.state.doc, d), severity: d.level, message: d.message, source: d.code }));
+    view.dispatch(setDiagnostics(view.state, found));
+  }, [edit.diagnostics]);
   const states = JSON.stringify(state);
   useEffect(() => {
     const view = editor.current?.view;
@@ -140,9 +177,10 @@ function AgentFile({ yaml, owners, state, current }: { yaml: string; owners: (st
   return (
     <CodeMirror
       ref={editor}
-      value={yaml}
-      editable={false}
-      readOnly
+      value={edit.draft}
+      onChange={edit.setDraft}
+      editable={edit.open}
+      readOnly={!edit.open}
       theme="light"
       height="100%"
       className="h-full"
@@ -179,7 +217,28 @@ function eventRows(events: RunEvent[]) {
 export type Inbox = { name: string; waiting?: string; body: ReactNode };
 
 /** The right column: the graph, then the agent file, the raw events, or a person's questions. */
-export function Trace({ yaml, graph, events, inbox }: { yaml: string; graph: Graph; events: RunEvent[]; inbox: Inbox }) {
+/** Under the file: what the chat runs, what saving found, and the buttons. */
+function SaveBar({ edit }: { edit: Editing }) {
+  const errors = edit.diagnostics.filter((d) => d.level === "error");
+  const status =
+    !edit.open ? "Locked while a run is going. Finish or answer it to edit."
+    : errors.length ? `${errors.length} error${errors.length > 1 ? "s" : ""}: ${errors[0].message}. The chat waits for a file that loads.`
+    : edit.unsaved ? "Unsaved. Save (⌘S) to check the file and chat with it."
+    : edit.changed ? "Saved. The chat runs your version."
+    : "Edit the agent, then save (⌘S) to chat with your version.";
+  return (
+    <div className="flex items-center gap-2 border-t border-base-300 px-3 pt-2">
+      <p className={`min-w-0 flex-1 truncate text-sm ${errors.length ? "text-error" : "opacity-70"}`} title={status}>{status}</p>
+      {(edit.changed || edit.unsaved) && <button className="btn btn-ghost btn-xs" disabled={!edit.open} onClick={edit.reset}>Reset</button>}
+      <button className="btn btn-primary btn-xs" disabled={!edit.open || !edit.unsaved || edit.saving} onClick={edit.save}>
+        {edit.saving ? <span className="loading loading-spinner loading-xs" /> : "Save"}
+      </button>
+    </div>
+  );
+}
+
+export function Trace({ edit, graph, events, inbox }: { edit: Editing; graph: Graph; events: RunEvent[]; inbox: Inbox }) {
+  const yaml = edit.draft;
   const [view, setView] = useState<"yaml" | "events" | "inbox">("yaml");
   const run = progress(events);
   const owners = useMemo(() => stepOfLine(yaml.split("\n")), [yaml]);
@@ -194,7 +253,7 @@ export function Trace({ yaml, graph, events, inbox }: { yaml: string; graph: Gra
   useEffect(() => {
     setView((v) => (inbox.waiting ? "inbox" : v === "inbox" ? "yaml" : v));
   }, [inbox.waiting]);
-  const tabs = [["yaml", "refund-desk.agent.yaml"], ["events", `events (${events.length})`], ["inbox", inbox.name]] as const;
+  const tabs = [["yaml", `refund-desk.agent.yaml${edit.unsaved ? " •" : ""}`], ["events", `events (${events.length})`], ["inbox", inbox.name]] as const;
 
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3 bg-base-200 p-6">
@@ -207,11 +266,16 @@ export function Trace({ yaml, graph, events, inbox }: { yaml: string; graph: Gra
           </button>
         ))}
       </div>
-      <div className={`min-h-0 flex-1 rounded-box bg-base-100 ${view === "yaml" ? "overflow-hidden py-2" : "overflow-y-auto p-3"} ${view === "events" ? "font-mono text-[0.78rem] leading-relaxed" : ""}`}>
+      <div className={`min-h-0 flex-1 rounded-box bg-base-100 ${view === "yaml" ? "flex flex-col overflow-hidden py-2" : "overflow-y-auto p-3"} ${view === "events" ? "font-mono text-[0.78rem] leading-relaxed" : ""}`}>
         {view === "inbox" ? (
           inbox.body
         ) : view === "yaml" ? (
-          <AgentFile yaml={yaml} owners={owners} state={run.state} current={current} />
+          <>
+            <div className="min-h-0 flex-1">
+              <AgentFile edit={edit} owners={owners} state={run.state} current={current} />
+            </div>
+            <SaveBar edit={edit} />
+          </>
         ) : (
           <ol>
             {eventRows(events).map((row, i) => (
