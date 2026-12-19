@@ -70,8 +70,11 @@ steps:
     results.
   - `say:` after the step succeeds, before it routes. Its messages can also read the
     step's own result (`$<step>`).
-- On an edge: a `next:` case target, `next:` itself, an `on_error` step target and an
-  `on_max` target take the long form `{ to: <step or end>, say: { … } }`. The messages
+- On an edge: a `next:` case target, an `on_error` step target and an `on_max` target
+  take the long form `{ to: <step or end>, say: { … } }` (`on_max` also accepts `end`).
+  A plain `next:` carries none: written as a map it means cases, and the step's own
+  `say:` fires at the same moment. A message on an `on_error`/`on_max` edge goes as the
+  target step starts (or as the run completes); if it fails, that step (or the run) fails. The messages
   go when the run takes that edge, after the step's own `say:`. They see what the
   step's `say:` sees.
 - Order within a step: `say_before`, the action, `say`, the edge's `say`, then the
