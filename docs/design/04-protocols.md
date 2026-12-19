@@ -17,6 +17,19 @@ The raw research, with sources and examples, is in
 | in | A2A JSON-RPC + SSE | A2A v1.0 (v1.0.1) | `agenz-server::a2a` |
 | out | OTLP/HTTP traces | OpenTelemetry 1.x | `agenz-cli::telemetry` |
 
+Why these three server protocols:
+
+| Protocol | For | Why |
+|---|---|---|
+| Native REST + SSE | Backends calling Agenz directly | Full fidelity: typed results, `get`, `wait`, resume by ask id |
+| AG-UI | Chat and app frontends | Open, event-based agent-to-UI protocol over SSE (typed run, text, tool-call and state events); supported by Microsoft Agent Framework and Amazon Bedrock AgentCore |
+| A2A v1.0 | Other agents and agent platforms | Linux Foundation standard for agent-to-agent tasks; JSON-RPC with SSE; v1.0 frozen March 2026; `input-required` maps to a paused ask |
+
+A2A method and field names follow the v1.0 specification exactly, tested against the
+official A2A SDK suite where available. AG-UI event and interrupt payloads are pinned to
+the AG-UI release in the table above. MCP server mode (each agent as an MCP tool) is
+deferred to v2.
+
 ## 1. Model gateways
 
 Every adapter implements `LlmAdapter::chat(ChatRequest, &Cx, Option<TokenSink>)`, which

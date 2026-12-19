@@ -1,4 +1,4 @@
-# Appendix A of the spec ("Support agent: every field, with defaults"), verbatim.
+# The reference support agent: every field, with defaults (the spec links here).
 # It names `prompts: ./prompts`, so the folder exists here; it holds no prompt files
 # (every prompt step has its text inline).
 

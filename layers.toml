@@ -1,4 +1,4 @@
-# Crate layers and dependency allowlists (spec: "Architecture and dependency rules").
+# Crate layers and dependency allowlists (docs/design/01-architecture.md: "Dependency rules").
 # Checked on every change by scripts/check_layers.py over `cargo metadata`.
 #
 # Rules enforced:

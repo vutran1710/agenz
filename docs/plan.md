@@ -144,3 +144,23 @@ built in parallel against the published contracts and the facade API.
 * `agenz test conformance/` passes 100%; the Python and TypeScript bindings run the same
   suite and pass.
 * `agenz serve` passes its integration tests for REST, SSE replay, AG-UI and A2A.
+
+## The spec's milestones (M1–M8, moved from the spec)
+
+1. Spec and suite: JSON Schema, the reference file, 30+ conformance agents with tests, `agenz schema`, `agenz init`.
+2. Loader and validator: YAML 1.2 with duplicate-key errors, the step graph, type words, prompt resolution, CEL, patterns, every validation rule, `validate`, `graph`.
+3. Sequential engine: `prompt`, `tool`, `classify`, `run`, `return`, matching, cycles, limits, reducers, `memory`, `agenz test`.
+4. Gateways: `openrouter`, `anthropic`, `openai`, `cloudflare`; retry, fallback, streaming, usage.
+5. Tools and people: `command`, `http`, `mcp`, `confirm`, asks over `http`, `pause`, `cli`; pause and resume; `sqlite`; digests.
+6. Concurrency: parallel branches, consumer-side `wait`, ordered merge, one level of nesting, per-branch pause.
+7. Bindings and tracing: Python, TypeScript, callbacks, cancellation, OpenTelemetry, `get`, `wait`, `codegen`.
+8. Server: REST + SSE, AG-UI, A2A, `provide:`, auth, admission control, shutdown, OpenAPI, a load test at 256 runs.
+
+## Open questions (moved from the spec)
+
+1. ~~Final product name~~: settled, Agenz.
+2. Whether checkpoints after every step stay always-on for `sqlite`, or become
+   configurable for throughput.
+3. Exact Cloudflare AI Gateway and OpenRouter config fields, confirmed against current docs.
+4. Whether `classify` should also accept non-model classifiers (embeddings, rules) in v1
+   or later.

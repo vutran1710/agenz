@@ -1,8 +1,7 @@
 # 01 — High-level module architecture
 
-Source of truth: *Agenz v1 specification* (Claude Doc, rev 24). This document turns the
-spec's "Architecture and dependency rules" section into concrete crates, modules and
-runtime flows. Where the spec is silent or ambiguous, the resolution is recorded in
+Source of truth: *Agenz v1 specification* (`docs/spec/agenz-v1.md`). This document holds
+the crates, their dependency rules, modules and runtime flows. Where the spec is silent or ambiguous, the resolution is recorded in
 [05-decisions.md](05-decisions.md).
 
 ## 1. Crate map
@@ -46,8 +45,35 @@ runtime flows. Where the spec is silent or ambiguous, the resolution is recorded
 | `agenz-node` | Delivery | napi-rs addon + thin TypeScript wrapper package |
 | `agenz-testkit` | Test support | Fakes for every port: scripted LLM, recording host, fake clock, in-memory store |
 
-Dependency rules are the spec's seven rules, enforced by `layers.toml` +
-`scripts/check_layers.py` (over `cargo metadata`) in CI. `agenz-server` is a delivery
+### Dependency rules
+
+1. Dependencies point down the layers only. There are no cycles between crates or between
+   modules inside a crate.
+2. Crates in the same layer never depend on each other: loader and engine are independent,
+   and so are gateways and stores.
+3. I/O happens only in adapters and delivery. The engine and loader do no network, file or
+   database access; the loader receives source text, and the facade reads files.
+4. Delivery crates depend only on the facade, never on inner crates.
+5. `agenz-testkit` appears only under `[dev-dependencies]`.
+6. Each crate has one reason to change. A module that takes on a second responsibility is
+   split, and a crate that does is split into two crates.
+7. Each crate may use only the third-party crates on its allowlist
+   ([03-dependencies.md](03-dependencies.md)). Adding one is a reviewed change.
+
+Inside `agenz-server`, modules are layered the same way: `routes` (HTTP) → `protocols`
+(`rest`, `agui`, `a2a`, each a pure mapping from engine events and results to wire
+messages) → the facade. Protocol modules never import each other or `routes`.
+
+| CI check | Tool | Fails when |
+|---|---|---|
+| Crate layers | `layers.toml` + `scripts/check_layers.py` over `cargo metadata` | An internal edge is not allowed, or a third-party crate is not on its allowlist |
+| Graph review | cargo-depgraph, rendered to SVG on each PR | Never; reviewers see every change to the graph |
+| Module cycles | cargo-modules, per crate | A module cycle exists inside a crate |
+| Python wrapper layers | import-linter | Wrapper modules import against the layering |
+| TypeScript wrapper layers | dependency-cruiser | Wrapper modules import against the layering |
+| Public API stability | cargo-semver-checks on model, ports and facade | A breaking change ships without a major version bump |
+
+The seven rules are enforced by `layers.toml` + `scripts/check_layers.py` in CI. `agenz-server` is a delivery
 crate; the CLI binary links it for `agenz serve` — a delivery → delivery edge that
 `layers.toml` allows explicitly (see 05-decisions D-17).
 
@@ -180,7 +206,14 @@ program digest (or `allow_upgrade` compatibility), validates answers against the
   The GIL is never held while the core awaits.
 * Server: one multi-threaded runtime; each run one task; admission control by a global
   and a per-agent semaphore plus a bounded queue (429 + `Retry-After` when full).
-* Blocking I/O (SQLite) runs in `spawn_blocking`. CEL evaluation stays on worker threads.
+* Blocking I/O (SQLite) runs in `spawn_blocking`. CEL evaluation stays on worker threads
+  because it is bounded and fast.
+* Worker threads default to the CPU count. Parallel branches are child tasks in a
+  `JoinSet`, bounded by a semaphore. Cancellation propagates through `Cx` to gateways and
+  tool calls.
+* Graceful shutdown on SIGTERM: stop accepting, let running steps finish up to
+  `shutdown_grace` (default 30s), checkpoint, exit. v1 is single-node; several replicas
+  need a shared store, which arrives with a Postgres store in v2.
 
 ## 5. Error and diagnostics model
 

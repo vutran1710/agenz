@@ -1,4 +1,4 @@
-# Spec appendix B, verbatim.
+# Copy of conformance/agents/48-research-report/agent.yaml.
 name: research-report
 version: 0.1.0
 description: Researches a topic, drafts a report, and publishes it after review

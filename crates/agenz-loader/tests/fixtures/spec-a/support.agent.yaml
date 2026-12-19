@@ -1,4 +1,4 @@
-# Spec appendix A, verbatim.
+# Copy of conformance/agents/47-support/agent.yaml.
 name: support                      # required — lowercase, letters/digits/dashes
 version: 1.0.0                     # optional — YOUR agent's version (semver)
 description: Answers customer support questions   # optional

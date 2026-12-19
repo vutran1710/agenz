@@ -1,4 +1,4 @@
-//! The spec's appendix examples, loaded verbatim: A (support agent, prompts inline and
+//! The spec's two reference agents (conformance 47 and 48), loaded verbatim: A (support agent, prompts inline and
 //! from `_system.md`) and B (research report, every prompt from a prompts folder).
 
 mod common;
