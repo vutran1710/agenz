@@ -317,6 +317,51 @@ impl StepRun {
         *self.own.lock().unwrap_or_else(|p| p.into_inner()) = Some(m);
     }
 
+    /// Lower the step's own rating to `c` (a step that asks the model several times is
+    /// as sure as its least sure answer).
+    fn rate_min(&self, c: f64) {
+        let mut own = self.own.lock().unwrap_or_else(|p| p.into_inner());
+        let c = own.as_ref().map_or(c, |m| m.confidence.min(c));
+        *own = Some(Meta::with_confidence(c));
+    }
+
+    /// A token sink for a free-text reply: the closing rating line never shows.
+    fn rated_sink(&self, filter: &Arc<Mutex<crate::rating::TrailerFilter>>) -> Option<TokenSink> {
+        let base = self.token_sink()?;
+        let filter = filter.clone();
+        Some(Arc::new(move |t: &str| {
+            let out = filter.lock().unwrap_or_else(|p| p.into_inner()).push(t);
+            if !out.is_empty() {
+                base(&out);
+            }
+        }))
+    }
+
+    /// The reply is in: show what the filter still held, unless it was the rating.
+    fn flush_rated(&self, filter: &Arc<Mutex<crate::rating::TrailerFilter>>, full: &str) {
+        let Some(sink) = self.token_sink() else { return };
+        let f = std::mem::take(&mut *filter.lock().unwrap_or_else(|p| p.into_inner()));
+        let rest = f.finish(full);
+        if !rest.is_empty() {
+            sink(&rest);
+        }
+    }
+
+    /// A live final reply: the answer, checked, and the model's rating of it.
+    fn rated_final(&self, returns: Option<&Ty>, text: &str) -> Result<(Value, f64), RunError> {
+        match returns {
+            Some(_) => {
+                let (answer, c) = crate::rating::unwrap_rated(text)
+                    .map_err(|e| RunError::new(e.kind, format!("the model's reply: {}", e.message)))?;
+                Ok((self.final_value(returns, answer, "the model's reply")?, c))
+            }
+            None => {
+                let (t, c) = crate::rating::split_rating(text);
+                Ok((self.final_value(None, Value::String(t), "the model's reply")?, c.unwrap_or(0.5)))
+            }
+        }
+    }
+
     /// The result's `_meta`: the step's own rating combined, as `meta.confidence` says,
     /// with the confidence of each value it read that holds something now; then the
     /// extra fields of its own rating and of `meta:`.
@@ -975,7 +1020,9 @@ impl StepRun {
                 return Ok(Turn::Calls(Message { role: agenz_model::Role::Assistant, parts }));
             }
             let v = m.value.clone().map_err(|e| RunError::new(ErrorKind::Gateway, e))?;
-            return Ok(Turn::Final(self.final_value(pa.returns.as_ref(), v, "mocked answer")?));
+            let v = self.final_value(pa.returns.as_ref(), v, "mocked answer")?;
+            self.rate(Meta::with_confidence(m.confidence_at(0)));
+            return Ok(Turn::Final(v));
         }
         let p = self.p();
         // A final answer that does not fit `returns:` is shown back to the model with
@@ -993,14 +1040,23 @@ impl StepRun {
             };
             let cx = self.cx();
             let left = || self.left();
-            let resp = llm::call_model(&self.sh, &pa.model, req, &cx, self.token_sink(), &left).await?;
+            // A free-text reply's closing rating line is held back from the tokens.
+            let filter = Arc::new(Mutex::new(crate::rating::TrailerFilter::default()));
+            let sink = if pa.returns.is_none() { self.rated_sink(&filter) } else { self.token_sink() };
+            let resp = llm::call_model(&self.sh, &pa.model, req, &cx, sink, &left).await?;
+            let text = resp.message.joined_text();
+            if pa.returns.is_none() {
+                self.flush_rated(&filter, &text);
+            }
             let has_tools = !(pa.tools.is_empty() && pa.asks.is_empty() && pa.says.is_empty());
             if has_tools && !resp.message.tool_calls().is_empty() {
                 return Ok(Turn::Calls(resp.message));
             }
-            let text = resp.message.joined_text();
-            match self.final_value(pa.returns.as_ref(), Value::String(text.clone()), "the model's reply") {
-                Ok(v) => return Ok(Turn::Final(v)),
+            match self.rated_final(pa.returns.as_ref(), &text) {
+                Ok((v, c)) => {
+                    self.rate(Meta::with_confidence(c));
+                    return Ok(Turn::Final(v));
+                }
                 Err(e) if e.kind == ErrorKind::InvalidOutput && repairs < llm::REPAIRS => {
                     repairs += 1;
                     messages.push(Message::assistant(text));
@@ -1023,9 +1079,12 @@ impl StepRun {
             None => {
                 let scope = self.scope(locals);
                 let mut messages = vec![];
-                if let Some(t) = &pa.system {
-                    messages.push(Message::system(c.render(t.id, &scope).map_err(RunError::from)?));
-                }
+                let system = match &pa.system {
+                    Some(t) => c.render(t.id, &scope).map_err(RunError::from)?,
+                    None => String::new(),
+                };
+                // The model rates its answer in the same call.
+                messages.push(Message::system(agenz_model::ready::with_rating(&system, pa.returns.is_some())));
                 messages.push(Message::user(c.render(pa.prompt.id, &scope).map_err(RunError::from)?));
                 if let Some(d) = mock.as_ref().and_then(|m| m.delay) {
                     tokio::time::sleep(d).await;

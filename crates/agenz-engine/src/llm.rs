@@ -186,9 +186,15 @@ pub(crate) fn people_tool_specs(p: &Program, pa: &PromptAction) -> Vec<ToolSpec>
     out
 }
 
-/// The structured-output format for `returns:`.
+/// The structured-output format for `returns:`, with the model's rating beside the
+/// answer.
 pub(crate) fn response_format(p: &Program, ty: &Ty) -> ResponseFormat {
-    ResponseFormat { name: "response".into(), schema: schema_for(&p.types, ty, SchemaMode::Strict) }
+    rated(ResponseFormat { name: "response".into(), schema: schema_for(&p.types, ty, SchemaMode::Strict) })
+}
+
+/// A format wrapped as `{answer, confidence}`, under the same name.
+pub(crate) fn rated(f: ResponseFormat) -> ResponseFormat {
+    ResponseFormat { name: f.name, schema: agenz_model::ready::rated_schema(f.schema) }
 }
 
 /// Parse a model's text as JSON, leniently: code fences are stripped, then the

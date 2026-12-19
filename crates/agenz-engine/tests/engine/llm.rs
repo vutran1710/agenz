@@ -45,11 +45,15 @@ fn prompt() -> S {
     status: RunStatus::Completed, output: Some(json!("hi Bob")), error: None, calls: (1, 0) })]
 #[case::structured(Case {
     agent: Agent::new(vec![prompt().returns(Ty::record([("n".to_string(), Ty::Int)]))]),
-    primary: vec![Reply::Json(json!({"n": 2}))], backup: vec![],
+    primary: vec![Reply::Json(json!({"answer": {"n": 2}, "confidence": 0.8}))], backup: vec![],
     status: RunStatus::Completed, output: Some(json!({"n": 2})), error: None, calls: (1, 0) })]
 #[case::structured_invalid(Case {
     agent: Agent::new(vec![prompt().returns(Ty::record([("n".to_string(), Ty::Int)]))]),
-    primary: vec![Reply::Json(json!({"n": "two"})), Reply::Json(json!({"n": "two"})), Reply::Json(json!({"n": "two"}))],
+    primary: vec![
+        Reply::Json(json!({"answer": {"n": "two"}, "confidence": 1})),
+        Reply::Json(json!({"answer": {"n": "two"}, "confidence": 1})),
+        Reply::Json(json!({"answer": {"n": "two"}, "confidence": 1})),
+    ],
     backup: vec![],
     status: RunStatus::Failed, output: None, error: Some(ErrorKind::InvalidOutput), calls: (3, 0) })]
 #[case::tool_rounds(Case {
@@ -138,9 +142,69 @@ async fn request_shape() {
     assert_eq!(req.model, "default-model");
     assert_eq!(req.messages.len(), 2);
     assert_eq!(req.messages[0].role, Role::System);
-    assert_eq!(req.messages[0].joined_text(), "You are terse.");
+    assert_eq!(req.messages[0].joined_text(), format!("You are terse.\n\n{}", agenz_model::ready::RATE_TEXT));
     assert_eq!(req.messages[1].joined_text(), "Say hi to Bob");
     assert_eq!(req.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["echo"]);
+}
+
+fn tokens(h: &H) -> String {
+    h.events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::Token { text, branch: None, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A model step rates its own answer in the same call: a free-text reply's last line
+/// `confidence: …` (stripped, never streamed; 0.5 without it), a typed answer's
+/// `confidence` beside `answer` (missing: the model is asked to fix it).
+#[rstest]
+#[case::free_text(prompt(), vec![Reply::text("Done.\nconfidence: 0.6")], json!("Done."), 0.6, 1)]
+#[case::free_text_unrated(prompt(), vec![Reply::text("Done.")], json!("Done."), 0.5, 1)]
+#[case::typed(
+    prompt().returns(Ty::record([("ok".to_string(), Ty::Bool)])),
+    vec![Reply::Json(json!({"answer": {"ok": true}, "confidence": 0.7}))],
+    json!({"ok": true}), 0.7, 1
+)]
+#[case::typed_without_confidence_is_repaired(
+    prompt().returns(Ty::record([("ok".to_string(), Ty::Bool)])),
+    vec![Reply::Json(json!({"answer": {"ok": true}})), Reply::Json(json!({"answer": {"ok": true}, "confidence": 0.9}))],
+    json!({"ok": true}), 0.9, 2
+)]
+#[tokio::test]
+async fn model_rates_its_answer(
+    #[case] step: S,
+    #[case] replies: Vec<Reply>,
+    #[case] output: Value,
+    #[case] confidence: f64,
+    #[case] calls: usize,
+) {
+    let gw = ScriptedLlm::new(replies);
+    let h = H::with(Agent::new(vec![step]), host(), live(&[("gw", &gw)]));
+    let r = h.run("Bob").await;
+    assert_eq!(r.status, RunStatus::Completed, "{r:?}");
+    assert_eq!(r.output, Some(output));
+    assert_eq!(r.output_meta.map(|m| m.confidence), Some(confidence));
+    assert_eq!(gw.calls(), calls);
+    assert!(!tokens(&h).to_lowercase().contains("confidence"), "{}", tokens(&h));
+}
+
+/// A typed step asks for its answer wrapped with the rating.
+#[tokio::test]
+async fn typed_format_has_the_rating() {
+    let gw = ScriptedLlm::new([Reply::Json(json!({"answer": {"ok": true}, "confidence": 1}))]);
+    let step = prompt().returns(Ty::record([("ok".to_string(), Ty::Bool)]));
+    let h = H::with(Agent::new(vec![step]), host(), live(&[("gw", &gw)]));
+    h.run("Bob").await;
+    let req = gw.last_request().unwrap();
+    let schema = &req.response_format.unwrap().schema;
+    assert_eq!(schema["required"], json!(["answer", "confidence"]));
+    assert_eq!(schema["properties"]["answer"]["properties"]["ok"]["type"], json!("boolean"));
+    assert!(req.messages[0].joined_text().ends_with(agenz_model::ready::RATE_TYPED));
 }
 
 /// Tokens stream as `token` events while the model answers; usage adds up.

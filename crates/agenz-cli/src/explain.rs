@@ -3,7 +3,9 @@
 
 use std::fmt::Write as _;
 
-use agenz::model::ready::{DEFAULT_MIN_CONFIDENCE, EXTRACT_FIELD_PROMPT, length_words, system_prompt};
+use agenz::model::ready::{
+    DEFAULT_MIN_CONFIDENCE, EXTRACT_FIELD_PROMPT, RATE_TEXT, RATE_TYPED, length_words, system_prompt, with_rating,
+};
 use agenz::model::{
     Action, AskId, Length, Next, OnError, Program, Ready, ReadyAction, SayHook, Step, Target, ValueExpr,
 };
@@ -120,6 +122,10 @@ fn ready(p: &Program, s: &Step, r: &ReadyAction, out: &mut String) {
             prompt = prompt.replace("{length}", length_words(*length));
         }
     }
+    // Every ready-made step but classify (which gives its own confidence) rates its answer.
+    if !matches!(r.kind, Ready::Classify { .. }) {
+        prompt = with_rating(&prompt, matches!(r.kind, Ready::Extract { .. } | Ready::Guard));
+    }
     block(out, "prompt:", &prompt);
     if matches!(r.kind, Ready::Extract { .. }) && !asks.is_empty() {
         block(out, "prompt for an answer:", EXTRACT_FIELD_PROMPT);
@@ -136,6 +142,11 @@ fn plain(s: &Step, a: &Action, out: &mut String) {
         Action::Prompt(pa) => {
             setting(out, "model", &pa.model, false);
             block(out, "prompt:", &pa.prompt.src);
+            let rate = if pa.returns.is_some() { RATE_TYPED } else { RATE_TEXT };
+            block(out, "added to the system text:", rate);
+            if pa.returns.is_some() {
+                setting(out, "the model answers as", "{ answer: <the result>, confidence: <0 to 1> }", false);
+            }
         }
         Action::Tool(t) => {
             setting(out, "tool", &t.tool, false);

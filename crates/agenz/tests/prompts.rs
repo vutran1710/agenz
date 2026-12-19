@@ -39,7 +39,15 @@ fn build(file: &Path, seen: &Seen) -> Result<agenz::Agent, AgentError> {
         .llm("local", move |req, _cx| {
             let seen = seen.clone();
             async move {
-                *seen.lock().unwrap() = req.messages.iter().map(|m| (m.role, m.joined_text())).collect();
+                // The rating instruction the engine adds is checked elsewhere.
+                let rate = format!("\n\n{}", agenz::model::ready::RATE_TEXT);
+                *seen.lock().unwrap() = req
+                    .messages
+                    .iter()
+                    .map(|m| (m.role, m.joined_text()))
+                    .map(|(r, t)| (r, t.strip_suffix(&rate).unwrap_or(&t).to_string()))
+                    .filter(|(r, t)| !(*r == Role::System && t == agenz::model::ready::RATE_TEXT))
+                    .collect();
                 Ok(ChatResponse { message: Message::assistant("hi"), usage: None, finish: Finish::Stop, model: None })
             }
         })

@@ -52,3 +52,36 @@ pub const GUARD_KIND_TYPE: &str = "guard.kind";
 pub const DEFAULT_MIN_CONFIDENCE: f64 = 0.6;
 /// How many times a ready-made step asks (per field, for `extract`) before giving up.
 pub const MAX_ASKS: u32 = 2;
+
+/// Added to the system text of a model step that answers in free text: its last line
+/// rates the answer, and the engine strips it.
+pub const RATE_TEXT: &str =
+    "End your reply with one last line `confidence: <a number from 0 to 1>` for how sure you are of the answer.";
+
+/// Added to the system text of a model step whose answer has a type.
+pub const RATE_TYPED: &str = "Also give `confidence`: a number from 0 to 1 for how sure you are of the answer.";
+
+/// A typed answer's response schema, wrapped with the model's rating. The answer's
+/// `$defs` move to the root, where its `$ref`s resolve.
+pub fn rated_schema(mut answer: serde_json::Value) -> serde_json::Value {
+    let defs = answer.as_object_mut().and_then(|o| o.remove("$defs"));
+    let mut wrapped = serde_json::json!({
+        "type": "object",
+        "properties": {
+            "answer": answer,
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "required": ["answer", "confidence"],
+        "additionalProperties": false
+    });
+    if let Some(d) = defs {
+        wrapped["$defs"] = d;
+    }
+    wrapped
+}
+
+/// A system text with the rating instruction after it.
+pub fn with_rating(system: &str, typed: bool) -> String {
+    let rate = if typed { RATE_TYPED } else { RATE_TEXT };
+    if system.trim().is_empty() { rate.to_string() } else { format!("{}\n\n{rate}", system.trim_end()) }
+}

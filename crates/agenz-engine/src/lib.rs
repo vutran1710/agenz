@@ -29,6 +29,7 @@ mod driver;
 mod flow;
 mod llm;
 mod meta;
+mod rating;
 mod scope;
 mod shared;
 mod state;

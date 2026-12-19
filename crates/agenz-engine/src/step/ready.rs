@@ -95,8 +95,19 @@ impl StepRun {
         }
     }
 
+    /// The step's saved progress; a rating kept before a pause counts again.
     fn ready_progress(&self) -> ReadyProgress {
-        self.progress().ready.clone().unwrap_or_default()
+        let rp = self.progress().ready.clone().unwrap_or_default();
+        if let Some(c) = rp.confidence {
+            self.rate_min(c);
+        }
+        rp
+    }
+
+    /// Note one of the model's ratings: for the step's result, and kept in its progress.
+    fn rated(&self, rp: &mut ReadyProgress, c: f64) {
+        rp.confidence = Some(rp.confidence.map_or(c, |o| o.min(c)));
+        self.rate_min(c);
     }
 
     fn keep(&self, rp: &ReadyProgress) {
@@ -105,7 +116,10 @@ impl StepRun {
 
     /// One model call: mocked (one mock lookup per call), or the model with this
     /// system prompt, user message and response format. A live reply that fails `check`
-    /// is shown back to the model with what is wrong, up to `llm::REPAIRS` times.
+    /// is shown back to the model with what is wrong, up to `llm::REPAIRS` times. With
+    /// `rate`, the model rates its answer in the same call (a typed answer comes as
+    /// `{answer, confidence}`, free text ends with a `confidence:` line); the rating is
+    /// noted and the answer alone is returned.
     #[allow(clippy::too_many_arguments)]
     async fn ready_call(
         &self,
@@ -116,6 +130,7 @@ impl StepRun {
         response_format: Option<ResponseFormat>,
         stream: bool,
         check: Check<'_>,
+        rate: bool,
     ) -> Result<Called, RunError> {
         let call = rp.calls;
         rp.calls += 1;
@@ -125,8 +140,17 @@ impl StepRun {
                 tokio::time::sleep(d).await;
             }
             let v = m.value.clone().map_err(|e| RunError::new(ErrorKind::Gateway, e))?;
+            if rate {
+                self.rated(rp, m.confidence_at(call));
+            }
             return Ok(Called::Mocked(v, m.confidence_at(call)));
         }
+        let typed = response_format.is_some();
+        let (system, response_format) = if rate {
+            (agenz_model::ready::with_rating(&system, typed), response_format.map(llm::rated))
+        } else {
+            (system, response_format)
+        };
         let mut messages = vec![Message::system(system), Message::user(user)];
         let mut repairs = 0;
         loop {
@@ -140,16 +164,49 @@ impl StepRun {
             };
             let cx = self.cx();
             let left = || self.left();
-            let tokens = if stream { self.token_sink() } else { None };
+            let filter = std::sync::Arc::new(std::sync::Mutex::new(crate::rating::TrailerFilter::default()));
+            let free_text = rate && !typed;
+            let tokens = match stream {
+                true if free_text => self.rated_sink(&filter),
+                true => self.token_sink(),
+                false => None,
+            };
             let resp = llm::call_model(&self.sh, &ra.model, req, &cx, tokens, &left).await?;
-            let text = resp.message.joined_text();
-            match check.map(|c| c(&text)) {
-                Some(Err(e)) if e.kind == ErrorKind::InvalidOutput && repairs < llm::REPAIRS => {
+            let raw = resp.message.joined_text();
+            if stream && free_text {
+                self.flush_rated(&filter, &raw);
+            }
+            let rated = match (rate, typed) {
+                (false, _) => Ok((raw.clone(), None)),
+                (true, false) => {
+                    let (t, c) = crate::rating::split_rating(&raw);
+                    Ok((t, Some(c.unwrap_or(0.5))))
+                }
+                (true, true) => crate::rating::unwrap_rated(&raw).map(|(a, c)| {
+                    let t = match a {
+                        Value::String(s) => s,
+                        v => v.to_string(),
+                    };
+                    (t, Some(c))
+                }),
+            };
+            let checked = rated.and_then(|(t, c)| match check.map(|f| f(&t)) {
+                Some(Err(e)) => Err(e),
+                _ => Ok((t, c)),
+            });
+            match checked {
+                Err(e) if e.kind == ErrorKind::InvalidOutput && repairs < llm::REPAIRS => {
                     repairs += 1;
-                    messages.push(Message::assistant(text));
+                    messages.push(Message::assistant(raw));
                     messages.push(Message::user(llm::repair_prompt(&e.message)));
                 }
-                _ => return Ok(Called::Live(text)),
+                Err(e) => return Err(e),
+                Ok((text, c)) => {
+                    if let Some(c) = c {
+                        self.rated(rp, c);
+                    }
+                    return Ok(Called::Live(text));
+                }
             }
         }
     }
@@ -182,7 +239,7 @@ impl StepRun {
             }
         };
         let (class, confidence) = match self
-            .ready_call(ra, rp, system, user, Some(classify_format(c.categories)), false, Some(&check))
+            .ready_call(ra, rp, system, user, Some(classify_format(c.categories)), false, Some(&check), false)
             .await?
         {
             Called::Mocked(Value::String(s), conf) => (s, conf),
@@ -249,6 +306,7 @@ impl StepRun {
             Some(format("translation", schema)),
             false,
             None,
+            false,
         );
         match got.await {
             Ok(Called::Live(t)) => match llm::parse_json(&t) {
@@ -302,7 +360,7 @@ impl StepRun {
         let system = system_prompt(ReadyKind::Extract).to_string();
         let json_check = |t: &str| Self::json_reply(t, "the extraction").map(|_| ());
         let v = match self
-            .ready_call(ra, rp, system, user, Some(format("extraction", schema)), false, Some(&json_check))
+            .ready_call(ra, rp, system, user, Some(format("extraction", schema)), false, Some(&json_check), true)
             .await?
         {
             Called::Mocked(v, _) => v,
@@ -348,6 +406,7 @@ impl StepRun {
                 Some(format("field", schema)),
                 false,
                 None,
+                true,
             );
             match called.await? {
                 Called::Live(t) => Self::json_reply(&t, "the field's value")?.get("value").cloned().unwrap_or_default(),
@@ -450,7 +509,7 @@ impl StepRun {
             }
         };
         let v = match self
-            .ready_call(ra, &mut rp, system, value.to_string(), Some(format("guard", schema)), false, Some(&check))
+            .ready_call(ra, &mut rp, system, value.to_string(), Some(format("guard", schema)), false, Some(&check), true)
             .await?
         {
             Called::Mocked(v, _) => v,
@@ -490,7 +549,7 @@ impl StepRun {
         let user = format!("Facts:\n{facts}\n\nMessage, as a JSON string:\n{quoted}");
         let system = system_prompt(ReadyKind::Reply).to_string();
         let mut rp = self.ready_progress();
-        self.text_reply(self.ready_call(ra, &mut rp, system, user, None, true, None).await?)
+        self.text_reply(self.ready_call(ra, &mut rp, system, user, None, true, None, true).await?)
     }
 
     async fn ready_summarize(&self, ra: &ReadyAction, length: Length, value: &str) -> Result<Value, RunError> {
@@ -499,7 +558,7 @@ impl StepRun {
         }
         let system = system_prompt(ReadyKind::Summarize).replace("{length}", length_words(length));
         let mut rp = self.ready_progress();
-        self.text_reply(self.ready_call(ra, &mut rp, system, value.to_string(), None, false, None).await?)
+        self.text_reply(self.ready_call(ra, &mut rp, system, value.to_string(), None, false, None, true).await?)
     }
 
     fn text_reply(&self, called: Called) -> Result<Value, RunError> {

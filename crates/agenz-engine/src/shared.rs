@@ -140,6 +140,9 @@ pub(crate) struct ReadyProgress {
     /// With `language:`: `{"question", "labels"}` in that language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translated: Option<Value>,
+    /// The lowest rating the model gave its answers so far (kept across a pause).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
 }
 
 impl Progress {

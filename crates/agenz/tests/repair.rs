@@ -65,9 +65,9 @@ fn agent(body: &str, llm: &Arc<ScriptedLlm>) -> agenz::Agent {
 /// A reply that does not fit is shown back to the model with what is wrong; the
 /// corrected reply is the result.
 #[rstest]
-#[case::returns(REVIEW, &[r#"{"score": "high"}"#, r#"{"score": 4}"#], json!({"score": 4}), "score")]
+#[case::returns(REVIEW, &[r#"{"answer": {"score": "high"}, "confidence": 0.9}"#, r#"{"answer": {"score": 4}, "confidence": 0.9}"#], json!({"score": 4}), "score")]
 #[case::classify(SORT, &[r#"{"class": "nope", "confidence": 0.9}"#, r#"{"class": "refund", "confidence": 0.9}"#], json!("refund"), "nope")]
-#[case::guard(GUARD, &[r#"{"verdict": "maybe", "kind": null}"#, r#"{"verdict": "safe", "kind": null}"#], json!("passed"), "maybe")]
+#[case::guard(GUARD, &[r#"{"answer": {"verdict": "maybe", "kind": null}, "confidence": 0.9}"#, r#"{"answer": {"verdict": "safe", "kind": null}, "confidence": 0.9}"#], json!("passed"), "maybe")]
 #[tokio::test]
 async fn a_reply_that_does_not_fit_is_asked_again(
     #[case] body: &str,

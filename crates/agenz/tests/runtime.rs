@@ -142,7 +142,8 @@ steps:
     prompt: "Review {{ $input }}"
     returns: Review
 "#;
-    let llm = ScriptedLlm::new([Reply::Json(reply.clone()), Reply::Json(reply.clone())]);
+    let rated = json!({ "answer": reply, "confidence": 0.8 });
+    let llm = ScriptedLlm::new([Reply::Json(rated.clone()), Reply::Json(rated.clone()), Reply::Json(rated)]);
     let agent = builder(body, &llm).build().unwrap();
     let r = agent.run("draft").await.unwrap();
     assert_eq!(r.status, status, "{r:?}");

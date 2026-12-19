@@ -417,6 +417,8 @@ const EXPLAIN_SRC: &str = "name: desk\nmodel: anthropic/claude-haiku-5-5\nask:\n
 #[case::explain_ready_summarize_fills_length("notes", 0, &["step notes: type summarize", "length: medium", "one paragraph"])]
 #[case::explain_reply_shows_from("told", 0, &["step told: type reply", "from: $run.input"])]
 #[case::explain_plain_step("answer", 0, &["step answer: prompt", "Answer: {{ $input }}"])]
+#[case::explain_shows_the_rating("notes", 0, &["End your reply with one last line `confidence: <a number from 0 to 1>`"])]
+#[case::explain_plain_step_shows_the_rating("answer", 0, &["added to the system text:", "End your reply with one last line"])]
 #[case::explain_unknown_step_exits_1("topc", 1, &["no step named `topc`", "topic"])]
 #[case::explain_shows_hooks("answer", 0, &["say_before customer:", "Looking into it.", "say customer:", "Answered: {{ $answer }}"])]
 #[case::explain_shows_case_hooks("topic", 0, &["case other → end, says to customer:", "Only refunds."])]

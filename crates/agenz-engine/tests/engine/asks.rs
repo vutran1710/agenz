@@ -402,6 +402,6 @@ async fn prompt_progress_survives_the_pause() {
     assert_eq!(llm.calls(), 2);
     assert_eq!(h.host.tool_calls().len(), 2);
     let last = llm.last_request().unwrap();
-    assert_eq!(last.messages.len(), 3, "user, the calls, their results");
+    assert_eq!(last.messages.len(), 4, "system (the rating), user, the calls, their results");
     assert_eq!(r.meta.usage.input_tokens, 20);
 }
