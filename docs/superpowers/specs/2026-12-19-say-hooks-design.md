@@ -146,32 +146,44 @@ The chat shows the customer's `said` messages as the desk's replies.
 - Updating conformance fixtures, examples, bindings' types, docs, the spec copy in
   Claude Docs, CHANGELOG with upgrade notes, and releasing 0.4.0.
 
-## Addendum (2026-12-19, later): edge inputs, the conversation, no `max_runs`
+## Addendum (2026-12-19, later): ask is a tool; no `max_runs`
 
-Decided with the user after the design above:
+Decided with the user after the design above. Where they differ, this wins.
 
-- **An edge can say what its target receives:** `unclear: clarify($in)`. Any target in
-  `next:` (plain or a case) may be written `step(<expr>)`; the target's `$input` is that
-  value instead of the step's output. Without it, the target receives the step's output,
-  as before.
-- **`$in` is another name for `$input`.** Both work.
-- **The conversation travels in the value, and the engine puts it there.** The engine
-  already sees every question asked and every answer given. When an ask step passes its
-  output on, the engine embeds the slice of the conversation that led to it (what the
-  step received, the question, the answer), shortened when long. So after a tapped
-  `damaged`, `topic` sees "I have a delivery issue / What went wrong? / damaged", not
-  "damaged" alone. Nothing to write in the agent file. The ask's saved result
-  (`$clarify`) stays the answer.
-- **A model-written ask:** a step with `prompt:` and `choices:` asks a question the
-  model writes from the prompt and the conversation. (Open: how it names who is asked.)
-- **`max_runs` and `on_max` are removed from the language.** A cycle needs no marked
-  step; `limits.max_steps` bounds every run (the engine's backstop, as today).
-  `UnboundedCycle` goes. `$run.runs.<step>` stays, for a `match:` that needs a count.
-  This drops the `on_max` edge hook and `on_max: end` rulings above.
-
-The user's sketch of the demo:
+- **An ask is `ask(who, question, choices?)`.** Every form is that one call:
+  - an `ask:` step, `ask: { bill_leader: "Refund …?" }` + `choices: Decision`: fixed
+    words and choices, written in the file;
+  - an inline `ask.customer("Which draft?", $drafts)` in a value: as today;
+  - **a tool a `prompt` step's model can call:** `tools: [ask.customer]` (who is fixed)
+    or `tools: [ask]` (the model also picks who, among the declared people). The model
+    writes the question and may offer choices; the person can always answer in their
+    own words. The run pauses as for a tool's `confirm:` and resumes with the answer as
+    the tool's result. The ask key is `<step>.ask.<n>`.
+- So a clarifying question is a prompt step, and its output (the model's reply, written
+  knowing the whole exchange) is what the next step receives:
 
 ```yaml
+  clarify:
+    prompt: |
+      You can't tell what went wrong with the order. Ask the customer for details,
+      then reply with their problem in one sentence.
+    tools: [ask.customer]
+    next: topic
+```
+
+- **`max_runs` and `on_max` are removed from the language.** A cycle needs no marked
+  step; `limits.max_steps` bounds every run, as in other agent frameworks (one limit per
+  run). `UnboundedCycle` goes; `$run.runs.<step>` stays for a `match:` that needs a
+  count. This drops the `on_max` edge hook and `on_max: end` above; `on_error` keeps
+  its edge hook.
+- Considered and dropped: edge inputs (`clarify($in)`), an engine-kept conversation, a
+  model-written ask step (`prompt:` + `choices:`). The ask tool covers them. `$in` is
+  not added.
+
+The demo (5 steps):
+
+```yaml
+steps:
   topic:
     type: classify
     min_confidence: 0.6
@@ -179,11 +191,25 @@ The user's sketch of the demo:
       charged_twice: order
       never_arrived: order
       damaged: order
-      off_topic: refuse
-      unclear: clarify($in)
+      unclear: clarify
+      off_topic: { to: end, say: { customer: "I can only help with refunds for this order: charged twice, never arrived, or damaged." } }
   clarify:
-    prompt: ask user to clarify their problems clearly with details
-    choices: Problem
-    allow_other: true
+    prompt: |
+      You can't tell what went wrong with the order. Ask the customer for details,
+      then reply with their problem in one sentence.
+    tools: [ask.customer]
     next: topic
+  order:
+    tool: lookup_order
+    with: { order_id: $context.order_id }
+  approval:
+    ask: { bill_leader: "Refund {{ $order.amount }} USD for order {{ $context.order_id }}? Problem: {{ $topic | replace('_', ' ') }}." }
+    choices: Decision
+    next:
+      approve: refund
+      reject: { to: end, say: { customer: "No refund: {{ $approval.reject.reason }}" } }
+  refund:
+    tool: issue_refund
+    with: { order_id: $context.order_id, amount: $order.amount }
+    say: { customer: "Refunded {{ $refund.amount }} USD. Reference {{ $refund.refund_id }}." }
 ```
