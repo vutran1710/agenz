@@ -22,10 +22,9 @@ pub(crate) fn combine(c: &Combine, own: Option<f64>, reads: &[f64]) -> f64 {
 pub(crate) fn checked(v: &Value) -> Result<f64, RunError> {
     match v.as_f64() {
         Some(n) if (0.0..=1.0).contains(&n) => Ok(n),
-        _ => Err(RunError::new(
-            ErrorKind::Eval,
-            format!("`meta.confidence` gave {v}; it must be a number from 0 to 1"),
-        )),
+        _ => {
+            Err(RunError::new(ErrorKind::Eval, format!("`meta.confidence` gave {v}; it must be a number from 0 to 1")))
+        }
     }
 }
 

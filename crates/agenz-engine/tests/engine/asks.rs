@@ -275,9 +275,7 @@ async fn ask_person_timeout_takes_the_default() {
 #[case::someone_else_answers_later(&["alice", "bob"], true)]
 #[tokio::test]
 async fn a_default_answer_rates_zero(#[case] to: &[&str], #[case] pauses: bool) {
-    let host = host()
-        .ask("alice", |_| Err(HostError::Timeout))
-        .ask("bob", |_| Ok(HumanReply::Defer));
+    let host = host().ask("alice", |_| Err(HostError::Timeout)).ask("bob", |_| Ok(HumanReply::Defer));
     let spec = AskSpec::new("Go?").to(to).all().timeout(60_000, Some(json!("yes")));
     let h = H::new(asking(spec), host, Mocks::new());
     let mut r = h.run("").await;

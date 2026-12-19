@@ -604,7 +604,12 @@ pub(crate) fn limits(node: Option<&Node>, d: &mut Diags) -> Limits {
     known_keys(node, "limits", &["max_steps", "max_runs", "timeout", "step_timeout", "wait_timeout", "on_limit"], d);
     if let Some(n) = get_u32(node, "max_runs", "limits", d) {
         if n == 0 {
-            d.at(DiagCode::Parse, "limits.max_runs", node.get("max_runs").unwrap_or(node), "`max_runs` must be at least 1");
+            d.at(
+                DiagCode::Parse,
+                "limits.max_runs",
+                node.get("max_runs").unwrap_or(node),
+                "`max_runs` must be at least 1",
+            );
         } else {
             l.max_runs = n;
         }

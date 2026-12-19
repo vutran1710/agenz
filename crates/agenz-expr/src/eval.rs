@@ -416,7 +416,9 @@ impl<'s> Evaluator<'s> {
                 }
                 Ok(V::owned(match name {
                     "avg" => Value::from(nums.iter().map(|(n, _)| n).sum::<f64>() / nums.len() as f64),
-                    "min" => nums.iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, v)| (*v).clone()).unwrap_or_default(),
+                    "min" => {
+                        nums.iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, v)| (*v).clone()).unwrap_or_default()
+                    }
                     _ => nums.iter().max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, v)| (*v).clone()).unwrap_or_default(),
                 }))
             }

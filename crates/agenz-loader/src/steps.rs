@@ -7,10 +7,10 @@
 use agenz_expr::ask::{AskCall, AskChoices, NAMED_ARGS, extract_asks};
 use agenz_expr::{Compiler, TypeEnv};
 use agenz_model::{
-    Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, Combine, DEFAULT_MAX_TOOL_ROUNDS, DiagCode, Dur,
-    ExprRef, FieldType, MatchOn, MetaSpec, ModelDecl, Need, Next, OnError, Pattern, PersonDecl, PersonTool, Pick, PromptAction,
-    ReadyKind, RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction, ToolDecl, Ty,
-    TypeDef, TypeTable, ValueExpr, Wait,
+    Action, AskAction, AskDecl, AskId, AskSite, Case, Check, ChoiceSource, Combine, DEFAULT_MAX_TOOL_ROUNDS, DiagCode,
+    Dur, ExprRef, FieldType, MatchOn, MetaSpec, ModelDecl, Need, Next, OnError, Pattern, PersonDecl, PersonTool, Pick,
+    PromptAction, ReadyKind, RecordTy, RunAction, SayHook, Span, Step, StepId, SumTy, Target, TemplateRef, ToolAction,
+    ToolDecl, Ty, TypeDef, TypeTable, ValueExpr, Wait,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
@@ -50,8 +50,20 @@ pub(crate) enum Act {
 }
 
 const ACTIONS: &[&str] = &["prompt", "tool", "ask", "run", "return"];
-const COMMON: &[&str] =
-    &["next", "match", "save", "wait", "check", "timeout", "on_error", "say", "say_before", "meta", "max_runs", "on_max"];
+const COMMON: &[&str] = &[
+    "next",
+    "match",
+    "save",
+    "wait",
+    "check",
+    "timeout",
+    "on_error",
+    "say",
+    "say_before",
+    "meta",
+    "max_runs",
+    "on_max",
+];
 const PROMPT_KEYS: &[&str] = &["system", "model", "tools", "max_tool_rounds", "returns"];
 /// The `classify:` action, replaced by `type: classify` in 0.2.0.
 const REMOVED_CLASSIFY: &str = "the `classify:` action was replaced by `type: classify` in 0.2.0: categories are \
@@ -702,7 +714,12 @@ impl<'a, 's> Pass2<'a, 's> {
     /// A record written in the file may not set `_meta`: the engine does.
     fn no_meta_key(&mut self, node: &Node, path: &str) {
         if let Some(m) = node.get("_meta") {
-            self.d.at(DiagCode::ReservedField, &join(path, "_meta"), m, "`_meta` is set by the engine; use `meta:` on the step");
+            self.d.at(
+                DiagCode::ReservedField,
+                &join(path, "_meta"),
+                m,
+                "`_meta` is set by the engine; use `meta:` on the step",
+            );
         }
     }
 
@@ -727,7 +744,9 @@ impl<'a, 's> Pass2<'a, 's> {
                     Some("max") => spec.confidence = Combine::Max,
                     Some("avg") => spec.confidence = Combine::Avg,
                     _ => match self.value(v, &kpath, id, "meta.confidence") {
-                        Some((ValueExpr::Expr(e), t)) if matches!(t.strip_optional(), Ty::Int | Ty::Number | Ty::Json) => {
+                        Some((ValueExpr::Expr(e), t))
+                            if matches!(t.strip_optional(), Ty::Int | Ty::Number | Ty::Json) =>
+                        {
                             spec.confidence = Combine::Expr(e.id)
                         }
                         Some((ValueExpr::Literal { value }, _))

@@ -431,7 +431,8 @@ async fn on_max_takes_its_edge(
     #[case] stopped_by: Option<&str>,
     #[case] said: &[&str],
 ) {
-    let b = AgentBuilder::from_source(src.to_string(), None).tool("poll", |_, _| async { Ok(json!({"state": "queued"})) });
+    let b =
+        AgentBuilder::from_source(src.to_string(), None).tool("poll", |_, _| async { Ok(json!({"state": "queued"})) });
     let (evs, r) = events(b, "j-1").await;
     assert_eq!(r.status, status, "{r:?}");
     assert_eq!(r.meta.stopped_by.as_deref(), stopped_by, "{r:?}");

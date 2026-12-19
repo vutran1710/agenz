@@ -510,7 +510,16 @@ impl StepRun {
             }
         };
         let v = match self
-            .ready_call(ra, &mut rp, system, value.to_string(), Some(format("guard", schema)), false, Some(&check), true)
+            .ready_call(
+                ra,
+                &mut rp,
+                system,
+                value.to_string(),
+                Some(format("guard", schema)),
+                false,
+                Some(&check),
+                true,
+            )
             .await?
         {
             Called::Mocked(v, _) => v,

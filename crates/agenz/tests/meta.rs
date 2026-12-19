@@ -67,7 +67,8 @@ fn agent(steps: &str, mocks: &str, tool_out: fn(&str) -> Value, store: Option<Ch
 async fn run(a: &agenz::Agent, input: &str, events: Option<Arc<Mutex<Vec<Event>>>>) -> RunResult {
     let opts = RunOptions {
         events: events.map(|ev| {
-            Arc::new(move |e: EventEnvelope| ev.lock().unwrap().push(e.event)) as Arc<dyn Fn(EventEnvelope) + Send + Sync>
+            Arc::new(move |e: EventEnvelope| ev.lock().unwrap().push(e.event))
+                as Arc<dyn Fn(EventEnvelope) + Send + Sync>
         }),
         ..Default::default()
     };
@@ -208,7 +209,10 @@ fn bad_meta(tool: &str) -> Value {
 /// the step with a message saying so.
 #[rstest]
 #[case::tool_meta_not_an_object("\nsteps:\n  lookup:\n    tool: lookup\n", "must be an object")]
-#[case::confidence_out_of_range("\nsteps:\n  score:\n    tool: score\n    meta: { confidence: $score.v }\n", "`meta.confidence` gave")]
+#[case::confidence_out_of_range(
+    "\nsteps:\n  score:\n    tool: score\n    meta: { confidence: $score.v }\n",
+    "`meta.confidence` gave"
+)]
 #[tokio::test]
 async fn bad_metadata_fails_the_step(#[case] steps: &str, #[case] msg: &str) {
     let r = run(&agent(steps, "", bad_meta, None), "hi", None).await;
@@ -273,8 +277,7 @@ async fn a_run_paused_before_metadata_resumes() {
     cp.version += 1;
     store.save(&cp, Some(was)).await.unwrap();
     let answers: Map<String, Value> = [(paused.pending[0].key.clone(), json!("yes"))].into_iter().collect();
-    let done =
-        agent(steps, "", out, Some(Checkpoints::Store(open()))).resume(paused.run_id, answers).await.unwrap();
+    let done = agent(steps, "", out, Some(Checkpoints::Store(open()))).resume(paused.run_id, answers).await.unwrap();
     assert_eq!(done.status, RunStatus::Completed, "{done:?}");
     assert_eq!(done.output, Some(json!({"c": 1.0})));
 }

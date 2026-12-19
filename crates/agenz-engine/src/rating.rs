@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(TrailerFilter::default().finish("Done."), "");
     }
 
-        /// While the rating line streams in, nothing of it shows.
+    /// While the rating line streams in, nothing of it shows.
     #[test]
     fn nothing_of_the_rating_shows_early() {
         let mut f = TrailerFilter::default();

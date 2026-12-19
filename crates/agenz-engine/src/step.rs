@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agenz_model::{
-    AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, Hook, HostError, Message, Need,
-    Part, PersonTool, Pick, PromptAction, RunAction, RunError, SayHook, SayRequest, Step, StepId, ToolAction, ToolDecl,
-    Meta, ToolRunner, Ty, ValueExpr,
+    AskDecl, AskKind, AskRequest, ChatRequest, ErrorKind, EvalError, Event, ExprRef, Hook, HostError, Message, Meta,
+    Need, Part, PersonTool, Pick, PromptAction, RunAction, RunError, SayHook, SayRequest, Step, StepId, ToolAction,
+    ToolDecl, ToolRunner, Ty, ValueExpr,
 };
 use agenz_ports::{Cx, HumanReply, StateView, TokenSink};
 use indexmap::IndexMap;
@@ -372,13 +372,8 @@ impl StepRun {
             m.confidence = m.confidence.min(c);
         }
         let scope = self.scope(locals);
-        let reads: Vec<f64> = self
-            .step
-            .rated_reads
-            .iter()
-            .filter(|r| scope.present(r))
-            .map(|r| scope.meta_of(r).confidence)
-            .collect();
+        let reads: Vec<f64> =
+            self.step.rated_reads.iter().filter(|r| scope.present(r)).map(|r| scope.meta_of(r).confidence).collect();
         let spec = &self.step.meta;
         let own_c = own.as_ref().map(|m| m.confidence);
         let base = crate::meta::combine(&spec.confidence, own_c, &reads);
