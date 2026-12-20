@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- The link-preview banner (site/assets/social.png), rendered by make_banner.py: the logo,
+     the one-line pitch, and the last frame of the README's demo GIF. 1200x630. -->
+<html lang="en"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: #fff; }
+  .banner { width: 1200px; height: 630px; box-sizing: border-box; padding: 44px 40px 0; font-family: Overpass, sans-serif;
+            display: flex; flex-direction: column; border-top: 10px solid #861316; }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; padding: 0 8px; }
+  .head img { height: 64px; width: auto; display: block; }
+  h1 { margin: 26px 8px 0; font: 800 44px/1.1 Overpass, sans-serif; letter-spacing: -0.01em; color: #000; }
+  p { margin: 10px 8px 0; font: 400 24px/1.3 Overpass, sans-serif; color: #5c5c5c; }
+  iframe { margin-top: 30px; width: 1120px; height: 380px; border: 0; border-top: 1px solid #d9d9d9; }
+</style></head>
+<body><div class="banner">
+  <div class="head"><img src="../assets/logo/agenz-logo.svg" alt="Agenz"></div>
+  <h1>Probably the easiest agent framework there is.</h1>
+  <p>Customer-facing agents in one YAML file, run exactly as written.</p>
+  <iframe src="../demo-gif/frame.html?f=3" scrolling="no"></iframe>
+</div></body></html>

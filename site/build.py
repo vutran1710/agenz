@@ -143,12 +143,25 @@ def nav(current: str) -> str:
     return "\n".join(f"<h2>{g}</h2>\n<ul>\n" + "\n".join(items) + "\n</ul>" for g, items in groups.items())
 
 
+SITE_URL = "https://vutran1710.github.io/agenz/"
+
 PAGE = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} | Agenz</title>
+  <meta name="description" content="Probably the easiest agent framework there is. Write a customer-facing agent as one YAML file; Agenz runs it exactly as written, inside your Rust, Python or Node app, or on its own as an HTTP server.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Agenz">
+  <meta property="og:title" content="{title} | Agenz">
+  <meta property="og:description" content="Probably the easiest agent framework there is. Write a customer-facing agent as one YAML file; Agenz runs it exactly as written, inside your Rust, Python or Node app, or on its own as an HTTP server.">
+  <meta property="og:url" content="{url}">
+  <meta property="og:image" content="https://vutran1710.github.io/agenz/assets/social.png">
+  <meta property="og:image:width" content="2400">
+  <meta property="og:image:height" content="1260">
+  <meta property="og:image:alt" content="Agenz: a customer message, the agent's YAML steps and its graph, side by side">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -197,7 +210,7 @@ def render(md: MarkdownIt, slug: str, source: str) -> str:
     body = wrap_tables(rewrite_links(anchor_headings(body), source))
     m = re.search(r"<h1>(.*?)</h1>", body, re.DOTALL)
     title = re.sub(r"<[^>]+>", "", m.group(1)) if m else slug
-    return PAGE.format(title=html.escape(html.unescape(title)), nav=nav(slug), body=body, source=source, repo=REPO)
+    return PAGE.format(title=html.escape(html.unescape(title)), url=SITE_URL + "docs/" + ("" if slug == "index" else f"{slug}.html"), nav=nav(slug), body=body, source=source, repo=REPO)
 
 
 def main(out: Path) -> None:
