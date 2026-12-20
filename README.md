@@ -15,7 +15,8 @@
 <!-- /registry-header -->
 
 **Probably the easiest agent framework there is.** Write a customer-facing agent as one
-YAML file; Agenz runs it exactly as written, inside your Rust, Python or Node app.
+YAML file; Agenz runs it exactly as written, inside your Rust, Python or Node app, or on
+its own as an HTTP server.
 
 ```yaml
 name: refund-desk
@@ -43,7 +44,7 @@ steps:
 - **Runs as written**: the model fills in only what a step asks.
 - **Typed**: every model answer is checked against your types.
 - **Easy to maintain**: one file to change, tested without a model.
-- **Drop-in**: a library, not a platform.
+- **Drop-in or standalone**: a library in your app, or its own server (`agenz serve`).
 
 ## Install
 
@@ -98,6 +99,7 @@ agenz serve --config server.yaml          # REST + SSE and AG-UI over HTTP
   [axum](https://github.com/vutran1710/agenz/tree/main/examples/web/axum), and a
   [Next.js chat](https://github.com/vutran1710/agenz/tree/main/examples/web/chat) with its
   graph drawn live
+- [Running as a server](https://vutran1710.github.io/agenz/docs/protocols.html): REST + SSE and AG-UI
 - [Changelog](https://github.com/vutran1710/agenz/blob/main/CHANGELOG.md)
 
 ## Contributing
