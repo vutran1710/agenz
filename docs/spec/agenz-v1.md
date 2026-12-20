@@ -366,8 +366,8 @@ steps:
   reply:
     prompt: "Write one reply from: {{ $billing }} / {{ $shipping }}"
 ```
-- `split:` maps each step to the value it receives, read once the step's action is done (`$output` is its result). It takes the place of `next:`; writing both is a load error.
-- A branch's `$input` has the value's type, without `?`. A value that is a plain path into the result or `$input` is checked at load; anything else is checked when it runs. Its `_meta` is the value's.
+- `split:` maps at least two steps to the value each receives, read once the step's action is done (`$output` is its result). It takes the place of `next:`; writing both is a load error, and so is `split:` on a `return` step. A value cannot ask (no inline `ask.<person>(…)`).
+- A branch's `$input` has the value's type, without `?`. A value that is a plain path into `$output` or `$input` is checked at load; anything else, `$<step>` included (the field may add up the step's results), is checked when it runs. Its `_meta` is the value's.
 - A null value skips its branch: nothing waits for it, and what only it would write reads empty (`has($shipping)` is false). With every value null, the run goes straight to the join.
 - Everything else is a parallel group: the join, `wait:`, merging, `JoinInput` and one level of nesting work as for `next: [a, b]`.
 ### Cycles

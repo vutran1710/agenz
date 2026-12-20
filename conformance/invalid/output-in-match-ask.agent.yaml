@@ -1,0 +1,13 @@
+# expect: UnknownName @ steps.drafts.match
+name: output-in-match-ask
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+steps:
+  drafts:
+    prompt: "Write two replies"
+    returns: list of text
+    match: ask.customer("Which reply?", $output)
+    next: { _: done }
+  done:
+    prompt: "d {{ $input }}"

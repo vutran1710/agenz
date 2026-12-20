@@ -1,0 +1,20 @@
+# expect: Parse @ steps.a.split
+name: split-on-return
+model: anthropic/claude-haiku-5-5
+types:
+  Requests:
+    billing: text?
+    shipping: text?
+
+steps:
+  a:
+    return: { billing: "x" }
+    split: { b: $output.billing, c: $output.billing }
+  b:
+    prompt: "b"
+    next: d
+  c:
+    prompt: "c"
+    next: d
+  d:
+    prompt: "d"

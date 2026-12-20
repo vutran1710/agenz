@@ -1,0 +1,25 @@
+# expect: Parse @ steps.sort_asks.split.billing
+name: split-inline-ask
+model: anthropic/claude-haiku-5-5
+ask:
+  customer: pause
+types:
+  Requests:
+    billing: text?
+    shipping: text?
+steps:
+  sort_asks:
+    prompt: "x"
+    returns: Requests
+    split:
+      billing: ask.customer("Is this about billing?", yes/no)
+      shipping: $output.shipping
+  billing:
+    prompt: "b {{ $input }}"
+    say: { customer: "billing got: {{ $input }}" }
+    next: reply
+  shipping:
+    prompt: "s {{ $input }}"
+    next: reply
+  reply:
+    prompt: "r {{ $billing }}"

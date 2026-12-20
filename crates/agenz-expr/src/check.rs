@@ -128,7 +128,7 @@ impl<'e, 'a> Checker<'e, 'a> {
                 Some(t) => t,
                 None if name == "output" => {
                     return Err(ExprDiag::new(
-                        "`$output` is the step's result: read it once the action is done: in `say:`, `match:`, a case's `say:`, `split:` or `meta:`",
+                        "`$output` (the step's result) cannot be read here: it exists once the action is done, in `say:`, `match:`, a case's `say:`, `split:` and `meta:`, outside inline asks, and only on a step that has a result",
                         start,
                         end,
                     )

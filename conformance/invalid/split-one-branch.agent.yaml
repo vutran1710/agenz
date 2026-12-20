@@ -1,0 +1,19 @@
+# expect: Parse @ steps.sort_asks.split
+name: split-one-branch
+model: anthropic/claude-haiku-5-5
+types:
+  Requests:
+    billing: text?
+    shipping: text?
+
+steps:
+  sort_asks:
+    prompt: "x {{ $input }}"
+    returns: Requests
+    split: { billing: $output.billing }
+  billing:
+    prompt: "Billing {{ $input }}"
+    say: { user: "billing got: {{ $input }}" }
+    next: reply
+  reply:
+    prompt: "Reply {{ $billing }}"

@@ -91,16 +91,16 @@ fn passes_on(shape: &Shape, input: &Ty) -> Ty {
 }
 
 /// What a `split:` value gives its branch, known before compiling: a plain path into
-/// the step's result (`$output.billing`, `$<step>.billing`) or `$input` has its type;
-/// anything else is untyped (checked when the step runs). A null skips the branch, so
-/// the branch's type is never optional.
-fn split_value_ty(v: &Node, me: &str, result: &Ty, input: &Ty, types: &TypeTable) -> Ty {
+/// the step's result (`$output.billing`) or `$input` has its type; anything else is
+/// untyped (checked when the step runs). `$<step>` is the step's field, which may add up
+/// its results, so it is untyped too. A null skips the branch, so the branch's type is
+/// never optional.
+fn split_value_ty(v: &Node, result: &Ty, input: &Ty, types: &TypeTable) -> Ty {
     let Some(text) = v.as_str().map(str::trim) else { return Ty::Json };
     let Some(path) = text.strip_prefix('$') else { return Ty::Json };
     let mut segs = path.split('.');
     let mut ty = match segs.next() {
         Some("output") => result.clone(),
-        Some(s) if s == me => result.clone(),
         Some("input") => input.clone(),
         _ => return Ty::Json,
     };
@@ -162,7 +162,7 @@ pub(crate) fn input_types(srcs: &[StepSrc], shapes: &[Shape], types: &TypeTable)
             }
             for (t, v) in &outs[i].split {
                 if let Some(j) = index(t) {
-                    give(j, &split_value_ty(v, &srcs[i].id, &shapes[i].result_ty, &input, types), &mut ins);
+                    give(j, &split_value_ty(v, &shapes[i].result_ty, &input, types), &mut ins);
                 }
             }
             for t in &outs[i].work {

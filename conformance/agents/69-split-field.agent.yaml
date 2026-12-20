@@ -1,0 +1,24 @@
+# `$<step>` in a split value reads the step's field, which may add up its results (here
+# a list); `$output` is the result itself. Only `$output` and `$input` paths are typed at
+# load, so a branch reading `$note` is checked when it runs.
+name: split-field
+model: anthropic/claude-haiku-5-5
+types:
+  Note:
+    text: text
+state:
+  note: list of Note
+steps:
+  note:
+    prompt: "Note this: {{ $input }}"
+    returns: Note
+    split: { whole: $note, one: $output }
+  whole:
+    say: { user: "whole got: {{ $input[0].text }}" }
+    match: size($input) == 1             # a list, so this loads
+    next: { true: done, false: done }
+  one:
+    say: { user: "one got: {{ $input.text }}" }
+    next: done
+  done:
+    return: { notes: $note }

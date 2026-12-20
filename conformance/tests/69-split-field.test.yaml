@@ -1,0 +1,14 @@
+# A branch reading `$<step>` gets the field (a list here); one reading `$output` gets the
+# result.
+agent: ../agents/69-split-field.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: call back tomorrow
+mock:
+  steps: { note: { text: first } }
+  delays: { one: 50ms }
+expect:
+  status: completed
+  output: { notes: [{ text: first }] }
+  said:
+    - { to: user, hook: after, message: "whole got: first" }
+    - { to: user, hook: after, message: "one got: first" }

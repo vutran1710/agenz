@@ -660,6 +660,8 @@ pub(crate) struct Pass2<'a, 's> {
     rated: IndexSet<String>,
     /// The current step's result type: what `$output` reads as once the action is done.
     out_ty: Option<Ty>,
+    /// Compiling an inline ask's arguments: asked before the action, so no `$output`.
+    in_ask_args: bool,
     /// Inline asks found so far in the current step: their placeholders
     /// (`$__ask0`, `$__ask1`, ...) are numbered across all of the step's values.
     asks_in_step: usize,
@@ -711,6 +713,7 @@ impl<'a, 's> Pass2<'a, 's> {
             rating: false,
             rated: IndexSet::new(),
             out_ty: None,
+            in_ask_args: false,
             asks_in_step: 0,
         }
     }
@@ -780,7 +783,7 @@ impl<'a, 's> Pass2<'a, 's> {
 
     /// Bind `$output` (the step's result) where values are read after the action.
     fn sync_output(&mut self) {
-        match (&self.out_ty, self.in_match) {
+        match (&self.out_ty, self.in_match && !self.in_ask_args) {
             (Some(t), true) => {
                 self.env.locals.insert("output".into(), t.clone());
             }
@@ -928,7 +931,10 @@ impl<'a, 's> Pass2<'a, 's> {
         let mut ok = true;
         for (i, call) in calls.iter().enumerate() {
             let id = if i == 0 { base_id.clone() } else { format!("{base_id}.{}", i + 1) };
-            match self.inline_ask(call, &id, node, path) {
+            let was = std::mem::replace(&mut self.in_ask_args, true);
+            let asked = self.inline_ask(call, &id, node, path);
+            self.in_ask_args = was;
+            match asked {
                 Some(result_ty) => bound.push((call.placeholder.clone(), AskId::new(&id), result_ty)),
                 None => ok = false,
             }
@@ -1464,7 +1470,7 @@ impl<'a, 's> Pass2<'a, 's> {
                 let (value, ty) = self.value(v, &join(path, "return"), id, "return")?;
                 result_ty = ty;
                 self.out_ty = Some(result_ty.clone());
-                for k in ["next", "match"] {
+                for k in ["next", "match", "split"] {
                     if let Some(x) = n.get(k) {
                         self.d.at(
                             DiagCode::Parse,
@@ -2020,6 +2026,15 @@ impl<'a, 's> Pass2<'a, 's> {
                 return None;
             }
         };
+        if entries.len() < 2 {
+            self.d.at(
+                DiagCode::Parse,
+                &path,
+                sp,
+                "`split:` names at least two steps; for one step write `next:` and read the value there",
+            );
+            return None;
+        }
         let was = std::mem::replace(&mut self.in_match, true);
         let mut branches = vec![];
         let mut with = vec![];
@@ -2036,7 +2051,19 @@ impl<'a, 's> Pass2<'a, 's> {
                 ok = false;
                 continue;
             };
-            match self.value(v, &kpath, &s.id, &format!("split.{name}")) {
+            let asks_before = self.asks_in_step;
+            let compiled = self.value(v, &kpath, &s.id, &format!("split.{name}"));
+            if self.asks_in_step > asks_before {
+                self.d.at(
+                    DiagCode::Parse,
+                    &kpath,
+                    v,
+                    "a `split:` value is read after the step's action and cannot ask; ask in the step itself, or in the branch",
+                );
+                ok = false;
+                continue;
+            }
+            match compiled {
                 Some((value, _)) => {
                     let roots = self.value_roots(&value);
                     branches.push(step);
