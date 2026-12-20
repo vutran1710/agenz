@@ -1,0 +1,18 @@
+# Each branch starts with its own value from `split:` as `$input`.
+agent: ../agents/67-split.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for A-2, and A-1 arrived broken
+mock:
+  steps:
+    sort_asks: { billing: charged twice for A-2, shipping: A-1 arrived broken }
+    billing: Refunded the second charge.
+    shipping: A replacement is on its way.
+    reply: All sorted.
+  delays: { shipping: 50ms }
+expect:
+  status: completed
+  runs: { sort_asks: 1, billing: 1, shipping: 1, reply: 1 }
+  output: All sorted.
+  said:
+    - { to: user, hook: after, message: "billing got: charged twice for A-2" }
+    - { to: user, hook: after, message: "shipping got: A-1 arrived broken" }

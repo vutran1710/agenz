@@ -958,8 +958,8 @@ impl Driver {
                 let e = RunError::new(ErrorKind::Internal, "a parallel branch cannot end the run").in_step(from);
                 self.fail_thread(id, e, None)
             }
-            Move::Fork { branches, join, may_write } => {
-                self.fork(id, from, branches, join, may_write, seq);
+            Move::Fork { branches, join, may_write, inputs } => {
+                self.fork(id, from, branches, join, may_write, inputs, seq);
                 Ok(())
             }
         }
@@ -974,6 +974,7 @@ impl Driver {
         branches: Vec<StepId>,
         join: StepId,
         may_write: Vec<Vec<String>>,
+        inputs: Option<Vec<(Value, Meta)>>,
         seq: u32,
     ) {
         let snapshot = self.view(id).clone();
@@ -985,14 +986,19 @@ impl Driver {
         let first = self.cp.threads.iter().map(|t| t.id).max().unwrap_or(0) + 1;
         for (index, start) in branches.into_iter().enumerate() {
             let next_id = first + index as u32;
+            // `split:` gives each branch its own value; `next: [a, b]` the one passed on.
+            let (input, input_meta) = match inputs.as_ref().and_then(|v| v.get(index)) {
+                Some((v, m)) => (Some(v.clone()), Some(m.clone())),
+                None => (passed.clone(), passed_meta.clone()),
+            };
             self.cp.threads.push(Thread {
                 id: next_id,
-                input_meta: passed_meta.clone(),
+                input_meta,
                 last_meta: None,
                 status: ThreadStatus::Running,
                 at: Some(start.clone()),
                 last: None,
-                input: passed.clone(),
+                input,
                 branch: Some(Branch {
                     parent: id,
                     metas: snapshot_metas.clone(),

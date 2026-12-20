@@ -1,0 +1,21 @@
+# A branch that pauses on a question resumes with its own `$input`.
+agent: ../agents/67-split.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for A-2, and A-1 arrived broken
+mock:
+  steps:
+    sort_asks: { billing: charged twice for A-2, shipping: A-1 arrived broken }
+    billing: Refunded the second charge.
+    shipping: A replacement is on its way.
+    reply: All sorted.
+  calls:
+    billing: [{ tool: ask_user, input: { question: Which card was charged? } }]
+expect:
+  status: paused
+  said: [{ to: user, hook: after, message: "shipping got: A-1 arrived broken" }]
+then:
+  - people: { billing.ask.1: visa }
+    expect:
+      status: completed
+      output: All sorted.
+      said: [{ to: user, hook: after, message: "billing got: charged twice for A-2" }]

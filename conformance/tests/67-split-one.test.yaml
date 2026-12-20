@@ -1,0 +1,15 @@
+# A null value skips its branch; the join waits only for the branches that started.
+agent: ../agents/67-split.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: I was charged twice for A-2
+mock:
+  steps:
+    sort_asks: { billing: charged twice for A-2 }
+    billing: Refunded the second charge.
+    reply: Refunded.
+expect:
+  status: completed
+  ran: [sort_asks, billing, reply]
+  not_ran: [shipping]
+  output: Refunded.
+  said: [{ to: user, hook: after, message: "billing got: charged twice for A-2" }]

@@ -1,0 +1,14 @@
+# Every value null: no branch starts and the run goes straight to the join.
+agent: ../agents/67-split.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: hello
+mock:
+  steps:
+    sort_asks: {}
+    reply: How can I help?
+expect:
+  status: completed
+  ran: [sort_asks, reply]
+  not_ran: [billing, shipping]
+  output: How can I help?
+  said: []

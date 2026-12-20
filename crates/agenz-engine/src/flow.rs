@@ -2,7 +2,7 @@
 
 use agenz_expr::{Compiled, Scope};
 use agenz_model::json::{compact, json_eq};
-use agenz_model::{ErrorKind, MatchOn, Next, Pattern, RunError, Step, StepId, Target};
+use agenz_model::{ErrorKind, MatchOn, Meta, Next, Pattern, RunError, SplitInput, Step, StepId, Target};
 use serde_json::Value;
 
 use crate::scope::eval_or_null;
@@ -13,10 +13,13 @@ pub(crate) enum Move {
     Step(StepId),
     /// `end`, or the end of the last step.
     End,
+    /// `inputs[i]`: what branch `i` receives (`split:`); `None` for `next: [a, b]`, where
+    /// every branch receives what the step passed on.
     Fork {
         branches: Vec<StepId>,
         join: StepId,
         may_write: Vec<Vec<String>>,
+        inputs: Option<Vec<(Value, Meta)>>,
     },
 }
 
@@ -25,7 +28,7 @@ fn target_move(t: &Target) -> Move {
         Target::Step { step } => Move::Step(step.clone()),
         Target::End => Move::End,
         Target::Parallel { branches, join, may_write, .. } => {
-            Move::Fork { branches: branches.clone(), join: join.clone(), may_write: may_write.clone() }
+            Move::Fork { branches: branches.clone(), join: join.clone(), may_write: may_write.clone(), inputs: None }
         }
     }
 }
@@ -35,9 +38,47 @@ fn target_move(t: &Target) -> Move {
 pub(crate) fn next_move(c: &Compiled, step: &Step, result: &Value, scope: &dyn Scope) -> Result<Move, RunError> {
     match &step.next {
         Next::Default { to } => Ok(to.clone().map(Move::Step).unwrap_or(Move::End)),
+        Next::To { target: Target::Parallel { branches, join, may_write, with } } if !with.is_empty() => {
+            split_move(c, branches, join, may_write, with, scope)
+        }
         Next::To { target } => Ok(target_move(target)),
         Next::Cases { cases } => next_case(c, step, result, scope).map(|i| target_move(&cases[i].target)),
     }
+}
+
+/// `split:`: each branch's value, read on the state after the step's save. A null
+/// value drops its branch; its `_meta` is the one value it reads, or the least sure of
+/// several (certain when it reads none).
+fn split_move(
+    c: &Compiled,
+    branches: &[StepId],
+    join: &StepId,
+    may_write: &[Vec<String>],
+    with: &[SplitInput],
+    scope: &dyn Scope,
+) -> Result<Move, RunError> {
+    let mut kept = (vec![], vec![], vec![]);
+    for (i, w) in with.iter().enumerate() {
+        let v = eval_or_null(c, &w.value, scope).map_err(RunError::from)?;
+        if v.is_null() {
+            continue;
+        }
+        let metas: Vec<Meta> = w
+            .roots
+            .iter()
+            .map(|r| if r == "run" { "run.input" } else { r.as_str() })
+            .map(|r| serde_json::from_value(scope.meta(r)).unwrap_or_else(|_| Meta::certain()))
+            .collect();
+        let meta = match metas.as_slice() {
+            [one] => one.clone(),
+            [] => Meta::certain(),
+            many => Meta { confidence: many.iter().map(|m| m.confidence).fold(1.0, f64::min), ..Meta::default() },
+        };
+        kept.0.push(branches[i].clone());
+        kept.1.push(may_write.get(i).cloned().unwrap_or_default());
+        kept.2.push((v, meta));
+    }
+    Ok(Move::Fork { branches: kept.0, join: join.clone(), may_write: kept.1, inputs: Some(kept.2) })
 }
 
 /// The move of case `i` of a step's `next:` cases.
