@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agenz: customer-facing agents you can read end to end</title>
-  <meta name="description" content="Build the agents your customers talk to as YAML files: every step, branch and hand-off to a person in one place. Agenz runs them inside your Rust, Python or Node app.">
+  <meta name="description" content="A declarative runtime for the agents your customers talk to. Each agent is one YAML file with typed data and every step and hand-off to a person; it runs exactly as written, inside your Rust, Python or Node app.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -29,7 +29,7 @@
       <div class="hero-text">
         <h1><span class="nowrap">Customer-facing</span> agents you can read end to end.</h1>
         <div>
-          <p class="lede">For the agents your customers talk to: a support chat, a refund desk, a booking assistant. Each is one YAML file with every step, branch and hand-off to a person, run inside your Rust, Python or Node app. The model decides only where the file lets it.</p>
+          <p class="lede">A declarative runtime for the agents your customers talk to: a support chat, a refund desk, a booking assistant. Each is one YAML file with typed data, every step and every hand-off to a person, and it runs exactly as written, inside the Rust, Python or Node app you already have.</p>
 
           <div class="install" data-tabs>
             <div class="tabs" role="tablist" aria-label="Install">
@@ -92,6 +92,17 @@
           <button class="replay" type="button" hidden>Run it again</button>
         </figcaption>
       </figure>
+    </section>
+
+    <section class="why" aria-labelledby="why-h">
+      <h2 id="why-h">Declarative, typed, and small to adopt</h2>
+      <dl>
+        <div><dt>Declarative</dt><dd>The file is the whole agent. Read it, or draw it with <code>agenz graph</code>, to see every route a run can take.</dd></div>
+        <div><dt>Runs exactly as written</dt><dd>Steps run in the file's order and branch only where <code>next:</code> says. The model fills in only what a step asks of it.</dd></div>
+        <div><dt>Typed data</dt><dd>Declare your types once. Every model answer is checked against them, and an answer of the wrong shape goes back to the model to fix before the run moves on.</dd></div>
+        <div><dt>Simple to build and maintain</dt><dd>Changing what the agent does means changing one file, reviewed like code and tested with mocked runs that need no model.</dd></div>
+        <div><dt>Drop-in</dt><dd>A library, not a platform: add it to your app, register the functions you already have as tools, and keep runs in memory or SQLite.</dd></div>
+      </dl>
     </section>
 
     <section class="code-section" aria-labelledby="code-h">
@@ -182,6 +193,7 @@ let done = desk.resume(result.run_id, answers).await?;</code></pre>
       <h2 id="next-h">Documentation</h2>
       <ul>
         <li><a href="docs/agent-file.html">Agent file reference</a></li>
+        <li><a href="docs/rust.html">Rust</a></li>
         <li><a href="docs/python.html">Python</a></li>
         <li><a href="docs/node.html">Node.js</a></li>
         <li><a href="docs/test-format.html">Testing with mocks</a></li>

@@ -1,9 +1,10 @@
-//! Agenz runs **customer-facing agents** written as YAML inside your Rust app.
+//! Agenz is a **declarative runtime for customer-facing agents**, used as a library inside
+//! your Rust app.
 //!
 //! An agent your customers talk to (a support chat, a refund desk, a booking assistant)
-//! has to be predictable. In Agenz each one is a YAML file you can read end to end: every
-//! step, branch and hand-off to a person is in it, and the model decides only where the
-//! file lets it.
+//! has to be predictable. In Agenz each one is a YAML file with typed data, every step and
+//! every hand-off to a person, and it runs exactly as written: the model fills in only what
+//! a step asks of it, and every answer is checked against the types the file declares.
 //!
 //! ![A refund-desk run: the conversation, the agent file's steps and its graph, with the
 //! current step highlighted](https://vutran1710.github.io/agenz/assets/demo.gif)

@@ -12,13 +12,14 @@
 
 # Agenz for Node.js
 
-Agenz is for building **customer-facing agents**: the support chat, the refund desk, the
-booking assistant. Each agent is a YAML file you can read end to end: every step, branch
-and hand-off to a person is in it, and the model decides only where the file lets it. This
-package runs those files inside your Node.js app, with TypeScript types: load an agent,
-register your tools and the people it may ask, then run, stream, resume and cancel runs
-in-process. The engine is the Rust crate [`agenz`](https://crates.io/crates/agenz), compiled
-into a native addon.
+Agenz is a **declarative runtime for customer-facing agents**: the support chat, the
+refund desk, the booking assistant. Each agent is one YAML file with typed data, every
+step and every hand-off to a person, and it runs exactly as written: the model fills in
+only what a step asks of it, and every answer is checked against the types you declare.
+This package runs those files inside your Node.js app, with TypeScript types: load an
+agent, register your tools and the people it may ask, then run, stream, resume and cancel
+runs in-process. The engine is the Rust crate [`agenz`](https://crates.io/crates/agenz),
+compiled into a native addon.
 
 Docs and a live demo: <https://vutran1710.github.io/agenz/>. Every field of the agent file:
 [the agent file reference](https://vutran1710.github.io/agenz/docs/agent-file.html).

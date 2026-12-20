@@ -311,7 +311,11 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
 .replay:hover { background: #e6e6e6; }
 
 /* Below the demo: the file and the code that runs it, then the docs */
-.code-section, .next { padding-top: 4rem; }
+.code-section, .next, .why { padding-top: 4rem; }
+.why h2 { margin-bottom: 1.4rem; }
+.why dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1.6rem 2.5rem; margin: 0; }
+.why dt { font-weight: 800; }
+.why dd { margin: 0.3rem 0 0; color: var(--slate); }
 main h2 {
   margin: 0 0 1rem;
   font-size: 1.9rem;

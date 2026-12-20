@@ -1,6 +1,6 @@
 [package]
 name = "agenz"
-description = "Customer-facing agents written as YAML: load, run, stream and resume them in-process"
+description = "Declarative, typed customer-facing agents in YAML, run exactly as written inside your app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

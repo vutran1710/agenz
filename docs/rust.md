@@ -1,6 +1,8 @@
 # Agenz for Rust
 
-The [`agenz`](https://crates.io/crates/agenz) crate loads an agent file, lets your app
+Agenz is a declarative runtime for customer-facing agents: each agent is one YAML file
+with typed data, and it runs exactly as written. The [`agenz`](https://crates.io/crates/agenz)
+crate loads an agent file, lets your app
 register what the file leaves to it (tools, `run:` handlers, the people it asks), and runs,
 streams, resumes and cancels runs in-process on Tokio. The Python and Node packages wrap
 this same crate. The full API is on [docs.rs](https://docs.rs/agenz).

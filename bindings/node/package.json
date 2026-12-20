@@ -1,7 +1,7 @@
 {
   "name": "agenz",
   "version": "0.6.0",
-  "description": "Customer-facing agents written as YAML, run inside your Node.js app",
+  "description": "Declarative, typed customer-facing agents in YAML, run exactly as written inside your Node.js app",
   "license": "Apache-2.0",
   "homepage": "https://vutran1710.github.io/agenz/",
   "repository": {
