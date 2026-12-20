@@ -59,7 +59,10 @@ Prebuilt packages cover macOS and Linux (x86-64 and arm64).
 
 ## Quick start
 
-Save the agent as `refund-desk.agent.yaml`, set `OPENROUTER_API_KEY`, then:
+Save the agent as `refund-desk.agent.yaml` and set `OPENROUTER_API_KEY`. Each example
+runs it until it pauses for the bill leader.
+
+Rust:
 
 ```rust
 use agenz::Agent;
@@ -68,14 +71,36 @@ use agenz::Agent;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let desk = Agent::from_file("refund-desk.agent.yaml").build()?;
     let result = desk.run("I was charged twice for order 1042").await?;
-    // Paused: the bill leader is asked. `result.pending` holds the question.
-    println!("{:?} {:?}", result.status, result.pending);
+    println!("{:?} {}", result.status, result.pending[0].question);
     Ok(())
 }
 ```
 
-Resume a paused run with `desk.resume(result.run_id, answers)`. Python and Node have the
-same calls.
+Python:
+
+```python
+import asyncio
+from agenz import agent
+
+async def main():
+    desk = agent("refund-desk.agent.yaml")
+    result = await desk.run("I was charged twice for order 1042")
+    print(result.status, result.pending[0].question)
+
+asyncio.run(main())
+```
+
+Node.js:
+
+```js
+import { agent } from "agenz";
+
+const desk = await agent("refund-desk.agent.yaml");
+const result = await desk.run("I was charged twice for order 1042");
+console.log(result.status, result.pending[0].question);
+```
+
+Each run pauses and prints the question. Answer it with `resume(run_id, answers)`.
 
 From the command line:
 
