@@ -38,9 +38,9 @@ steps:
 Docs and a live demo: <https://vutran1710.github.io/agenz/>
 
 ```bash
+cargo add agenz         # Rust
 pip install agenz       # Python 3.10+
 npm install agenz       # Node.js 18+
-cargo add agenz
 ```
 
 ## Command line

@@ -1,17 +1,16 @@
 # Releasing
 
-One version number covers everything that is published: the Rust crates on crates.io,
-the Python package `agenz` on PyPI and the Node package `agenz` on npm.
+One version number covers everything that is published: the Rust crates on crates.io
+(the core; the others build on them), the Python package `agenz` on PyPI and the Node package `agenz` on npm.
 `scripts/set_version.py` sets it everywhere and checks it.
 
 | Package | Registry | Contents |
 |---|---|---|
+| `agenz` | crates.io | The Rust library, with the crates it builds on (`agenz-model`, `agenz-expr`, `agenz-ports`, `agenz-engine`, `agenz-gateways`, `agenz-loader`, `agenz-stores`, `agenz-tools`, `agenz-server`) |
+| `agenz-cli` | crates.io | The `agenz` command: `cargo install agenz-cli` |
 | `agenz` | PyPI | `abi3` wheels for CPython 3.10+: Linux manylinux_2_28 x86_64 and aarch64, macOS arm64 and x86_64, Windows x64; and the source distribution |
 | `agenz` | npm | The TypeScript API and the loader |
 | `agenz-<platform>` | npm | One prebuilt addon each: `darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu` (glibc 2.28+, as for Node.js itself); no Windows build. npm installs only the one that matches |
-
-| `agenz` | crates.io | The Rust library, with the crates it builds on (`agenz-model`, `agenz-expr`, `agenz-ports`, `agenz-engine`, `agenz-gateways`, `agenz-loader`, `agenz-stores`, `agenz-tools`, `agenz-server`) |
-| `agenz-cli` | crates.io | The `agenz` command: `cargo install agenz-cli` |
 
 `agenz-testkit` and the two binding crates are never published.
 
