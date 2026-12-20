@@ -364,6 +364,7 @@ impl StepRun {
             locals,
             metas: &self.job.metas,
             input_meta: &self.job.input_meta,
+            output: None,
         }
     }
 
@@ -445,7 +446,8 @@ impl StepRun {
         for k in [Some(self.step.id.to_string()), self.step.save.clone()].into_iter().flatten() {
             metas.insert(k, own_meta.clone());
         }
-        let scope = ThreadScope { state: &view, metas: &metas, ..self.scope(locals) };
+        let scope =
+            ThreadScope { state: &view, metas: &metas, output: Some((result, own_meta.clone())), ..self.scope(locals) };
         if let agenz_model::Combine::Expr(e) = &spec.confidence {
             let v = self.sh.inner.compiled.eval(*e, &scope).map_err(RunError::from)?;
             meta.confidence = crate::meta::checked(&v)?;
@@ -575,8 +577,9 @@ impl StepRun {
         {
             let view = self.view_with(result.as_ref());
             let metas = self.metas_after();
-            let scope = ThreadScope { state: &view, metas: &metas, ..self.scope(&locals) };
             let value = result.clone().unwrap_or(Value::Null);
+            let scope =
+                ThreadScope { state: &view, metas: &metas, output: Some((&value, self.own_meta())), ..self.scope(&locals) };
             if let Ok(i) = crate::flow::next_case(&self.sh.inner.compiled, &step, &value, &scope) {
                 case = Some(i);
                 if hook_error.is_none()
@@ -595,7 +598,8 @@ impl StepRun {
         let agenz_model::Next::Cases { cases } = &self.step.next else { return None };
         let locals = IndexMap::new();
         let i = {
-            let scope = ThreadScope { state: &self.job.view, ..self.scope(&locals) };
+            let scope =
+                ThreadScope { state: &self.job.view, output: Some((&Value::Null, Meta::empty())), ..self.scope(&locals) };
             crate::flow::next_case(&self.sh.inner.compiled, &self.step, &Value::Null, &scope).ok()?
         };
         if !cases[i].say.is_empty() {
@@ -608,6 +612,12 @@ impl StepRun {
     /// The state as the step's own `say:` and its edges see it: with its result saved.
     /// The state's `_meta` once this step's result is saved with its `_meta`, for what
     /// runs after the action (its `say:`, the case it takes).
+    /// The `_meta` of the step's result, once the action is done (`$output._meta`).
+    fn own_meta(&self) -> Meta {
+        let acted = self.acted.lock().unwrap_or_else(|p| p.into_inner());
+        acted.as_ref().and_then(|a| a.3.clone()).unwrap_or_else(Meta::certain)
+    }
+
     fn metas_after(&self) -> IndexMap<String, Meta> {
         let mut metas = self.job.metas.clone();
         let acted = self.acted.lock().unwrap_or_else(|p| p.into_inner());
@@ -642,7 +652,8 @@ impl StepRun {
         }
         let view = if hook == Hook::Before { self.job.view.clone() } else { self.view_with(result) };
         let metas = if hook == Hook::Before { self.job.metas.clone() } else { self.metas_after() };
-        let scope = ThreadScope { state: &view, metas: &metas, ..self.scope(locals) };
+        let output = if hook == Hook::Before { None } else { Some((result.unwrap_or(&Value::Null), self.own_meta())) };
+        let scope = ThreadScope { state: &view, metas: &metas, output, ..self.scope(locals) };
         let runs = self.job.runs.get(self.step.id.as_str()).copied().unwrap_or(1);
         let at = match self.job.branch {
             Some(b) => format!("{}#{runs}.{b}", self.step.id),

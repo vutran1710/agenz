@@ -26,6 +26,8 @@ pub(crate) struct ThreadScope<'a> {
     pub metas: &'a IndexMap<String, Meta>,
     /// `_meta` of `input`.
     pub input_meta: &'a Meta,
+    /// `$output`: the step's result and its `_meta`, once the action is done.
+    pub output: Option<(&'a Value, Meta)>,
 }
 
 impl ThreadScope<'_> {
@@ -34,6 +36,7 @@ impl ThreadScope<'_> {
     pub fn meta_of(&self, root: &str) -> Meta {
         match root {
             "input" => self.input_meta.clone(),
+            "output" => self.output.as_ref().map(|(_, m)| m.clone()).unwrap_or_else(Meta::certain),
             "run.input" | "context" => Meta::certain(),
             f if self.masked.iter().any(|m| m == f) => Meta::empty(),
             f => match (self.metas.get(f), self.state.get(f)) {
@@ -92,7 +95,11 @@ impl Scope for ThreadScope<'_> {
         (self.sh.inner.opts.env)(name)
     }
     fn local(&self, name: &str) -> Option<Cow<'_, Value>> {
-        self.locals.get(name).map(Cow::Borrowed)
+        match self.locals.get(name) {
+            Some(v) => Some(Cow::Borrowed(v)),
+            None if name == "output" => self.output.as_ref().map(|(v, _)| Cow::Borrowed(*v)),
+            None => None,
+        }
     }
     fn meta(&self, root: &str) -> Value {
         self.meta_of(root).to_value()

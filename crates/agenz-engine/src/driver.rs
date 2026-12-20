@@ -660,6 +660,7 @@ impl Driver {
                 locals,
                 metas: &metas,
                 input_meta: &input_meta,
+                output: Some((result.as_ref().unwrap_or(&Value::Null), meta.clone().unwrap_or_else(Meta::certain))),
             };
             if let Some(mv) = case.and_then(|i| flow::case_move(step, i)) {
                 return Ok(mv);
@@ -745,6 +746,7 @@ impl Driver {
                         locals: &locals,
                         metas: self.metas(id),
                         input_meta: &input_meta,
+                        output: Some((&Value::Null, Meta::empty())),
                     };
                     flow::next_move(&self.sh.inner.compiled, step, &Value::Null, &scope)
                 };
@@ -905,6 +907,7 @@ impl Driver {
             locals: &locals,
             metas: self.metas(id),
             input_meta: &input_meta,
+            output: None,
         };
         let mut runs = self.cp.runs.get(step.id.as_str()).copied().unwrap_or(1);
         if seg == "on_max" {

@@ -103,6 +103,7 @@ One reference syntax, `$name`, works wherever a value is read: `match:`, `with:`
 
 | Reference | Resolves to |
 | `$input` | What this step received (see What each step receives) |
+| `$output` | This step's own result, once its action is done: in `say:`, `match:`, a case's `say:`, `split:` and `meta:`. Typed as the result; elsewhere a load error |
 | `$run.input` | What the user typed, from any step |
 | `$context.key` | A fact passed by the app or server; a missing key reads as empty |
 | `$field`, `$field.a.b` | A state field, and paths into it |
@@ -654,7 +655,7 @@ Loading runs every check and reports every failure at once, in plain words with 
 | `PromptsBoth` | error | `prompts:` is a folder or a map, and a step's text and system prompt each come from one place |
 | `UnknownStep` | error | Every `next`, case target and `on_error` names a step or `end` |
 | `UnknownName` | error | Every `$` reference is a step, saved or declared field, or `input`, `context`, `run`, `env` |
-| `ReservedName` | error | No step or field is named `input`, `context`, `run`, `env`, `result` or `end` |
+| `ReservedName` | error | No step or field is named `input`, `output`, `context`, `run`, `env`, `result` or `end` |
 | `ReservedField` | error | A `return:` or `with:` record has no `_meta` key |
 | `InvalidMeta` | error | `meta.confidence` is `min`, `max`, `avg`, a number from 0 to 1, or a number expression |
 | `UnknownTool` | error | Steps and `tools:` lists use only declared tools |

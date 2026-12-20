@@ -1,0 +1,17 @@
+# `$output` is the step's own result, readable once its action is done: in `say:`,
+# `match:` and the `say:` of the edge it takes.
+name: output-ref
+model: anthropic/claude-haiku-5-5
+types:
+  Review: { ok: yes/no, note: text }
+steps:
+  check:
+    prompt: "Is this refund request complete? {{ $input }}"
+    returns: Review
+    say: { user: "Checked: {{ $output.note }}" }
+    match: $output.ok
+    next:
+      true: done
+      false: { to: end, say: { user: "Missing: {{ $output.note }}" } }
+  done:
+    return: { note: $check.note }

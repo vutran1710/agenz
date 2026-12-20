@@ -1,0 +1,6 @@
+# expect: ReservedName @ steps.output
+name: step-output
+model: anthropic/claude-haiku-5-5
+steps:
+  output:
+    prompt: "Answer the question."

@@ -126,6 +126,14 @@ impl<'e, 'a> Checker<'e, 'a> {
             },
             Kind::Ref(name) => match self.env.root(name) {
                 Some(t) => t,
+                None if name == "output" => {
+                    return Err(ExprDiag::new(
+                        "`$output` is the step's result: read it once the action is done: in `say:`, `match:`, a case's `say:`, `split:` or `meta:`",
+                        start,
+                        end,
+                    )
+                    .with_code(DiagKind::UnknownField));
+                }
                 None => {
                     return Err(ExprDiag::new(format!("unknown reference `${name}`"), start, end)
                         .with_code(DiagKind::UnknownField));

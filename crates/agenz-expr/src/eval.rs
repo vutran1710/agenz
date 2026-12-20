@@ -139,7 +139,7 @@ impl<'s> Evaluator<'s> {
                 .map(|(_, v)| v.clone())
                 .ok_or_else(|| EvalError::Missing(format!("variable `{name}`"))),
             Kind::Select(inner, field) if field == "_meta" => match meta_root(inner) {
-                Some(root) if self.scope.local(&root).is_none() => Ok(V::owned(self.scope.meta(&root))),
+                Some(root) if root == "output" || self.scope.local(&root).is_none() => Ok(V::owned(self.scope.meta(&root))),
                 _ => Ok(V::owned(serde_json::json!({ "confidence": 1.0 }))),
             },
             Kind::Select(inner, field) => {

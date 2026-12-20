@@ -1,0 +1,11 @@
+# `$output` reads the step's result in its `say:` and `match:`.
+agent: ../agents/68-output.agent.yaml
+env: { OPENROUTER_API_KEY: test }
+input: refund A-1, broken on arrival
+mock:
+  steps: { check: { ok: true, note: all there } }
+expect:
+  status: completed
+  ran: [check, done]
+  output: { note: all there }
+  said: [{ to: user, hook: after, message: "Checked: all there" }]

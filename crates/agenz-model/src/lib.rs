@@ -44,7 +44,7 @@ pub use serde_json::{Map, Value, json};
 pub use indexmap::{IndexMap, IndexSet};
 
 /// Reserved names a state field may not use.
-pub const RESERVED_NAMES: &[&str] = &["input", "context", "run", "env", "result", "end"];
+pub const RESERVED_NAMES: &[&str] = &["input", "output", "context", "run", "env", "result", "end"];
 
 /// The spec version this model implements.
 pub const SPEC_VERSION: u32 = 1;

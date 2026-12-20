@@ -657,6 +657,8 @@ pub(crate) struct Pass2<'a, 's> {
     rating: bool,
     /// The roots whose confidence counts (`Step::rated_reads`).
     rated: IndexSet<String>,
+    /// The current step's result type: what `$output` reads as once the action is done.
+    out_ty: Option<Ty>,
     /// Inline asks found so far in the current step: their placeholders
     /// (`$__ask0`, `$__ask1`, ...) are numbered across all of the step's values.
     asks_in_step: usize,
@@ -707,6 +709,7 @@ impl<'a, 's> Pass2<'a, 's> {
             reads_input: false,
             rating: false,
             rated: IndexSet::new(),
+            out_ty: None,
             asks_in_step: 0,
         }
     }
@@ -774,6 +777,18 @@ impl<'a, 's> Pass2<'a, 's> {
         ok.then_some(spec)
     }
 
+    /// Bind `$output` (the step's result) where values are read after the action.
+    fn sync_output(&mut self) {
+        match (&self.out_ty, self.in_match) {
+            (Some(t), true) => {
+                self.env.locals.insert("output".into(), t.clone());
+            }
+            _ => {
+                self.env.locals.shift_remove("output");
+            }
+        }
+    }
+
     fn note_roots(&mut self, roots: impl IntoIterator<Item = String>) {
         for r in roots {
             if r == "input" && !self.locals.contains(&r) {
@@ -803,6 +818,7 @@ impl<'a, 's> Pass2<'a, 's> {
 
     /// Compile a template; `file` is where its text came from.
     pub fn template(&mut self, text: &str, node: &Node, path: &str, file: Option<&str>) -> Option<TemplateRef> {
+        self.sync_output();
         match self.c.template(text, &self.env) {
             Ok(id) => {
                 let roots: Vec<String> = self.c.template_roots(id).to_vec();
@@ -821,6 +837,7 @@ impl<'a, 's> Pass2<'a, 's> {
 
     /// Compile an expression (no inline asks).
     fn expr(&mut self, text: &str, node: &Node, path: &str) -> Option<ExprRef> {
+        self.sync_output();
         match self.c.expr(text, &self.env) {
             Ok((id, ty)) => {
                 let roots: Vec<String> = self.c.expr_roots(id).into_iter().collect();
@@ -922,6 +939,7 @@ impl<'a, 's> Pass2<'a, 's> {
             self.env.locals.insert(ph.clone(), ty.clone());
             self.locals.push(ph.clone());
         }
+        self.sync_output();
         let out = match self.c.expr(&rewritten, &self.env) {
             Ok((id, ty)) => {
                 let roots: Vec<String> = self.c.expr_roots(id).into_iter().collect();
@@ -1206,6 +1224,7 @@ impl<'a, 's> Pass2<'a, 's> {
         let id = s.id.as_str();
         let mut ok = true;
         let mut result_ty = shape.result_ty.clone();
+        self.out_ty = (result_ty != Ty::Null).then(|| result_ty.clone());
         let action = match shape.act {
             Act::Invalid => return None,
             Act::Prompt | Act::PromptFromFile => {
@@ -1443,6 +1462,7 @@ impl<'a, 's> Pass2<'a, 's> {
                 self.no_meta_key(v, &join(path, "return"));
                 let (value, ty) = self.value(v, &join(path, "return"), id, "return")?;
                 result_ty = ty;
+                self.out_ty = Some(result_ty.clone());
                 for k in ["next", "match"] {
                     if let Some(x) = n.get(k) {
                         self.d.at(
@@ -1726,6 +1746,7 @@ impl<'a, 's> Pass2<'a, 's> {
                     };
                     self.env.locals.insert("_".into(), ty.clone());
                     self.locals.push("_".into());
+                    self.sync_output();
                     let compiled = self.c.expr(&src, &self.env);
                     self.env.locals.shift_remove("_");
                     self.locals.retain(|l| l != "_");

@@ -1,0 +1,6 @@
+# expect: UnknownName @ steps.check.prompt
+name: output-before-action
+model: anthropic/claude-haiku-5-5
+steps:
+  check:
+    prompt: "Check {{ $output }}"
