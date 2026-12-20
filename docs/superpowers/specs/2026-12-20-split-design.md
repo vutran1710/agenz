@@ -23,8 +23,8 @@ steps:
     prompt: "Split the customer's message into its separate requests: {{ $input }}"
     returns: Requests
     split:
-      billing: $sort_asks.billing
-      shipping: $sort_asks.shipping
+      billing: $output.billing
+      shipping: $output.shipping
   billing:
     prompt: "Answer this billing question: {{ $input }}"
     next: reply
@@ -39,8 +39,8 @@ steps:
   error, and so is an empty map). Its targets start in parallel once the step has saved
   its result, in the order written.
 - Each value is any value position (an expression, a template, a literal, a record):
-  evaluated like a `next:` case, after the step's own save, so `$sort_asks` reads its
-  result. It becomes that branch's `$input`, typed at load (an optional type without its
+  evaluated after the step's own save, so `$output` (the step's own result) is
+  readable. It becomes that branch's `$input`, typed at load (an optional type without its
   `?`, since a null value skips the branch); its `_meta` is the value's, as for `from:`.
 - A value that is null skips its branch: no thread starts, so the join does not wait
   for it, and what only it would write reads empty (`has($billing)` is false).
@@ -49,6 +49,16 @@ steps:
   one level of nesting all apply; the join receives nothing as `$input`.
 - `agenz graph` draws one edge per target labelled with its value; `agenz explain`
   lists them. The schema gains `split`.
+
+## `$output` (decided by the user, 2026-12-20)
+
+- `$output` is the current step's result, typed as the step's result type. It is
+  readable wherever the step's result exists: `split:`, `say:`, `match:`, the `say:` on
+  `next:` cases and `on_*` edges, `meta:`. In `prompt:`, `with:`, `say_before:` and other
+  places before the action it is a load error (`UnknownName`-style message: "`$output` is
+  the step's result; it exists only after the action").
+- The step's name still works (`$sort_asks`); later steps must use the name.
+- `output` becomes a reserved name (steps, fields).
 
 ## Implementation shape (builder's call, noted)
 
