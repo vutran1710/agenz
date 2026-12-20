@@ -12,6 +12,7 @@ on:
       - docs/**
       - README.md
       - CHANGELOG.md
+      - CONTRIBUTING.md
       - bindings/*/README.md
       - examples/web/*/README.md
       - schema/**

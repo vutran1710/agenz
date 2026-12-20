@@ -1,15 +1,91 @@
-//! Agenz: an in-process runtime for agents written as YAML.
+//! Agenz runs **customer-facing agents** written as YAML inside your Rust app.
+//!
+//! An agent your customers talk to (a support chat, a refund desk, a booking assistant)
+//! has to be predictable. In Agenz each one is a YAML file you can read end to end: every
+//! step, branch and hand-off to a person is in it, and the model decides only where the
+//! file lets it.
+//!
+//! ![A refund-desk run: the conversation, the agent file's steps and its graph, with the
+//! current step highlighted](https://vutran1710.github.io/agenz/assets/demo.gif)
+//!
+//! # Quick start
+//!
+//! ```toml
+//! [dependencies]
+//! agenz = "0.6"
+//! serde_json = "1"
+//! tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+//! ```
+//!
+//! `refund-desk.agent.yaml` sorts the customer's message, asks a colleague, and tells the
+//! customer what happened:
+//!
+//! ```yaml
+//! name: refund-desk
+//! model: anthropic/claude-haiku-5-5       # through OpenRouter: set OPENROUTER_API_KEY
+//! types:
+//!   Decision: one of [approve, reject]
+//! ask:
+//!   customer: pause
+//!   bill_leader: {}                       # the app answers for the bill leader
+//! steps:
+//!   topic:
+//!     type: classify
+//!     next:
+//!       refund: approval
+//!       off_topic: { to: end, say: { customer: "I can only help with refunds." } }
+//!   approval:
+//!     ask: { bill_leader: "Refund it? They wrote: {{ $run.input }}" }
+//!     choices: Decision
+//!     next:
+//!       approve: { to: end, say: { customer: "Your refund is on its way." } }
+//!       reject: { to: end, say: { customer: "We can't refund this order." } }
+//! ```
 //!
 //! ```no_run
-//! # async fn demo() -> Result<(), agenz::AgentError> {
-//! use agenz::Agent;
-//! let support = Agent::from_file("support.agent.yaml")
-//!     .tool("lookup_invoice", |input, _cx| async move { Ok(serde_json::json!({"id": "inv_1", "amount": 40})) })
-//!     .build()?;
-//! let result = support.run("I was charged twice").await?;
-//! println!("{:?} {:?}", result.status, result.output);
-//! # Ok(()) }
+//! use agenz::{Agent, HumanReply};
+//! use serde_json::json;
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let desk = Agent::from_file("refund-desk.agent.yaml")
+//!         // Answer for the bill leader in code; return HumanReply::Defer to pause instead.
+//!         .person("bill_leader", |_question, _cx| async { Ok(HumanReply::Answer(json!("approve"))) })
+//!         .build()?;
+//!     let result = desk.run("I was charged twice for order 1042").await?;
+//!     println!("{:?} {:?}", result.status, result.output);
+//!     Ok(())
+//! }
 //! ```
+//!
+//! # How it fits together
+//!
+//! - [`Agent::from_file`] loads and checks the file, and returns an [`AgentBuilder`] on which
+//!   the app registers what the file leaves to it: [tools](AgentBuilder::tool),
+//!   [`run:` handlers](AgentBuilder::handler), [people](AgentBuilder::person),
+//!   [channels](AgentBuilder::channel) and [custom models](AgentBuilder::llm).
+//!   [`build`](AgentBuilder::build) fails with [`RegistrationError`] when something is
+//!   missing.
+//! - [`Agent::run`] returns a [`RunResult`]. A run that waits for a person ends `paused`,
+//!   with the questions in [`RunResult::pending`]; [`Agent::resume`] continues it with the
+//!   answers, from this process or any other that shares the [checkpoint
+//!   store](Checkpoints).
+//! - [`Agent::stream`] yields the run's [`Event`]s as they happen.
+//! - [`testing`] runs `*.test.yaml` files: mocked runs that need no model.
+//!
+//! # More
+//!
+//! - [The agent file reference](https://vutran1710.github.io/agenz/docs/agent-file.html):
+//!   every field and rule
+//! - [Docs and a live demo](https://vutran1710.github.io/agenz/)
+//! - [`agenz-cli`](https://crates.io/crates/agenz-cli): `agenz validate`, `graph`, `run`,
+//!   `test` and `serve`
+//! - [Python](https://pypi.org/project/agenz/) and [Node.js](https://www.npmjs.com/package/agenz)
+//!   packages with the same API
+#![doc(
+    html_logo_url = "https://vutran1710.github.io/agenz/assets/logo/agenz-icon.png",
+    html_favicon_url = "https://vutran1710.github.io/agenz/assets/favicon.svg"
+)]
 
 mod agent;
 pub mod files;

@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- One frame of the README's demo GIF (site/demo-gif/make_gif.py). Three columns: the
+     conversation so far, the agent file's steps, and its graph; the current step is
+     highlighted in both the steps and the graph. ?f=0..3 picks the frame. -->
+<html lang="en"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { --red: #861316; --ink: #000; --slate: #5c5c5c; --panel: #f2f2f2; --grey: #8a8a8a; }
+  html, body { margin: 0; background: #fff; }
+  .frame { width: 1120px; height: 380px; display: grid; grid-template-columns: 330px 450px 340px; font-family: Overpass, sans-serif; }
+  h2 { margin: 0 0 14px; font: 800 13px Overpass, sans-serif; color: var(--slate); }
+  .col { padding: 24px 22px; box-sizing: border-box; }
+
+  .chat { display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 88%; padding: 8px 12px 7px; border-radius: 14px; font-size: 15px; line-height: 1.35; }
+  .msg small { display: block; font-size: 11.5px; font-weight: 600; color: var(--slate); margin-bottom: 2px; }
+  .in { align-self: flex-start; background: var(--panel); border-bottom-left-radius: 4px; }
+  .out { align-self: flex-end; background: var(--red); color: #fff; border-bottom-right-radius: 4px; }
+  .out small { color: #f3d6d7; }
+  .msg[hidden] { display: none; }
+
+  .steps { background: var(--panel); }
+  pre { margin: 0 -22px; font: 400 14.5px/1.62 "Overpass Mono", monospace; color: var(--ink); }
+  .ln { display: block; padding: 0 22px 0 18px; border-left: 4px solid transparent; }
+  .k { color: var(--red); font-weight: 600; }
+  .c { color: var(--slate); }
+  .ln.on { background: #fff; border-left-color: var(--red); }
+
+  svg { display: block; }
+  .node rect { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+  .node text { font: 800 15px Overpass, sans-serif; fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
+  .node.on rect { fill: var(--red); stroke: var(--red); }
+  .node.on text { fill: #fff; }
+  .edge { stroke: var(--grey); stroke-width: 2; fill: none; marker-end: url(#arrow); }
+  .label { font: 600 12px "Overpass Mono", monospace; fill: var(--slate); }
+  .end circle { fill: var(--ink); }
+  .end .ring { fill: none; stroke: none; stroke-width: 2; }
+  .end.on circle { fill: var(--red); }
+  .end.on .ring { fill: none; stroke: var(--red); }
+</style></head>
+<body>
+<div class="frame">
+  <div class="col">
+    <h2>Messages</h2>
+    <div class="chat">
+      <div class="msg in" data-f="0"><small>customer</small>I was charged twice for order 1042</div>
+      <div class="msg out" data-f="1"><small>to bill_leader</small>Refund it? They wrote: I was charged twice…</div>
+      <div class="msg in" data-f="2"><small>bill_leader</small>approve</div>
+      <div class="msg out" data-f="3"><small>to customer</small>Your refund is on its way.</div>
+    </div>
+  </div>
+  <div class="col steps">
+    <h2>refund-desk.agent.yaml</h2>
+<pre><span class="ln"><span class="k">steps:</span></span><span class="ln" data-s="topic">  <span class="k">topic:</span></span><span class="ln" data-s="topic">    type: classify</span><span class="ln" data-s="topic">    next:</span><span class="ln" data-s="topic">      refund: approval</span><span class="ln" data-s="topic">      off_topic: <span class="c">{ to: end, say: … }</span></span><span class="ln" data-s="approval">  <span class="k">approval:</span></span><span class="ln" data-s="approval">    ask: <span class="c">{ bill_leader: "Refund it?…" }</span></span><span class="ln" data-s="approval">    choices: Decision</span><span class="ln" data-s="approval">    next:</span><span class="ln" data-s="approval end">      approve: <span class="c">{ to: end, say: { customer: … } }</span></span><span class="ln" data-s="approval">      reject: <span class="c">{ to: end, say: … }</span></span></pre>
+  </div>
+  <div class="col">
+    <h2>Graph</h2>
+    <svg width="296" height="310" viewBox="0 0 296 310" aria-hidden="true">
+      <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8a8a"/></marker></defs>
+      <circle cx="110" cy="10" r="8" fill="#000"/>
+      <path class="edge" d="M110 19V48"/>
+      <path class="edge" d="M110 92V152"/>
+      <text class="label" x="118" y="126">refund</text>
+      <path class="edge" d="M110 196V258"/>
+      <text class="label" x="118" y="230">approve, reject</text>
+      <path class="edge" d="M180 70H250V274H130"/>
+      <text class="label" x="188" y="62">off_topic</text>
+      <g class="node" data-s="topic"><rect x="40" y="50" width="140" height="42" rx="21"/><text x="110" y="71">topic</text></g>
+      <g class="node" data-s="approval"><rect x="40" y="154" width="140" height="42" rx="21"/><text x="110" y="175">approval</text></g>
+      <g class="end" data-s="end"><circle class="ring" cx="110" cy="276" r="16"/><circle cx="110" cy="276" r="10"/><text x="88" y="281" class="label" text-anchor="end">end</text></g>
+    </svg>
+  </div>
+</div>
+<script>
+  // Frame f: which messages are visible, and which step is current.
+  const f = Number(new URLSearchParams(location.search).get("f") ?? 0);
+  const step = ["topic", "approval", "approval", "end"][f];
+  for (const el of document.querySelectorAll("[data-f]")) el.hidden = Number(el.dataset.f) > f;
+  for (const el of document.querySelectorAll("[data-s]")) el.classList.toggle("on", el.dataset.s.split(" ").includes(step));
+</script>
+</body></html>

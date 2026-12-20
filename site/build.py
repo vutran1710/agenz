@@ -37,10 +37,12 @@ DOCS = [
     ("protocols", "Server and protocols", "docs/design/04-protocols.md", "Use it"),
     ("architecture", "Architecture", "docs/design/01-architecture.md", "Project"),
     ("decisions", "Design decisions", "docs/design/05-decisions.md", "Project"),
+    ("contributing", "Contributing", "CONTRIBUTING.md", "Project"),
     ("releasing", "Releasing", "docs/releasing.md", "Project"),
     ("changelog", "Changelog", "CHANGELOG.md", "Project"),
 ]
 BY_SOURCE = {src: slug for slug, _, src, _ in DOCS}
+TITLES = {slug: title for slug, title, _, _ in DOCS}
 
 TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 HEADING = re.compile(r"<(h[2-4])>(.*?)</\1>", re.DOTALL)
@@ -156,8 +158,7 @@ PAGE = """<!doctype html>
   <a class="skip" href="#main">Skip to content</a>
   <header class="bar">
     <a class="wordmark" href="../" aria-label="Agenz home">
-      <svg viewBox="0 0 28 16" aria-hidden="true"><path d="M3 8h12l6-5M15 8l6 5" /><circle cx="3" cy="8" r="2.4" /><circle cx="15" cy="8" r="2.4" /></svg>
-      Agenz
+      <img src="../assets/logo/agenz-logo.svg" alt="Agenz" width="90" height="30">
     </a>
     <nav aria-label="Site">
       <a href="index.html" aria-current="page">Docs</a>
@@ -182,9 +183,16 @@ PAGE = """<!doctype html>
 """
 
 
+# The logo, badges and demo GIF at the top of a README are for GitHub and the package
+# registries; a docs page has the site's own header instead.
+REGISTRY_HEADER = re.compile(r"<!-- registry-header\b.*?<!-- /registry-header -->\n*", re.S)
+
+
 def render(md: MarkdownIt, slug: str, source: str) -> str:
-    text = fix_tables((ROOT / source).read_text(encoding="utf-8"))
+    text = fix_tables(REGISTRY_HEADER.sub("", (ROOT / source).read_text(encoding="utf-8")))
     body = md.render(text)
+    if "<h1>" not in body:
+        body = f"<h1>{html.escape(TITLES[slug])}</h1>\n{body}"
     body = wrap_tables(rewrite_links(anchor_headings(body), source))
     m = re.search(r"<h1>(.*?)</h1>", body, re.DOTALL)
     title = re.sub(r"<[^>]+>", "", m.group(1)) if m else slug

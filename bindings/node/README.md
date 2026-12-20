@@ -1,8 +1,30 @@
-# agenz
+<!-- registry-header: GitHub, PyPI and npm show this block; the docs site drops it -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://vutran1710.github.io/agenz/assets/logo/agenz-logo-white.png">
+  <img alt="Agenz" src="https://vutran1710.github.io/agenz/assets/logo/agenz-logo.png" width="220">
+</picture>
 
-Run Agenz agents in-process from Node.js. The core runtime is the Rust facade crate
-`agenz`, compiled into a native addon with [napi-rs](https://napi.rs) v3. A small
-TypeScript layer on top gives you the API from the spec ("Runtime API, bindings and events").
+[![npm](https://img.shields.io/npm/v/agenz.svg)](https://www.npmjs.com/package/agenz)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/vutran1710/agenz/blob/main/LICENSE)
+
+![A refund-desk run: the customer's message, the agent's replies, and the step it is on lit up in the agent's graph](https://vutran1710.github.io/agenz/assets/demo.gif)
+<!-- /registry-header -->
+
+# Agenz for Node.js
+
+Agenz is for building **customer-facing agents**: the support chat, the refund desk, the
+booking assistant. Each agent is a YAML file you can read end to end: every step, branch
+and hand-off to a person is in it, and the model decides only where the file lets it. This
+package runs those files inside your Node.js app, with TypeScript types: load an agent,
+register your tools and the people it may ask, then run, stream, resume and cancel runs
+in-process. The engine is the Rust crate [`agenz`](https://crates.io/crates/agenz), compiled
+into a native addon.
+
+Docs and a live demo: <https://vutran1710.github.io/agenz/>. Every field of the agent file:
+[the agent file reference](https://vutran1710.github.io/agenz/docs/agent-file.html).
+Changes: [CHANGELOG](https://github.com/vutran1710/agenz/blob/main/CHANGELOG.md).
+
+## Install
 
 ```sh
 npm install agenz
@@ -11,6 +33,8 @@ npm install agenz
 Prebuilt addons ship for macOS (arm64, x64) and Linux glibc (x64, arm64); npm installs
 only the one for your platform (`agenz-<platform>`). Windows is not supported: npm refuses
 to install the package there.
+
+## Quick start
 
 ```ts
 import { agent, Defer } from "agenz";
@@ -60,96 +84,7 @@ Callbacks may be sync or async, and get the call context last: `runId`, `step`, 
 complete public types: `RunResult`, `AskRequest`, the `RunEvent` union,
 `ChatRequest`/`ChatResponse`, the callback signatures and the error classes.
 
-## Building from source
-
-Requirements:
-
-- Rust toolchain, 1.85 or newer (the workspace `rust-version`)
-- Node.js 18 or newer (developed and tested on Node 22)
-- npm
-
-From `bindings/node/`:
-
-```sh
-npm install                 # @napi-rs/cli, typescript, vitest, @types/node
-npm run build               # release addon + TypeScript wrapper
-```
-
-The build runs in two steps, and you can run each one on its own:
-
-| Script | Does |
-| --- | --- |
-| `npm run build:native` | `napi build --platform --release` writes `native/agenz.<platform>.node`, the `native/index.js` loader and `native/native.d.ts` |
-| `npm run build:native:debug` | the same, as a debug build (faster to compile) |
-| `npm run build:ts` | `tsc` compiles `src-ts/` to `dist/` |
-| `npm run typecheck` | type-checks the wrapper and the tests |
-
-Everything in `native/` and `dist/` is generated, so it is git-ignored.
-
-## Test
-
-```sh
-npm test                    # vitest: conformance suite + host-callback tests
-cargo test -p agenz-node  # Rust unit tests (rstest tables)
-cargo clippy -p agenz-node --all-targets -- -D warnings
-```
-
-`npm test` runs against the built package (`index.js` → `dist/` → `native/`), so build it
-first. The test files are:
-
-- `test/conformance.test.ts`: one test per `conformance/tests/*.test.yaml` and one per
-  invalid fixture (`conformance/invalid/*.agent.yaml`, or `<name>/agent.yaml`), each
-  titled by its name and run through the native `runTests` (the facade's `testing`
-  module). Fixtures with a `# skip:` header are reported as skipped.
-- `test/callbacks.test.ts`: tools (sync, async, failing, with options), `run:` handlers
-  (their `with:` input, the frozen state view, any result), person handlers (each answer
-  shape, answered by the `user` handler and through `resume`, plus `Defer`), tool
-  confirmations, parallel branches, and custom gateways (requests, replies, the model's
-  tool calls, retries).
-- `test/people.test.ts`: who answers a question. `people` lists everyone the agent may
-  ask, in file order, and `requirements.people` those declared `{}`. Questions to `user`,
-  a `pause` person and a `{}` person are answered by their own handler and nobody else's;
-  without one, the first two pause and the last fails the check (`missingPeople`);
-  misspelt names fail it too (`unknownPeople`). An `http` person is asked through a local
-  `node:http` server: answered at once, retried after a 503, paused on a 2xx without an
-  answer, skipped when a handler answers, failed on a 400. A `slack` person fails the
-  check (`missingChannels`) unless an `oncall` handler answers for them.
-- `test/channels.test.ts`: channel plugins, through each registration form (plugin
-  object, `channel(kind, ask)`, the `channels` option): answering, deferring and
-  failing, what `ask` receives (person with resolved config, request, ctx), `resume`
-  after a deferral, a person handler winning over the plugin, `check` (once per person,
-  rejections as Config errors, a returned Promise refused), `missingChannels`,
-  replacing a plugin and the built-in `http`, and invalid registrations.
-- `test/runs.test.ts`: every way of cancelling a run or a resume, step timeouts aborting
-  `ctx.signal`, `cancel`/`wait` on runs in flight on each store, stream event order,
-  `streamResume`, and checkpoints read through `get`/`wait`.
-- `test/errors.test.ts`: each error kind mapped to its JS class and `code` (including
-  inputs that are not text and contexts that are not objects), `allowUpgrade` through
-  `resume` and `streamResume`, registration (D-20), invalid registrations, and `env`.
-
-Shared cases are written as `test.each`/`describe.each` tables with `$name` titles.
-
-## Layout
-
-```
-Cargo.toml, build.rs      the agenz-node cdylib (depends only on the `agenz` facade)
-src/lib.rs                napi exports: completeCall, agentSwarm
-src/agent.rs              NativeAgent, CancelToken, options parsing, sealing (D-20)
-src/bridge.rs             JsHost: implements agenz::ports::Host by calling into JS
-src/channel.rs            NodeChannel: implements agenz::HumanChannel for JS plugins
-src/stream.rs             NativeRunStream (events + final result)
-src/errors.rs             AgentError/EngineError -> coded JSON error messages
-src/testing.rs            runTests (agenz::testing::{discover, run_all})
-src-ts/native.ts          layer 1: loads native/index.js, typed native surface
-src-ts/errors.ts          layer 2: AgentError / LoadError / RegistrationError
-src-ts/convert.ts         layer 2: wire (snake_case) -> public (camelCase) shapes
-src-ts/host.ts            layer 3: Defer, callback table, dispatcher, ctx and StateView
-src-ts/agent.ts           layer 4: agent(), Agent, the event stream
-src-ts/index.ts           public entry point
-index.js, index.d.ts      package entry point and public types
-```
-
-## How it works
+## Details
 
 **Threading.** The core runs on the multi-threaded Tokio runtime that napi-rs owns
 (`tokio_rt` feature). JavaScript callbacks always run on the Node main thread. When the
@@ -267,3 +202,11 @@ have, most likely a typo.
 - Tool signatures from a function's parameters: JS functions do not expose typed
   parameters, so a tool's description and input schema come from the agent file, or from
   `tool(name, fn, { description, inputSchema })`.
+
+## Contributing
+
+Building the addon and running its tests: [DEVELOPMENT.md](https://github.com/vutran1710/agenz/blob/main/bindings/node/DEVELOPMENT.md).
+
+## License
+
+Apache-2.0.

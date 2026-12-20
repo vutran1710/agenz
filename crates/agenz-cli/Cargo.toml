@@ -1,14 +1,15 @@
 [package]
 name = "agenz-cli"
-description = "The agenz command: validate, run, graph, test, resume, schema, codegen, serve"
+description = "The agenz command for customer-facing agents written as YAML: validate, graph, run, test and serve them"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://vutran1710.github.io/agenz/docs/"
 readme.workspace = true
-keywords = ["agents", "llm", "yaml", "workflow", "runtime"]
+keywords = ["agents", "llm", "yaml", "chatbot", "cli"]
 categories = ["development-tools", "command-line-utilities"]
 
 [[bin]]

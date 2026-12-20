@@ -1,17 +1,40 @@
-# agenz (Python binding)
+<!-- registry-header: GitHub, PyPI and npm show this block; the docs site drops it -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://vutran1710.github.io/agenz/assets/logo/agenz-logo-white.png">
+  <img alt="Agenz" src="https://vutran1710.github.io/agenz/assets/logo/agenz-logo.png" width="220">
+</picture>
 
-The Python binding of Agenz: load an agent written as YAML, register the app's callbacks,
-and run, stream, resume, cancel and collect runs in-process. The engine is the Rust
-facade crate `agenz`, exposed through PyO3 as `agenz._native` and wrapped by the
-pure-Python package `agenz` (`python/agenz`).
+[![PyPI](https://img.shields.io/pypi/v/agenz.svg)](https://pypi.org/project/agenz/)
+[![Python](https://img.shields.io/pypi/pyversions/agenz.svg)](https://pypi.org/project/agenz/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/vutran1710/agenz/blob/main/LICENSE)
+
+![A refund-desk run: the customer's message, the agent's replies, and the step it is on lit up in the agent's graph](https://vutran1710.github.io/agenz/assets/demo.gif)
+<!-- /registry-header -->
+
+# Agenz for Python
+
+Agenz is for building **customer-facing agents**: the support chat, the refund desk, the
+booking assistant. Each agent is a YAML file you can read end to end: every step, branch
+and hand-off to a person is in it, and the model decides only where the file lets it. This
+package runs those files inside your Python app: load an agent, register your tools and the
+people it may ask, then run, stream, resume and cancel runs in-process. The engine is the
+Rust crate [`agenz`](https://crates.io/crates/agenz).
+
+Docs and a live demo: <https://vutran1710.github.io/agenz/>. Every field of the agent file:
+[the agent file reference](https://vutran1710.github.io/agenz/docs/agent-file.html).
+Changes: [CHANGELOG](https://github.com/vutran1710/agenz/blob/main/CHANGELOG.md).
+
+## Install
 
 ```sh
 pip install agenz
 ```
 
-One `abi3` wheel per platform covers CPython 3.10 and newer: macOS (arm64, x86_64),
-Linux manylinux 2.28 (x86_64, aarch64) and Windows (x64). Elsewhere pip builds from the
-source distribution, which needs a Rust toolchain.
+One `abi3` wheel per platform covers CPython 3.10 and newer on macOS (arm64, x86_64) and
+Linux manylinux 2.28 (x86_64, aarch64). Elsewhere pip builds from the source distribution,
+which needs a Rust toolchain.
+
+## Quick start
 
 ```python
 from agenz import agent, Defer
@@ -225,42 +248,10 @@ sync or async.
 - `run_tests` and the sync twins block the calling thread (the GIL is released).
 - Do not `fork()` after the runtime has started.
 
-## Build and test
+## Contributing
 
-Requires Rust (workspace toolchain), Python ≥ 3.10 and `uv`.
+Building the binding and running its tests: [DEVELOPMENT.md](https://github.com/vutran1710/agenz/blob/main/bindings/python/DEVELOPMENT.md).
 
-```bash
-cd bindings/python
-uv venv .venv && source .venv/bin/activate
-uv pip install maturin pytest pytest-asyncio
-maturin develop                      # builds agenz._native into the venv (editable)
-pytest                               # tests/ (asyncio_mode=auto, see pyproject.toml)
+## License
 
-# Rust side (from the repository root)
-cargo clippy -p agenz-py --all-targets
-PYO3_PYTHON=$PWD/bindings/python/.venv/bin/python cargo test -p agenz-py
-```
-
-`maturin build --release` produces an abi3 wheel (CPython ≥ 3.10).
-
-Tests:
-
-- `tests/test_conformance.py`: the shared `conformance/` suite through the native runner,
-  one pytest case per `*.test.yaml` file and one per `conformance/invalid` fixture (ids
-  are file stems, or the folder's name for a fixture with prompt files).
-- `tests/test_context.py`: `ctx=` and `current_call()` over callback kind x sync/async,
-  parallel branches, `cancelled` polling, gateway attempts, `ctx` vs the signature check.
-- `tests/test_callbacks.py`, `test_answers.py`: real Python tools, `run:` handlers,
-  person handlers and custom gateways, each behaviour run with sync and async callbacks;
-  answer shapes, confirmations, inline asks and invalid answers, answered immediately
-  and through `resume`.
-- `tests/test_people.py`: who answers an ask (a person handler, a person's `http`
-  channel served by a local HTTP server, or nobody: the run pauses), names the agent does
-  not declare, people declared `{}`, and channel kinds with no plugin.
-- `tests/test_channels.py`: channel plugins in Python over every way to register one:
-  answering, deferring, raising, `ctx`, `check`, precedence, replacing `http`.
-- `tests/test_registration.py`, `test_errors.py`: loading, the registration check, what a
-  tool function tells the model (docstring, type hints -> JSON Schema), and one case per
-  error kind.
-- `tests/test_lifecycle.py`: cancellation, streaming, sync twins, sqlite and host
-  checkpoint stores, `get`/`wait`.
+Apache-2.0.

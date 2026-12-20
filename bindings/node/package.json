@@ -1,7 +1,7 @@
 {
   "name": "agenz",
   "version": "0.6.0",
-  "description": "Agenz for Node.js: run YAML agents in-process (native addon, napi-rs)",
+  "description": "Customer-facing agents written as YAML, run inside your Node.js app",
   "license": "Apache-2.0",
   "homepage": "https://vutran1710.github.io/agenz/",
   "repository": {
@@ -16,9 +16,9 @@
     "agents",
     "llm",
     "yaml",
-    "workflow",
+    "chatbot",
+    "customer-support",
     "ai",
-    "napi-rs",
     "native"
   ],
   "main": "index.js",
