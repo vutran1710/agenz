@@ -15,6 +15,10 @@ the Python package, the npm packages and the Rust crates share one version.
   case's `say:`, `split:` and `meta:`. Read anywhere else, it is a load error that says
   where it can be read.
 - **`output` is now a reserved name.** A step or field named `output` must be renamed.
+- **The Rust crates are on crates.io.** `cargo add agenz` for the library and
+  `cargo install agenz-cli` for the `agenz` command, instead of installing from git.
+  For Rust users of `agenz-model`: `Target::Parallel` has a new `with` field, and
+  `Target` no longer implements `Eq`.
 
 ## 0.5.1
 

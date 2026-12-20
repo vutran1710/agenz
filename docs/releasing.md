@@ -1,7 +1,7 @@
 # Releasing
 
-One version number covers everything that is published: the Rust workspace, the Python
-package `agenz` on PyPI and the Node package `agenz` on npm.
+One version number covers everything that is published: the Rust crates on crates.io,
+the Python package `agenz` on PyPI and the Node package `agenz` on npm.
 `scripts/set_version.py` sets it everywhere and checks it.
 
 | Package | Registry | Contents |
@@ -10,18 +10,21 @@ package `agenz` on PyPI and the Node package `agenz` on npm.
 | `agenz` | npm | The TypeScript API and the loader |
 | `agenz-<platform>` | npm | One prebuilt addon each: `darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu` (glibc 2.28+, as for Node.js itself); no Windows build. npm installs only the one that matches |
 
-The Rust crates and the `agenz` CLI are not published to crates.io yet; install them
-from git (`cargo install agenz-cli --git https://github.com/vutran1710/agenz`).
+| `agenz` | crates.io | The Rust library, with the crates it builds on (`agenz-model`, `agenz-expr`, `agenz-ports`, `agenz-engine`, `agenz-gateways`, `agenz-loader`, `agenz-stores`, `agenz-tools`, `agenz-server`) |
+| `agenz-cli` | crates.io | The `agenz` command: `cargo install agenz-cli` |
 
-Three workflows do the work:
+`agenz-testkit` and the two binding crates are never published.
+
+Four workflows do the work:
 
 | Workflow | Runs on | Does |
 |---|---|---|
 | `release-pypi.yml` | a published GitHub release, or by hand | Builds and tests every wheel and the sdist, checks them with `twine`, uploads them |
 | `release-npm.yml` | a published GitHub release, or by hand | Builds and tests every addon, assembles and packs the packages, installs the tarballs into an empty project to test them, publishes them |
+| `release-crates.yml` | a published GitHub release, or by hand | Packages every crate and builds each from its package, then publishes them in dependency order |
 | `pages.yml` | pushes to `main` that touch the site or docs, or by hand | Builds the website from `site/` and the repository's markdown, and deploys it to GitHub Pages |
 
-Run by hand, the two release workflows have a `publish` checkbox that is off by default: they
+Run by hand, the three release workflows have a `publish` checkbox that is off by default: they
 build and test everything and upload nothing.
 
 ## One-time setup
@@ -59,6 +62,16 @@ Use one of these:
   trusted publishing.
 
 Optional: create an environment named `pypi` with required reviewers.
+
+### crates.io
+
+1. On crates.io, sign in with GitHub, then open Account Settings, then API Tokens, and
+   create a token with the scopes `publish-new` and `publish-update`.
+2. Add it as the repository secret `CARGO_REGISTRY_TOKEN`:
+   `gh secret set CARGO_REGISTRY_TOKEN --repo vutran1710/agenz`.
+3. Optional: create an environment named `crates-io` with required reviewers.
+
+Once the crates exist you can switch to crates.io trusted publishing instead of a token.
 
 ### GitHub Pages
 
@@ -112,12 +125,12 @@ a prompt, and change a prompt only with its pinned hash in `crates/agenz-model/t
    gh release create v0.2.0 --title v0.2.0 --generate-notes
    ```
 
-   Publishing it starts `release-pypi` and `release-npm`. Each first checks that the tag
+   Publishing it starts `release-pypi`, `release-npm` and `release-crates`. Each first checks that the tag
    matches every version in the repository, and stops if one differs.
 
 A version with a prerelease part, such as `0.2.0-rc.1`, is published to npm under the
 `next` dist-tag instead of `latest`, and to PyPI as `0.2.0rc1`, which pip installs only
 when asked for prereleases.
 
-Both workflows skip any package version that is already published, so a release that
+All three workflows skip any package version that is already published, so a release that
 failed halfway can be run again from the Actions tab.

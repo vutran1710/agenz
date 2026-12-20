@@ -40,13 +40,13 @@ Docs and a live demo: <https://vutran1710.github.io/agenz/>
 ```bash
 pip install agenz       # Python 3.10+
 npm install agenz       # Node.js 18+
-cargo add agenz --git https://github.com/vutran1710/agenz
+cargo add agenz
 ```
 
 ## Command line
 
 ```bash
-cargo install agenz-cli --git https://github.com/vutran1710/agenz
+cargo install agenz-cli
 agenz init hello                    # a starter agent
 agenz validate hello.agent.yaml     # check it
 agenz graph hello.agent.yaml        # Mermaid flowchart

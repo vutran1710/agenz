@@ -1,0 +1,95 @@
+# Publishes the Rust crates to crates.io: the library `agenz`, the CLI `agenz-cli` (the
+# `agenz` command) and the crates they build on, in dependency order.
+#
+# Runs when a GitHub release is published (tag vX.Y.Z, matching every version: see
+# scripts/set_version.py), or by hand from the Actions tab. By hand, `publish` is off by
+# default: every crate is packaged and built from its package, and nothing is uploaded.
+#
+# Setup (once): a repository secret CARGO_REGISTRY_TOKEN, a crates.io API token with the
+# publish-new and publish-update scopes. See docs/releasing.md.
+
+# Third-party actions are pinned to commit SHAs (the version is in the comment): this
+# workflow uploads what users install.
+
+name: release-crates
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to crates.io (off = package and build only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-crates-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Dependency order: each crate's agenz dependencies come before it.
+  CRATES: >-
+    agenz-model agenz-expr agenz-ports agenz-engine agenz-gateways agenz-loader
+    agenz-stores agenz-tools agenz agenz-server agenz-cli
+
+jobs:
+  version:
+    name: Versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The release tag matches every version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: python3 scripts/set_version.py --check "$TAG"
+      - run: python3 scripts/set_version.py --show
+
+  package:
+    name: Package and build every crate
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # Packages each crate and builds it from its package, against the others' packages.
+      - run: cargo publish --dry-run --workspace --exclude agenz-testkit --exclude agenz-py --exclude agenz-node
+
+  publish:
+    name: Publish to crates.io
+    needs: package
+    if: github.event_name == 'release' || inputs.publish
+    runs-on: ubuntu-latest
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/agenz
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Publish, skipping versions already on crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::The repository secret CARGO_REGISTRY_TOKEN is not set (see docs/releasing.md)"
+            exit 1
+          fi
+          version=$(python3 scripts/set_version.py --show | awk 'NR==1 {print $1}')
+          for crate in $CRATES; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -A "agenz-release (github.com/vutran1710/agenz)" \
+              "https://crates.io/api/v1/crates/$crate/$version")
+            if [ "$code" = "200" ]; then
+              echo "$crate $version is already published"
+              continue
+            fi
+            # cargo waits until the crate is in the index before the next one needs it.
+            cargo publish -p "$crate"
+          done
