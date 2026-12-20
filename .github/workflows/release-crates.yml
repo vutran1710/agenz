@@ -68,6 +68,8 @@ jobs:
     needs: package
     if: github.event_name == 'release' || inputs.publish
     runs-on: ubuntu-latest
+    # A first release of new crates waits out crates.io's rate limit (below).
+    timeout-minutes: 240
     environment:
       name: crates-io
       url: https://crates.io/crates/agenz
@@ -91,5 +93,22 @@ jobs:
               continue
             fi
             # cargo waits until the crate is in the index before the next one needs it.
-            cargo publish -p "$crate"
+            # crates.io limits how fast new crates may be published (429): wait until the
+            # time it gives, then try again.
+            for attempt in $(seq 1 12); do
+              if out=$(cargo publish -p "$crate" 2>&1 | tee /dev/stderr); then
+                break
+              fi
+              if ! grep -q "429 Too Many Requests" <<<"$out" || [ "$attempt" = 12 ]; then
+                exit 1
+              fi
+              after=$(grep -o 'try again after [^.]*GMT' <<<"$out" | sed 's/try again after //' || true)
+              wait=600
+              if [ -n "$after" ]; then
+                wait=$(( $(date -d "$after" +%s) - $(date +%s) + 15 ))
+                [ "$wait" -gt 15 ] || wait=15
+              fi
+              echo "crates.io rate limit: waiting ${wait}s before publishing $crate again"
+              sleep "$wait"
+            done
           done
