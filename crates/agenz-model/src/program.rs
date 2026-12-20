@@ -572,6 +572,22 @@ pub enum ValueExpr {
 }
 
 impl ValueExpr {
+    /// The value as written: an expression's or template's text, a literal as JSON.
+    pub fn src(&self) -> String {
+        match self {
+            ValueExpr::Literal { value } => value.to_string(),
+            ValueExpr::Expr(e) => e.src.clone(),
+            ValueExpr::Template(t) => t.src.clone(),
+            ValueExpr::Object { fields } => {
+                let f: Vec<String> = fields.iter().map(|(k, v)| format!("{k}: {}", v.src())).collect();
+                format!("{{ {} }}", f.join(", "))
+            }
+            ValueExpr::Array { items } => {
+                format!("[{}]", items.iter().map(ValueExpr::src).collect::<Vec<_>>().join(", "))
+            }
+        }
+    }
+
     /// Every expression in this value, depth first.
     pub fn exprs(&self) -> Vec<&ExprRef> {
         let mut out = vec![];

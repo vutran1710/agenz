@@ -19,6 +19,11 @@ pub fn step(p: &Program, s: &Step) -> String {
     }
     setting(&mut out, "max_runs", s.max_runs.unwrap_or(p.limits.max_runs), s.max_runs.is_none());
     setting(&mut out, "on_max", s.on_max_step().map_or("end", |t| t.as_str()), s.on_max.is_none());
+    if let Next::To { target: Target::Parallel { branches, with, .. } } = &s.next {
+        for (b, w) in branches.iter().zip(with) {
+            let _ = writeln!(out, "  split → {b}: {}", w.value.src());
+        }
+    }
     hooks(s, &mut out);
     out
 }
@@ -62,16 +67,7 @@ fn target(t: &Target) -> String {
 
 /// A value as written: an expression's or template's text, a literal as JSON.
 fn src(v: &ValueExpr) -> String {
-    match v {
-        ValueExpr::Literal { value } => value.to_string(),
-        ValueExpr::Expr(e) => e.src.clone(),
-        ValueExpr::Template(t) => t.src.clone(),
-        ValueExpr::Object { fields } => {
-            let f: Vec<String> = fields.iter().map(|(k, v)| format!("{k}: {}", src(v))).collect();
-            format!("{{ {} }}", f.join(", "))
-        }
-        ValueExpr::Array { items } => format!("[{}]", items.iter().map(src).collect::<Vec<_>>().join(", ")),
-    }
+    v.src()
 }
 
 fn setting(out: &mut String, key: &str, value: impl std::fmt::Display, default: bool) {

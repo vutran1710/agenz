@@ -2000,7 +2000,11 @@ impl<'a, 's> Pass2<'a, 's> {
         let n = s.node;
         let path = join(&s.path, "split");
         if n.get("next").is_some() || routes {
-            let why = if routes { "`match:` needs `next:` cases" } else { "`split:` and `next:` both say where the step goes" };
+            let why = if routes {
+                "`match:` needs `next:` cases"
+            } else {
+                "`split:` and `next:` both say where the step goes"
+            };
             self.d.at(DiagCode::Parse, &path, sp, format!("{why}; a step with `split:` goes to its split steps only"));
             return None;
         }
@@ -2042,9 +2046,7 @@ impl<'a, 's> Pass2<'a, 's> {
             }
         }
         self.in_match = was;
-        ok.then_some(Next::To {
-            target: Target::Parallel { branches, join: StepId::new(""), may_write: vec![], with },
-        })
+        ok.then_some(Next::To { target: Target::Parallel { branches, join: StepId::new(""), may_write: vec![], with } })
     }
 
     /// The `$` roots a compiled value reads.

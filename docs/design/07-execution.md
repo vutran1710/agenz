@@ -68,6 +68,14 @@ for work done inside the current step.
    the join: status `Delivered`, nothing more runs on it. The join runs once, on the
    forking thread.
 
+`split: { step: value }` is a fork too (`Target::Parallel` with `with`, one
+`SplitInput` per branch). When the step follows it, each value is evaluated on the state
+after the step's save, with `$output` bound to the result; a null value drops its branch
+(and its `may_write`) before the fork, so the join never waits for it. Each branch
+thread starts with its value as `input` and that value's `_meta` as `input_meta` (the
+one root it reads, or the least sure of several). With every value null, no branch
+starts and the forking thread goes straight to the join.
+
 A branch may fork once more (one level; deeper is `NestingTooDeep`); the inner group's
 join must come before the outer join (else `UnjoinedBranches`).
 

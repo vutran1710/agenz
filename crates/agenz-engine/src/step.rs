@@ -578,8 +578,12 @@ impl StepRun {
             let view = self.view_with(result.as_ref());
             let metas = self.metas_after();
             let value = result.clone().unwrap_or(Value::Null);
-            let scope =
-                ThreadScope { state: &view, metas: &metas, output: Some((&value, self.own_meta())), ..self.scope(&locals) };
+            let scope = ThreadScope {
+                state: &view,
+                metas: &metas,
+                output: Some((&value, self.own_meta())),
+                ..self.scope(&locals)
+            };
             if let Ok(i) = crate::flow::next_case(&self.sh.inner.compiled, &step, &value, &scope) {
                 case = Some(i);
                 if hook_error.is_none()
@@ -598,8 +602,11 @@ impl StepRun {
         let agenz_model::Next::Cases { cases } = &self.step.next else { return None };
         let locals = IndexMap::new();
         let i = {
-            let scope =
-                ThreadScope { state: &self.job.view, output: Some((&Value::Null, Meta::empty())), ..self.scope(&locals) };
+            let scope = ThreadScope {
+                state: &self.job.view,
+                output: Some((&Value::Null, Meta::empty())),
+                ..self.scope(&locals)
+            };
             crate::flow::next_case(&self.sh.inner.compiled, &self.step, &Value::Null, &scope).ok()?
         };
         if !cases[i].say.is_empty() {

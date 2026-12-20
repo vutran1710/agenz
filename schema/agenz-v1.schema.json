@@ -145,7 +145,7 @@
       "maxLength": 24
     },
     "name": {
-      "description": "A step, field or person name: snake_case, at most 3 words and 24 characters, not a reserved name (input, context, run, env, result, end).",
+      "description": "A step, field or person name: snake_case, at most 3 words and 24 characters, not a reserved name (input, output, context, run, env, result, end).",
       "allOf": [
         {
           "$ref": "#/$defs/shortName"
@@ -154,6 +154,7 @@
           "not": {
             "enum": [
               "input",
+              "output",
               "context",
               "run",
               "env",
@@ -480,6 +481,13 @@
             "next": {
               "$ref": "#/$defs/next"
             },
+            "split": {
+              "description": "Start these steps in parallel, each receiving its own value as `$input`: `{ billing: $output.billing }`. A null value skips that branch. In place of `next:`.",
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "$ref": "#/$defs/name" },
+              "additionalProperties": true
+            },
             "match": {
               "description": "The value the `next:` cases are matched against, or a list of values (cases `\"a, b\"`).",
               "oneOf": [
@@ -616,6 +624,7 @@
                     "on_max_tool_rounds",
                     "returns",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -643,6 +652,7 @@
                     "tool",
                     "with",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -670,6 +680,7 @@
                     "run",
                     "with",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -708,6 +719,7 @@
                     "default",
                     "need",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -770,6 +782,7 @@
                     "model",
                     "min_confidence",
                     "next",
+                    "split",
                     "save",
                     "wait",
                     "check",
@@ -805,6 +818,7 @@
                     "returns",
                     "language",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -838,6 +852,7 @@
                     "from",
                     "model",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -872,6 +887,7 @@
                     "using",
                     "model",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -906,6 +922,7 @@
                     "model",
                     "length",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",
@@ -973,6 +990,7 @@
                     "on_max_tool_rounds",
                     "returns",
                     "next",
+                    "split",
                     "match",
                     "save",
                     "wait",

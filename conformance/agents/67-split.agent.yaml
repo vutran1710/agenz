@@ -3,7 +3,9 @@
 name: split-asks
 model: anthropic/claude-haiku-5-5
 types:
-  Requests: { billing: text?, shipping: text? }
+  Requests:
+    billing: text?
+    shipping: text?
 steps:
   sort_asks:
     prompt: "Split the customer's message into its separate requests: {{ $input }}"

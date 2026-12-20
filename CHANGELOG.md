@@ -3,6 +3,19 @@
 All notable changes to Agenz. Versions follow [Semantic Versioning](https://semver.org);
 the Python package, the npm packages and the Rust crates share one version.
 
+## 0.6.0
+
+- **`split:` starts several steps at once, each with its own message.** Where
+  `next: [a, b]` gives every branch the same value, `split: { billing: $output.billing,
+  shipping: $output.shipping }` gives each branch its own `$input`, so one customer
+  message holding several requests runs as one branch per request. A null value skips
+  its branch; the branches meet at a join as before. `agenz graph` labels each branch
+  with its value and `agenz explain` lists them.
+- **`$output` is a step's own result** once its action is done: in `say:`, `match:`, a
+  case's `say:`, `split:` and `meta:`. Read anywhere else, it is a load error that says
+  where it can be read.
+- **`output` is now a reserved name.** A step or field named `output` must be renamed.
+
 ## 0.5.1
 
 - **A way out at a prompt step's tool-round limit: `on_max_tool_rounds`.** A model

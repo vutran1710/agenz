@@ -150,6 +150,17 @@ fn graph_draws_on_max(#[case] agent: &str, #[case] line: &str, #[case] drawn: bo
     assert_eq!(g.lines().any(|l| l.contains(line)), drawn, "`{line}` in:\n{g}");
 }
 
+/// A `split:` draws one parallel edge per branch, labelled with what the branch gets.
+#[rstest]
+#[case::billing("s_sort_asks ==>|\"split: $output.billing\"| s_billing")]
+#[case::shipping("s_sort_asks ==>|\"split: $output.shipping\"| s_shipping")]
+#[case::join("s_sort_asks -. \"joins at\" .-> s_reply")]
+fn graph_draws_split(#[case] line: &str) {
+    let o = bin().arg("graph").arg(conf("agents/67-")).output().unwrap();
+    let g = text(&o).0;
+    assert!(g.lines().any(|l| l.contains(line)), "`{line}` not in:\n{g}");
+}
+
 /// The generated module has the agent's types, the final result and typed registration
 /// for the tools the app provides.
 #[rstest]
@@ -466,6 +477,17 @@ fn explain_tool_rounds(#[case] agent: &str, #[case] has: &[&str]) {
     for h in has {
         assert!(out.contains(h), "missing `{h}` in:\n{out}");
     }
+}
+
+/// A `split:` step lists what each branch gets.
+#[rstest]
+#[case::billing("split → billing: $output.billing")]
+#[case::shipping("split → shipping: $output.shipping")]
+fn explain_split(#[case] line: &str) {
+    let o = bin().arg("explain").arg(conf("agents/67-")).arg("sort_asks").output().unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{out}{err}");
+    assert!(out.contains(line), "missing `{line}` in:\n{out}");
 }
 
 /// Ready-made results get types in generated code: guard's verdict and kind, and a

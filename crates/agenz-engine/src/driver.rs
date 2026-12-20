@@ -967,6 +967,7 @@ impl Driver {
 
     /// `next: [a, b]`: one branch thread per target, each with a snapshot of the
     /// forking thread's view; the forking thread moves to the join.
+    #[allow(clippy::too_many_arguments)]
     fn fork(
         &mut self,
         id: u32,

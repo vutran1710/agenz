@@ -590,3 +590,14 @@ fails as before. It is an edge like `on_max` everywhere: graph checks, `NoExit`,
 with fewer tools (not an edge, so not in the graph) and an implicit last round chosen by
 the engine (it cannot tell which of the agent's tools finish a turn). The owner decided
 (2026-12-20: "have an explicit exit for it, configure per step"; the edge to a step).
+
+**D-77. `split:` gives each parallel branch its own value; `$output` (0.6.0).** One
+customer message often holds several requests, and each should run on its own part.
+`next: [a, b]` gives every branch the same value, so a step may now write
+`split: { step: value }` in place of `next:`. The author decides the branches in the
+file, not the model at run time, because a typed result makes each branch's value
+checkable at load. A null value skips its branch. `$output` names the step's own result
+once its action is done (in `say:`, `match:`, a case's `say:`, `split:` and `meta:`), so
+a split need not repeat the step's name; it pairs with `$input`, and `output` is now a
+reserved name. Not done: one branch per item of a list (the number of branches known
+only at run time), and a value on a single edge or case (D-74 dropped those).

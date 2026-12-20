@@ -190,7 +190,7 @@ Steps form a pipeline: each step receives one value, `$input`, and passes one va
 - Every other step passes on its result.
 - A step skipped by `on_error: skip` passes on what it received; an `on_error:` target receives what the failing step received.
 - An `on_max_tool_rounds:` target receives the prompt step's work so far: `{ input, calls: [{ tool, with, result }] }` (Prompt steps).
-- Each branch of `next: [a, b]` receives what the fork passed on. A join receives nothing, and so do the steps after it that pass their input on. Reading `$input` in any of them is a load error (`JoinInput`): read the branches by name.
+- Each branch of `next: [a, b]` receives what the fork passed on; each branch of `split:` receives its own value. A join receives nothing, and so do the steps after it that pass their input on. Reading `$input` in any of them is a load error (`JoinInput`): read the branches by name.
 - Defaults read it: a ready-made step works on `$input` unless `from:` says otherwise, and a `tool` step without `with:` sends `$input` when the tool's input has a required field (otherwise `{}`).
 - `$input` is typed where it can be: after `extract` it is the record, so `$input.order_id` is checked at load. Where incoming types differ, it is untyped.
 ### Metadata and confidence
@@ -208,6 +208,7 @@ gather:                                    # after parallel branches
 ### Fields any step may have
 | Field | Default | Purpose |
 | `next` | the next step written | Where to go; see Flow |
+| `split` | none | In place of `next:`: start steps in parallel, each with its own value; see Splitting a message |
 | `match` | the step's result | The value `next:` cases match |
 | `save` | the step name | The field that gets the result |
 | `wait` | `all` | For parallel results: `all`, `first`, or step names |
@@ -298,7 +299,7 @@ After a step the run follows its `next:`; without one it goes to the next step w
 
 | `next:` | Means |
 | `reply` | Go to that step |
-| `[a, b]` | Run `a` and `b` in parallel |
+| `[a, b]` | Run `a` and `b` in parallel, each receiving what this step passes on |
 | `end` | End the run with this step's result |
 | a map of cases | Match a value and go where its case says |
 
@@ -342,6 +343,33 @@ reply:
   wait: first                   # whichever answer is ready first
   return: { answer: first_of($fast_answer, $smart_answer) }
 ```
+### Splitting a message
+`split:` starts several steps in parallel, each with its own value as `$input`: one customer message holding several requests becomes one branch per request.
+```yaml
+types:
+  Requests:
+    billing: text?
+    shipping: text?
+steps:
+  sort_asks:
+    prompt: "Split the customer's message into its separate requests: {{ $input }}"
+    returns: Requests
+    split:
+      billing: $output.billing
+      shipping: $output.shipping
+  billing:
+    prompt: "Answer this billing question: {{ $input }}"
+    next: reply
+  shipping:
+    prompt: "Answer this shipping question: {{ $input }}"
+    next: reply
+  reply:
+    prompt: "Write one reply from: {{ $billing }} / {{ $shipping }}"
+```
+- `split:` maps each step to the value it receives, read once the step's action is done (`$output` is its result). It takes the place of `next:`; writing both is a load error.
+- A branch's `$input` has the value's type, without `?`. A value that is a plain path into the result or `$input` is checked at load; anything else is checked when it runs. Its `_meta` is the value's.
+- A null value skips its branch: nothing waits for it, and what only it would write reads empty (`has($shipping)` is false). With every value null, the run goes straight to the join.
+- Everything else is a parallel group: the join, `wait:`, merging, `JoinInput` and one level of nesting work as for `next: [a, b]`.
 ### Cycles
 Any edge back to an earlier step makes a cycle. Each step runs at most `limits.max_runs` times per run (5 by default), or its own `max_runs:`. A step that would run once more does not run: the run takes its `on_max:` instead, the end by default, or a step. Ending there, the run completes with the last result and `meta.stopped_by` is `max_runs:<step>`, unless an `on_error:` edge brought the run back to that step: a loop that keeps failing fails there with its last error. In a parallel branch the end is no way out (`on_max: end` there is `UnjoinedBranches`), so the default fails that branch; an `on_max` to the branch's own join delivers the branch there. An `on_max` message reads what the step would have received as `$input`:
 ```yaml

@@ -62,12 +62,14 @@ pub fn graph(program: &Program) -> String {
             Target::End => {
                 let _ = writeln!(out, "  {} -->{} {END}", node_id(from), lbl(label));
             }
-            Target::Parallel { branches, join, .. } => {
+            Target::Parallel { branches, join, with, .. } => {
                 let tag = match label {
                     Some(l) => format!("{l} · parallel"),
                     None => "parallel".into(),
                 };
-                for b in branches {
+                for (i, b) in branches.iter().enumerate() {
+                    // A `split:` branch is labelled with what it gets.
+                    let tag = with.get(i).map_or_else(|| tag.clone(), |w| format!("split: {}", w.value.src()));
                     let _ = writeln!(out, "  {} ==>|\"{}\"| {}", node_id(from), esc(&tag), node_id(b.as_str()));
                 }
                 if !join.as_str().is_empty() {

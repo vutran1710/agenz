@@ -2,7 +2,9 @@
 name: bad-split
 model: anthropic/claude-haiku-5-5
 types:
-  Requests: { billing: text?, shipping: text? }
+  Requests:
+    billing: text?
+    shipping: text?
 steps:
   sort_asks:
     prompt: "Split: {{ $input }}"
