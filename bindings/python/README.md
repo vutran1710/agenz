@@ -13,17 +13,12 @@
 
 # Agenz for Python
 
-Agenz is a **declarative runtime for customer-facing agents**: the support chat, the
-refund desk, the booking assistant. Each agent is one YAML file with typed data, every
-step and every hand-off to a person, and it runs exactly as written: the model fills in
-only what a step asks of it, and every answer is checked against the types you declare.
-This package runs those files inside your Python app: load an agent, register your tools
-and the people it may ask, then run, stream, resume and cancel runs in-process. The engine
-is the Rust crate [`agenz`](https://crates.io/crates/agenz).
+**Probably the easiest agent framework there is.** Write a customer-facing agent as one
+YAML file; Agenz runs it exactly as written, inside your Python app.
 
-Docs and a live demo: <https://vutran1710.github.io/agenz/>. Every field of the agent file:
-[the agent file reference](https://vutran1710.github.io/agenz/docs/agent-file.html).
-Changes: [CHANGELOG](https://github.com/vutran1710/agenz/blob/main/CHANGELOG.md).
+[Docs](https://vutran1710.github.io/agenz/) ·
+[Agent file reference](https://vutran1710.github.io/agenz/docs/agent-file.html) ·
+[Changelog](https://github.com/vutran1710/agenz/blob/main/CHANGELOG.md)
 
 ## Install
 

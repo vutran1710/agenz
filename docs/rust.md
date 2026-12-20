@@ -1,11 +1,8 @@
 # Agenz for Rust
 
-Agenz is a declarative runtime for customer-facing agents: each agent is one YAML file
-with typed data, and it runs exactly as written. The [`agenz`](https://crates.io/crates/agenz)
-crate loads an agent file, lets your app
-register what the file leaves to it (tools, `run:` handlers, the people it asks), and runs,
-streams, resumes and cancels runs in-process on Tokio. The Python and Node packages wrap
-this same crate. The full API is on [docs.rs](https://docs.rs/agenz).
+Write a customer-facing agent as one YAML file; the [`agenz`](https://crates.io/crates/agenz)
+crate runs it exactly as written, inside your Rust app. Full API on
+[docs.rs](https://docs.rs/agenz).
 
 ## Install
 
@@ -24,8 +21,7 @@ cargo install agenz-cli
 
 ## Quick example
 
-`refund-desk.agent.yaml` sorts what the customer wrote, asks the bill leader, and tells
-the customer what happened:
+`refund-desk.agent.yaml`:
 
 ```yaml
 name: refund-desk

@@ -29,7 +29,7 @@
       <div class="hero-text">
         <h1><span class="nowrap">Customer-facing</span> agents you can read end to end.</h1>
         <div>
-          <p class="lede">A declarative runtime for the agents your customers talk to: a support chat, a refund desk, a booking assistant. Each is one YAML file with typed data, every step and every hand-off to a person, and it runs exactly as written, inside the Rust, Python or Node app you already have.</p>
+          <p class="lede">Probably the easiest agent framework there is. Write a customer-facing agent as one YAML file; Agenz runs it exactly as written, inside your Rust, Python or Node app.</p>
 
           <div class="install" data-tabs>
             <div class="tabs" role="tablist" aria-label="Install">
@@ -95,13 +95,13 @@
     </section>
 
     <section class="why" aria-labelledby="why-h">
-      <h2 id="why-h">Declarative, typed, and small to adopt</h2>
+      <h2 id="why-h">Why Agenz</h2>
       <dl>
-        <div><dt>Declarative</dt><dd>The file is the whole agent. Read it, or draw it with <code>agenz graph</code>, to see every route a run can take.</dd></div>
-        <div><dt>Runs exactly as written</dt><dd>Steps run in the file's order and branch only where <code>next:</code> says. The model fills in only what a step asks of it.</dd></div>
-        <div><dt>Typed data</dt><dd>Declare your types once. Every model answer is checked against them, and an answer of the wrong shape goes back to the model to fix before the run moves on.</dd></div>
-        <div><dt>Simple to build and maintain</dt><dd>Changing what the agent does means changing one file, reviewed like code and tested with mocked runs that need no model.</dd></div>
-        <div><dt>Drop-in</dt><dd>A library, not a platform: add it to your app, register the functions you already have as tools, and keep runs in memory or SQLite.</dd></div>
+        <div><dt>Declarative</dt><dd>The file is the whole agent. <code>agenz graph</code> draws every route.</dd></div>
+        <div><dt>Runs as written</dt><dd>The model fills in only what a step asks.</dd></div>
+        <div><dt>Typed</dt><dd>Every model answer is checked against your types.</dd></div>
+        <div><dt>Easy to maintain</dt><dd>One file to change, tested without a model.</dd></div>
+        <div><dt>Drop-in</dt><dd>A library, not a platform.</dd></div>
       </dl>
     </section>
 
