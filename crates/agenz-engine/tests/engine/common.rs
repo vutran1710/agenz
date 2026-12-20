@@ -699,6 +699,7 @@ impl Agent {
                         branches: bs.iter().map(|b| StepId::from(b.as_str())).collect(),
                         join: StepId::from(j.as_str()),
                         may_write: bs.iter().map(|b| self.may_write(b, j)).collect(),
+                        with: vec![],
                     },
                 }
             };

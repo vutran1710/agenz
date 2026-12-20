@@ -8,13 +8,13 @@
 //! several steps lead into one and pass on different types, its `$input` is untyped and
 //! checked when the step runs.
 
-use agenz_model::{ReadyKind, Ty};
+use agenz_model::{ReadyKind, Ty, TypeTable};
 
 use crate::steps::{Act, Shape, StepSrc};
 use crate::yaml::{Node, NodeKind};
 
 /// Where a step goes, by edge, from its raw YAML (pass 2 checks the targets).
-struct Out {
+struct Out<'n> {
     /// `next:` targets (cases, lists, the step written after): carry what it passes on.
     next: Vec<String>,
     /// `on_error:` steps: carry what the step itself received.
@@ -23,6 +23,8 @@ struct Out {
     work: Vec<String>,
     /// `on_error: skip`: the `next:` targets may also get what it received.
     skip: bool,
+    /// `split:` targets, each with its value as written.
+    split: Vec<(String, &'n Node)>,
 }
 
 fn targets(n: &Node, out: &mut Vec<String>) {
@@ -43,10 +45,13 @@ fn targets(n: &Node, out: &mut Vec<String>) {
     }
 }
 
-fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
+fn outs<'n>(srcs: &[StepSrc<'n>], shapes: &[Shape], i: usize) -> Out<'n> {
     let n = srcs[i].node;
     let mut next = vec![];
-    if shapes[i].act != Act::Return {
+    let mut split = vec![];
+    if let Some(NodeKind::Map(entries)) = n.get("split").map(|v| &v.kind) {
+        split = entries.iter().map(|(k, _, v)| (k.clone(), v)).collect();
+    } else if shapes[i].act != Act::Return {
         match n.get("next") {
             Some(t) => targets(t, &mut next),
             None => next.extend(srcs.get(i + 1).map(|s| s.id.clone())),
@@ -73,7 +78,7 @@ fn outs(srcs: &[StepSrc], shapes: &[Shape], i: usize) -> Out {
             work.push(s.to_string());
         }
     }
-    Out { next, same, skip, work }
+    Out { next, same, skip, work, split }
 }
 
 /// What a step passes on, given what it received.
@@ -83,6 +88,33 @@ fn passes_on(shape: &Shape, input: &Ty) -> Ty {
         Act::Ask if shape.ask.as_ref().is_some_and(|a| a.allow_other) => Ty::Json,
         _ => shape.result_ty.clone(),
     }
+}
+
+/// What a `split:` value gives its branch, known before compiling: a plain path into
+/// the step's result (`$output.billing`, `$<step>.billing`) or `$input` has its type;
+/// anything else is untyped (checked when the step runs). A null skips the branch, so
+/// the branch's type is never optional.
+fn split_value_ty(v: &Node, me: &str, result: &Ty, input: &Ty, types: &TypeTable) -> Ty {
+    let Some(text) = v.as_str().map(str::trim) else { return Ty::Json };
+    let Some(path) = text.strip_prefix('$') else { return Ty::Json };
+    let mut segs = path.split('.');
+    let mut ty = match segs.next() {
+        Some("output") => result.clone(),
+        Some(s) if s == me => result.clone(),
+        Some("input") => input.clone(),
+        _ => return Ty::Json,
+    };
+    for seg in segs {
+        let ok = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        if seg.is_empty() || !seg.chars().all(ok) {
+            return Ty::Json;
+        }
+        match types.record_of(ty.strip_optional()).and_then(|r| r.fields.get(seg)) {
+            Some(t) => ty = t.clone(),
+            None => return Ty::Json,
+        }
+    }
+    ty.strip_optional().clone()
 }
 
 fn join(a: Option<&Ty>, b: &Ty) -> Ty {
@@ -95,7 +127,7 @@ fn join(a: Option<&Ty>, b: &Ty) -> Ty {
 
 /// The type of `$input` at each step, in step order. A step nothing leads into (other
 /// than the first) receives nothing typed: untyped.
-pub(crate) fn input_types(srcs: &[StepSrc], shapes: &[Shape]) -> Vec<Ty> {
+pub(crate) fn input_types(srcs: &[StepSrc], shapes: &[Shape], types: &TypeTable) -> Vec<Ty> {
     let index = |id: &str| srcs.iter().position(|s| s.id == id);
     let outs: Vec<Out> = (0..srcs.len()).map(|i| outs(srcs, shapes, i)).collect();
     let mut ins: Vec<Option<Ty>> = vec![None; srcs.len()];
@@ -126,6 +158,11 @@ pub(crate) fn input_types(srcs: &[StepSrc], shapes: &[Shape]) -> Vec<Ty> {
             for t in &outs[i].same {
                 if let Some(j) = index(t) {
                     give(j, &input, &mut ins);
+                }
+            }
+            for (t, v) in &outs[i].split {
+                if let Some(j) = index(t) {
+                    give(j, &split_value_ty(v, &srcs[i].id, &shapes[i].result_ty, &input, types), &mut ins);
                 }
             }
             for t in &outs[i].work {

@@ -486,7 +486,7 @@ pub enum Next {
 }
 
 /// A place the run goes to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "to", rename_all = "snake_case")]
 pub enum Target {
     Step {
@@ -497,11 +497,25 @@ pub enum Target {
     /// Run each branch in parallel, from its first step until it reaches `join`, the
     /// first step every branch reaches. `join` runs once, when its `wait:` is met.
     /// `may_write[i]`: the state fields branch `i` may write before the join.
+    /// `with[i]`: what branch `i` receives (`split:`); empty for `next: [a, b]`, where
+    /// every branch receives what the step passed on.
     Parallel {
         branches: Vec<StepId>,
         join: StepId,
         may_write: Vec<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<SplitInput>,
     },
+}
+
+/// What one `split:` branch receives: a value read after the step's action. A null
+/// value skips the branch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SplitInput {
+    pub value: ValueExpr,
+    /// The `$` roots the value reads, for its `_meta`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roots: Vec<String>,
 }
 
 impl Target {
@@ -580,7 +594,7 @@ impl ValueExpr {
         out
     }
 
-    fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a ValueExpr)) {
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a ValueExpr)) {
         f(self);
         match self {
             ValueExpr::Object { fields } => fields.values().for_each(|v| v.walk(f)),

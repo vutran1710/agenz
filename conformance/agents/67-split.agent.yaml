@@ -1,0 +1,24 @@
+# `split:` starts several steps at once, each with its own value as `$input`. A null
+# value skips its branch. The branches meet where their paths join.
+name: split-asks
+model: anthropic/claude-haiku-5-5
+types:
+  Requests: { billing: text?, shipping: text? }
+steps:
+  sort_asks:
+    prompt: "Split the customer's message into its separate requests: {{ $input }}"
+    returns: Requests
+    split:
+      billing: $output.billing
+      shipping: $output.shipping
+  billing:
+    prompt: "Answer this billing question: {{ $input }}"
+    tools: [ask.user]
+    say: { user: "billing got: {{ $input }}" }
+    next: reply
+  shipping:
+    prompt: "Answer this shipping question: {{ $input }}"
+    say: { user: "shipping got: {{ $input }}" }
+    next: reply
+  reply:
+    prompt: "Write one reply from: {{ $billing }} / {{ $shipping }}"

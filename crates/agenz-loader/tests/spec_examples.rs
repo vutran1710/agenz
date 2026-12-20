@@ -40,7 +40,7 @@ fn fork(l: &Loaded, from: &str) -> (Vec<String>, String, Vec<Vec<String>>) {
     targets
         .into_iter()
         .find_map(|t| match t {
-            Target::Parallel { branches, join, may_write } => Some((
+            Target::Parallel { branches, join, may_write, .. } => Some((
                 branches.iter().map(|b| b.as_str().to_string()).collect(),
                 join.as_str().to_string(),
                 may_write.clone(),

@@ -295,7 +295,7 @@ fn load_inner(src: &str, opts: &LoadOptions, d: &mut Diags) -> Option<(Program, 
         );
     }
     let state = infer_state(root.get("state"), &srcs, &shapes, &types, d);
-    let input_tys = flow_in::input_types(&srcs, &shapes);
+    let input_tys = flow_in::input_types(&srcs, &shapes, &types);
 
     // Pass 2.
     let state_tys: IndexMap<String, Ty> = state.iter().map(|(k, f)| (k.clone(), f.value_ty())).collect();

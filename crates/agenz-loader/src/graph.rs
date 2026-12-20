@@ -214,10 +214,11 @@ pub(crate) fn analyze(
         let at = nodes.get(i).and_then(|n| n.get(key)).map(|n| n.span);
         (join(&path(i), key), at.or(span(i)))
     };
-    // Diagnostics about a parallel group point at the fork: the step's `next:`, or the
-    // case whose target it is.
+    // Diagnostics about a parallel group point at the fork: the step's `next:` (or
+    // `split:`), or the case whose target it is.
     let fork_at = |f: &Fork| -> (String, Option<Span>) {
-        let (next_path, next_span) = key_at(f.step, "next");
+        let split = f.label.is_none() && nodes.get(f.step).is_some_and(|n| n.get("split").is_some());
+        let (next_path, next_span) = key_at(f.step, if split { "split" } else { "next" });
         match &f.label {
             Some(label) => {
                 let at = nodes.get(f.step).and_then(|n| n.get("next")).and_then(|n| n.get(label)).map(|n| n.span);

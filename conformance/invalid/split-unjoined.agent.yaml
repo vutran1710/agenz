@@ -1,0 +1,18 @@
+# expect: UnjoinedBranches @ steps.sort_asks.split
+name: bad-split
+model: anthropic/claude-haiku-5-5
+types:
+  Requests: { billing: text?, shipping: text? }
+steps:
+  sort_asks:
+    prompt: "Split: {{ $input }}"
+    returns: Requests
+    split: { billing: $output.billing, shipping: $output.shipping }
+  billing:
+    prompt: "Billing: {{ $input }}"
+    next: end
+  shipping:
+    prompt: "Shipping: {{ $input }}"
+    next: reply
+  reply:
+    prompt: "Reply: {{ $billing }} {{ $shipping }}"

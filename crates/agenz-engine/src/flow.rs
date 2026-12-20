@@ -24,7 +24,7 @@ fn target_move(t: &Target) -> Move {
     match t {
         Target::Step { step } => Move::Step(step.clone()),
         Target::End => Move::End,
-        Target::Parallel { branches, join, may_write } => {
+        Target::Parallel { branches, join, may_write, .. } => {
             Move::Fork { branches: branches.clone(), join: join.clone(), may_write: may_write.clone() }
         }
     }

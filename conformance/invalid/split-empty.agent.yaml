@@ -1,0 +1,18 @@
+# expect: Parse @ steps.sort_asks.split
+name: bad-split
+model: anthropic/claude-haiku-5-5
+types:
+  Requests: { billing: text?, shipping: text? }
+steps:
+  sort_asks:
+    prompt: "Split: {{ $input }}"
+    returns: Requests
+    split: {}
+  billing:
+    prompt: "Billing: {{ $input }}"
+    next: reply
+  shipping:
+    prompt: "Shipping: {{ $input }}"
+    next: reply
+  reply:
+    prompt: "Reply: {{ $billing }} {{ $shipping }}"

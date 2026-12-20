@@ -52,6 +52,7 @@ pub(crate) enum Act {
 const ACTIONS: &[&str] = &["prompt", "tool", "ask", "run", "return"];
 const COMMON: &[&str] = &[
     "next",
+    "split",
     "match",
     "save",
     "wait",
@@ -1793,6 +1794,9 @@ impl<'a, 's> Pass2<'a, 's> {
             return Some(Next::Default { to: None });
         }
         let routes = match_on.is_some() || (shape.act == Act::Route && n.get("match").is_some());
+        if let Some(sp) = n.get("split") {
+            return self.split(s, sp, routes);
+        }
         let Some(next) = n.get("next") else {
             if routes {
                 let at = n.get("match").unwrap_or(n);
@@ -1990,6 +1994,77 @@ impl<'a, 's> Pass2<'a, 's> {
         (target, says)
     }
 
+    /// `split: { step: value }`: the steps start in parallel, each receiving its value,
+    /// read once the action is done (so `$output` is the step's result).
+    fn split(&mut self, s: &StepSrc, sp: &Node, routes: bool) -> Option<Next> {
+        let n = s.node;
+        let path = join(&s.path, "split");
+        if n.get("next").is_some() || routes {
+            let why = if routes { "`match:` needs `next:` cases" } else { "`split:` and `next:` both say where the step goes" };
+            self.d.at(DiagCode::Parse, &path, sp, format!("{why}; a step with `split:` goes to its split steps only"));
+            return None;
+        }
+        let entries = match &sp.kind {
+            NodeKind::Map(e) if !e.is_empty() => e,
+            _ => {
+                self.d.at(
+                    DiagCode::Parse,
+                    &path,
+                    sp,
+                    "`split:` is a map `{ step: value }`: `{ billing: $output.billing, shipping: $output.shipping }`",
+                );
+                return None;
+            }
+        };
+        let was = std::mem::replace(&mut self.in_match, true);
+        let mut branches = vec![];
+        let mut with = vec![];
+        let mut ok = true;
+        for (name, kspan, v) in entries {
+            let kpath = join(&path, name);
+            let key_node = Node { kind: NodeKind::Str(name.clone()), span: *kspan };
+            if name == "end" {
+                self.d.at(DiagCode::Parse, &kpath, &key_node, "`end` cannot run in parallel; name steps");
+                ok = false;
+                continue;
+            }
+            let Some(step) = self.step_ref(name, &key_node, &kpath) else {
+                ok = false;
+                continue;
+            };
+            match self.value(v, &kpath, &s.id, &format!("split.{name}")) {
+                Some((value, _)) => {
+                    let roots = self.value_roots(&value);
+                    branches.push(step);
+                    with.push(agenz_model::SplitInput { value, roots });
+                }
+                None => ok = false,
+            }
+        }
+        self.in_match = was;
+        ok.then_some(Next::To {
+            target: Target::Parallel { branches, join: StepId::new(""), may_write: vec![], with },
+        })
+    }
+
+    /// The `$` roots a compiled value reads.
+    fn value_roots(&self, v: &ValueExpr) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        v.walk(&mut |x| {
+            let roots: Vec<String> = match x {
+                ValueExpr::Expr(e) => self.c.expr_roots(e.id).into_iter().collect(),
+                ValueExpr::Template(t) => self.c.template_roots(t.id).to_vec(),
+                _ => vec![],
+            };
+            for r in roots {
+                if !out.contains(&r) {
+                    out.push(r);
+                }
+            }
+        });
+        out
+    }
+
     /// A target: a step, `end`, or a parallel list.
     fn target(&mut self, v: &Node, path: &str) -> Option<Target> {
         match &v.kind {
@@ -2027,7 +2102,7 @@ impl<'a, 's> Pass2<'a, 's> {
                     );
                     return None;
                 }
-                Some(Target::Parallel { branches, join: StepId::new(""), may_write: vec![] })
+                Some(Target::Parallel { branches, join: StepId::new(""), may_write: vec![], with: vec![] })
             }
             _ => {
                 self.d.at(
