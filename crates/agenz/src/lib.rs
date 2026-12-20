@@ -75,6 +75,8 @@
 //!
 //! # More
 //!
+//! - [The Rust guide](https://vutran1710.github.io/agenz/docs/rust.html): tools, handlers,
+//!   pausing and resuming, streaming and tests, step by step
 //! - [The agent file reference](https://vutran1710.github.io/agenz/docs/agent-file.html):
 //!   every field and rule
 //! - [Docs and a live demo](https://vutran1710.github.io/agenz/)

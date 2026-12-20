@@ -97,8 +97,9 @@ agenz serve --config server.yaml          # REST + SSE and AG-UI over HTTP
 
 - [Docs and a live demo](https://vutran1710.github.io/agenz/)
 - [The agent file](https://vutran1710.github.io/agenz/docs/agent-file.html): every field and rule
-- [Python](https://vutran1710.github.io/agenz/docs/python.html) and
-  [Node.js](https://vutran1710.github.io/agenz/docs/node.html) APIs; Rust on
+- Guides for [Rust](https://vutran1710.github.io/agenz/docs/rust.html),
+  [Python](https://vutran1710.github.io/agenz/docs/python.html) and
+  [Node.js](https://vutran1710.github.io/agenz/docs/node.html); the Rust API on
   [docs.rs](https://docs.rs/agenz)
 - Example apps: [FastAPI](https://github.com/vutran1710/agenz/tree/main/examples/web/fastapi),
   [axum](https://github.com/vutran1710/agenz/tree/main/examples/web/axum), and a

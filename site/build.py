@@ -29,6 +29,7 @@ DOCS = [
     ("index", "Overview", "README.md", "Start"),
     ("agent-file", "Agent file reference", "docs/spec/agenz-v1.md", "Start"),
     ("test-format", "Test file format", "docs/design/06-test-format.md", "Start"),
+    ("rust", "Rust", "docs/rust.md", "Use it"),
     ("python", "Python", "bindings/python/README.md", "Use it"),
     ("node", "Node.js", "bindings/node/README.md", "Use it"),
     ("web-fastapi", "FastAPI app", "examples/web/fastapi/README.md", "Use it"),
